@@ -2,7 +2,7 @@
 
 One cloud dev box running Claude Code in tmux. Close the laptop; the session keeps going. Egdir is the giant who sits on the mound and watches the herd.
 
-Hetzner box, Tailscale for access, Docker on it, every project a directory under `~/projects` with its own tmux window. Durability is the disk, git, and Hetzner backups. Resume a session with `claude --resume <uuid>` on the box. Norns is not involved; Fulla gets a webhook and a few shell tools (`docs/fulla.md`).
+Hetzner box, Tailscale for access, Docker on it, every project a directory under `~/projects` with its own tmux window. Durability is the disk, git, and Hetzner backups. Resume a session with `claude --resume <uuid>` on the box. The box does not know about Norns. Fulla, who runs on Norns, does: a small Norns worker on the box gives her tools to see and drive it, and a hook tells her when a session stops or asks something (`docs/fulla.md`). Her triggers and parked questions are how work starts and gets answered while you are away.
 
 ## Laptop prerequisites
 
