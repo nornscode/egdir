@@ -1,0 +1,38 @@
+#cloud-config
+# Rendered by bin/egdir-create; only ${EGDIR_USER}, ${SSH_PUBKEY}, ${TS_AUTHKEY} are substituted.
+hostname: egdir
+users:
+  - name: ${EGDIR_USER}
+    shell: /bin/bash
+    groups: [sudo]
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    ssh_authorized_keys:
+      - ${SSH_PUBKEY}
+package_update: true
+package_upgrade: true
+packages:
+  - tmux
+  - mosh
+  - git
+  - gh
+  - curl
+  - jq
+  - ufw
+  - ripgrep
+  - fd-find
+  - build-essential
+  - unzip
+  - ca-certificates
+runcmd:
+  - curl -fsSL https://get.docker.com | sh
+  - usermod -aG docker ${EGDIR_USER}
+  - curl -fsSL https://tailscale.com/install.sh | sh
+  - tailscale up --authkey=${TS_AUTHKEY} --ssh --hostname=egdir
+  - ufw default deny incoming
+  - ufw default allow outgoing
+  - ufw allow in on tailscale0
+  - ufw allow 22/tcp
+  - ufw --force enable
+  - loginctl enable-linger ${EGDIR_USER}
+  - sed -i 's/^#\?PasswordAuthentication .*/PasswordAuthentication no/' /etc/ssh/sshd_config
+  - systemctl restart ssh

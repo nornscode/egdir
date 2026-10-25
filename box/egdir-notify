@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Claude Code hook: forward Notification and Stop events to Fulla. Never fails the hook.
+source ~/.config/egdir/env 2>/dev/null || true
+[ -n "${EGDIR_NOTIFY_URL:-}" ] || exit 0
+input=$(cat)
+window=$(tmux display-message -p '#W' 2>/dev/null || true)
+body=$(jq -cn --arg host "$(hostname)" --arg window "$window" --argjson in "$input" '{
+  host: $host,
+  window: $window,
+  event: $in.hook_event_name,
+  session_id: $in.session_id,
+  cwd: $in.cwd,
+  message: ($in.message // null),
+  title: ($in.title // null)
+}')
+curl -fsS -m 8 -X POST "$EGDIR_NOTIFY_URL" \
+  -H "Authorization: Bearer ${EGDIR_NOTIFY_SECRET:-}" \
+  -H 'Content-Type: application/json' \
+  -d "$body" >/dev/null 2>&1 || true
+exit 0

@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Create the box on Hetzner from cloud-init.yaml. Idempotent on the ssh key and firewall.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+set -a; source .env; set +a
+: "${HCLOUD_TOKEN:?}" "${TS_AUTHKEY:?}"
+EGDIR_USER=${EGDIR_USER:-anson}
+EGDIR_TYPE=${EGDIR_TYPE:-cpx31}
+EGDIR_LOCATION=${EGDIR_LOCATION:-ash}
+SSH_PUBKEY=$(cat "${SSH_PUBKEY_FILE/#\~/$HOME}")
+export EGDIR_USER SSH_PUBKEY TS_AUTHKEY
+
+hcloud ssh-key describe egdir >/dev/null 2>&1 || hcloud ssh-key create --name egdir --public-key "$SSH_PUBKEY"
+
+envsubst '${EGDIR_USER} ${SSH_PUBKEY} ${TS_AUTHKEY}' < cloud-init.yaml > cloud-init.rendered.yaml
+trap 'rm -f cloud-init.rendered.yaml' EXIT
+
+hcloud server create \
+  --name egdir \
+  --type "$EGDIR_TYPE" \
+  --image ubuntu-24.04 \
+  --location "$EGDIR_LOCATION" \
+  --ssh-key egdir \
+  --user-data-from-file cloud-init.rendered.yaml
+
+hcloud server enable-backup egdir
+echo
+echo "Box is provisioning. In a minute or two it will appear as 'egdir' in Tailscale."
+echo "Then: bin/egdir-setup"

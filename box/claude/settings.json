@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "defaultMode": "bypassPermissions"
+  },
+  "hooks": {
+    "Notification": [
+      { "hooks": [ { "type": "command", "command": "egdir-notify", "timeout": 10 } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "egdir-notify", "timeout": 10 } ] }
+    ]
+  }
+}
