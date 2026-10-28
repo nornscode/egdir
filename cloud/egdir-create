@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Create the box on Hetzner from cloud-init.yaml and point `ssh egdir` at it. Idempotent on the ssh key.
+# Optional: create a Hetzner server from cloud-init.yaml when there is no machine at home and point `ssh egdir` at it. Idempotent on the ssh key.
 set -euo pipefail
-cd "$(dirname "$0")/.."
-set -a; source .env; set +a
+cd "$(dirname "$0")"
+set -a; source ../.env; set +a
 : "${HCLOUD_TOKEN:?}"
 EGDIR_USER=${EGDIR_USER:-anson}
 EGDIR_TYPE=${EGDIR_TYPE:-cpx31}
