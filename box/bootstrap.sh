@@ -5,14 +5,24 @@ source ~/.config/egdir/env
 : "${GH_TOKEN:?GH_TOKEN missing from ~/.config/egdir/env}"
 export PATH="$HOME/.local/bin:$PATH"
 
-# Packages the box needs, installed when sudo is available without a password prompt; otherwise say so.
-want=(tmux mosh git gh curl jq help2man ripgrep fd-find build-essential unzip)
-missing=(); for p in "${want[@]}"; do dpkg -s "$p" >/dev/null 2>&1 || missing+=("$p"); done
+# Packages the box needs, installed when sudo works without a password prompt; otherwise say so.
+if command -v pacman >/dev/null; then
+  want=(tmux mosh git github-cli curl jq help2man ripgrep fd base-devel unzip)
+  missing=(); for p in "${want[@]}"; do pacman -Qi "$p" >/dev/null 2>&1 || missing+=("$p"); done
+  install_cmd=(sudo pacman -S --needed --noconfirm)
+  hint="sudo pacman -S --needed"
+else
+  want=(tmux mosh git gh curl jq help2man ripgrep fd-find build-essential unzip)
+  missing=(); for p in "${want[@]}"; do dpkg -s "$p" >/dev/null 2>&1 || missing+=("$p"); done
+  install_cmd=(sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq)
+  hint="sudo apt install"
+fi
 if [ ${#missing[@]} -gt 0 ]; then
   if sudo -n true 2>/dev/null; then
-    sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${missing[@]}"
+    command -v apt-get >/dev/null && sudo apt-get update -qq
+    "${install_cmd[@]}" "${missing[@]}"
   else
-    echo "install these first:  sudo apt install ${missing[*]}"; exit 1
+    echo "install these first:  $hint ${missing[*]}"; exit 1
   fi
 fi
 command -v docker >/dev/null || echo "note: docker is not installed; projects that use compose will want it (https://get.docker.com)"

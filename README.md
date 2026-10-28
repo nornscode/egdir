@@ -19,7 +19,7 @@ cp .env.example .env    # fill it in
 bin/egdir-setup         # pushes secrets, installs packages, clones this repo on the box, installs
 ```
 
-The bootstrap installs tmux, mosh, gh and friends with apt, masks sleep, and sets up Claude Code, the `egdir` CLI, the tmux service, and `fulla-host`. Docker is yours to install if the machine lacks it. Re-running `bin/egdir-setup` or `egdir apply` on the box is how anything changes.
+The bootstrap installs tmux, mosh, gh and friends with pacman or apt, masks sleep, and sets up Claude Code, the `egdir` CLI, the tmux service, and `fulla-host`. Docker is yours to install if the machine lacks it. Re-running `bin/egdir-setup` or `egdir apply` on the box is how anything changes.
 
 No machine at home? `brew install hcloud`, fill the Hetzner lines in `.env`, and `cloud/egdir-create` makes one with `cloud/cloud-init.yaml` and writes the ssh config entry. Then the same `bin/egdir-setup`.
 
