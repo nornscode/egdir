@@ -1,0 +1,45 @@
+# egdir, for agents
+
+egdir is one Linux box that hosts coding agents. It is tmux plus conventions. If you can drive tmux you can drive egdir; this page is the conventions and the one CLI that covers what tmux does not say.
+
+## Layout
+
+- tmux session `main`. One window per project, named after its directory under `~/projects`. Pane 0 of each window runs Claude Code (or whatever agent owns that project).
+- `~/projects/<name>` is the project checkout. `~/.egdir` is a checkout of nornscode/egdir, the box's own configuration. `~/.config/egdir/env` holds secrets; read it only when you need a value, never print it.
+- Claude Code transcripts live in `~/.claude/projects/`. A session is resumable by uuid from any window in that project.
+
+## The CLI
+
+```
+egdir status                       windows: name, dir, idle time, bell, last hook event
+egdir tail <window> [lines]        what a window shows now
+egdir send <window> <text...>      type into a window and press Enter
+egdir new <name> [git-url] [-- claude args]
+                                   clone or init ~/projects/<name>, open its window running claude
+egdir resume <name> [uuid]         open <name>'s window running claude --continue, or --resume <uuid>
+egdir sessions <name>              Claude session uuids for a project, newest first
+egdir apply                        pull ~/.egdir and re-run its installer (idempotent, never kills tmux)
+egdir doctor                       check tmux, claude, gh, docker, fulla-host, hooks
+egdir llms                         this page
+```
+
+Everything the CLI does is plain tmux underneath; `tmux list-windows -t main`, `capture-pane`, and `send-keys` work the same. Use the CLI when it exists for the job, so the conventions hold.
+
+## Talking to another agent on the box
+
+Read before you write: `egdir tail <window>` first, then `egdir send`. A Claude Code session accepts one line at a time; multi-line input goes in as separate sends or a file. Answering a permission or question prompt is a send with the answer text, or just `y`. If the window shows a shell prompt instead of Claude, the session ended; `egdir resume <name>`.
+
+## Changing egdir itself
+
+The box configures itself through its own repo. Edit under `~/.egdir`, run `egdir apply`, confirm with `egdir doctor`, then commit and open a PR on nornscode/egdir with `gh pr create`. Rules:
+
+- `egdir apply` must stay idempotent and must never restart the tmux server; everyone's sessions live in it.
+- Secrets stay in `~/.config/egdir/env`, never in the repo.
+- `cloud-init.yaml` only matters for a rebuild. The things that apply live changes are `box/install.sh`, `box/egdir`, `box/tmux.conf`, `box/claude/`.
+- Keep this page true. It is `egdir llms`, `man egdir`, and the global instructions every Claude session on the box reads.
+
+## From outside the box
+
+Fulla reaches egdir through `fulla-host`, a Norns worker on the box. Her tools are `egdir_tmux_list`, `egdir_tmux_read`, `egdir_tmux_send`, `egdir_tmux_new`, `egdir_tmux_rename`, and with the shell on, `egdir_exec` and the file tools. `egdir_exec egdir status` is the quickest picture. Hook events (a session stopped, Claude asked something) arrive at Fulla as `POST /egdir/hook` with the window name, session id, and message.
+
+People attach with mosh and `tmux new -A -s main`. Ports on the box reach a laptop through `ssh -L`; nothing on the box is public except ssh.

@@ -1,26 +1,22 @@
 #!/usr/bin/env bash
-# Push the user-level setup to the box over Tailscale and run it. Safe to re-run.
+# Push the box's secrets over ssh and run the bootstrap, which clones egdir and installs. Safe to re-run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 set -a; source .env; set +a
 EGDIR_USER=${EGDIR_USER:-anson}
-HOST=${EGDIR_HOST:-egdir}
-target="$EGDIR_USER@$HOST"
+target=${EGDIR_HOST:-egdir}   # an ~/.ssh/config Host, written by egdir-create
 
-echo "waiting for $HOST over tailscale..."
+echo "waiting for ssh to $target..."
 until ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new "$target" true 2>/dev/null; do sleep 5; done
-
-ssh "$target" 'mkdir -p ~/.egdir ~/.config/egdir && chmod 700 ~/.config/egdir'
-scp -rq box/. "$target:~/.egdir/"
 
 # Only the variables the box needs, never the Hetzner token.
 {
-  for v in CLAUDE_CODE_OAUTH_TOKEN GH_TOKEN GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL EGDIR_NOTIFY_URL EGDIR_NOTIFY_SECRET; do
+  for v in CLAUDE_CODE_OAUTH_TOKEN GH_TOKEN GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL \
+           EGDIR_NOTIFY_URL EGDIR_NOTIFY_SECRET NORNS_URL NORNS_API_KEY FULLA_URL; do
     [ -n "${!v:-}" ] && printf 'export %s=%q\n' "$v" "${!v}"
   done
-} | ssh "$target" 'cat > ~/.config/egdir/env && chmod 600 ~/.config/egdir/env'
+} | ssh "$target" 'mkdir -p ~/.config/egdir && chmod 700 ~/.config/egdir && cat > ~/.config/egdir/env && chmod 600 ~/.config/egdir/env'
 
-ssh -t "$target" 'bash ~/.egdir/install.sh'
+ssh -t "$target" 'bash -s' < box/bootstrap.sh
 echo
-echo "Done. Attach with:  mosh $target -- tmux -u new -A -s main"
-echo "Or source local/egdir.sh and run: egdir"
+echo "Attach:  mosh $target -- tmux -u new -A -s main   (or source local/egdir.sh; egdir)"

@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Create the box on Hetzner from cloud-init.yaml. Idempotent on the ssh key and firewall.
+# Create the box on Hetzner from cloud-init.yaml and point `ssh egdir` at it. Idempotent on the ssh key.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 set -a; source .env; set +a
-: "${HCLOUD_TOKEN:?}" "${TS_AUTHKEY:?}"
+: "${HCLOUD_TOKEN:?}"
 EGDIR_USER=${EGDIR_USER:-anson}
 EGDIR_TYPE=${EGDIR_TYPE:-cpx31}
 EGDIR_LOCATION=${EGDIR_LOCATION:-ash}
 SSH_PUBKEY=$(cat "${SSH_PUBKEY_FILE/#\~/$HOME}")
-export EGDIR_USER SSH_PUBKEY TS_AUTHKEY
+export EGDIR_USER SSH_PUBKEY
 
 hcloud ssh-key describe egdir >/dev/null 2>&1 || hcloud ssh-key create --name egdir --public-key "$SSH_PUBKEY"
 
-envsubst '${EGDIR_USER} ${SSH_PUBKEY} ${TS_AUTHKEY}' < cloud-init.yaml > cloud-init.rendered.yaml
+envsubst '${EGDIR_USER} ${SSH_PUBKEY}' < cloud-init.yaml > cloud-init.rendered.yaml
 trap 'rm -f cloud-init.rendered.yaml' EXIT
 
 hcloud server create \
@@ -22,8 +22,14 @@ hcloud server create \
   --location "$EGDIR_LOCATION" \
   --ssh-key egdir \
   --user-data-from-file cloud-init.rendered.yaml
-
 hcloud server enable-backup egdir
+
+ip=$(hcloud server ip egdir)
+mkdir -p ~/.ssh && touch ~/.ssh/config && chmod 600 ~/.ssh/config
+if grep -q '^Host egdir$' ~/.ssh/config; then
+  sed -i '' "/^Host egdir$/,/^$/ s/^  HostName .*/  HostName $ip/" ~/.ssh/config
+else
+  printf '\nHost egdir\n  HostName %s\n  User %s\n  ServerAliveInterval 30\n' "$ip" "$EGDIR_USER" >> ~/.ssh/config
+fi
 echo
-echo "Box is provisioning. In a minute or two it will appear as 'egdir' in Tailscale."
-echo "Then: bin/egdir-setup"
+echo "egdir is $ip and 'ssh egdir' points at it. Cloud-init takes a minute or two. Then: bin/egdir-setup"

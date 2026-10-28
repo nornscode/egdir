@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# Runs on the box as the user. Idempotent.
+# Runs on the box as the user, from the ~/.egdir checkout. Idempotent; never restarts tmux.
 set -euo pipefail
+ROOT=~/.egdir
 source ~/.config/egdir/env 2>/dev/null || true
-mkdir -p ~/projects ~/.local/bin ~/.claude ~/.config/systemd/user
+export PATH="$HOME/.local/bin:$PATH"
+mkdir -p ~/projects ~/.local/bin ~/.local/share/man/man1 ~/.local/state/egdir/events ~/.claude ~/.config/systemd/user
 
-# Toolchain manager and Claude Code
+# Toolchain manager, uv, Claude Code
 command -v mise >/dev/null || curl -fsSL https://mise.run | sh
-command -v claude >/dev/null || [ -x ~/.local/bin/claude ] || curl -fsSL https://claude.ai/install.sh | bash
+command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
+command -v claude >/dev/null || curl -fsSL https://claude.ai/install.sh | bash
 
-# Shell: path, mise, and the egdir env (which carries the Claude and gh tokens)
 grep -q 'config/egdir/env' ~/.bashrc || cat >> ~/.bashrc <<'RC'
 export PATH="$HOME/.local/bin:$PATH"
 [ -f "$HOME/.config/egdir/env" ] && source "$HOME/.config/egdir/env"
@@ -24,14 +26,41 @@ if [ -n "${GH_TOKEN:-}" ]; then
   gh auth setup-git
 fi
 
-# tmux, Claude settings, hook, helpers
-cp ~/.egdir/tmux.conf ~/.tmux.conf
-[ -e ~/.claude/settings.json ] || cp ~/.egdir/claude/settings.json ~/.claude/settings.json
-install -m 755 ~/.egdir/egdir-notify ~/.egdir/egdir-new ~/.local/bin/
+# The CLI, live from the checkout, with its man page and the agent guide
+ln -sfn "$ROOT/box/egdir" ~/.local/bin/egdir
+install -m 755 "$ROOT/box/egdir-notify" ~/.local/bin/egdir-notify
+command -v help2man >/dev/null && help2man --no-info --name 'one cloud dev box for agents' \
+  --output ~/.local/share/man/man1/egdir.1 egdir || true
 
-# A tmux server that outlives every login
-cp ~/.egdir/egdir-tmux.service ~/.config/systemd/user/
+# Every Claude session on the box reads ~/.claude/CLAUDE.md; keep the egdir section current.
+start='<!-- egdir:start -->'; end='<!-- egdir:end -->'
+touch ~/.claude/CLAUDE.md
+if grep -q "$start" ~/.claude/CLAUDE.md; then
+  awk -v s="$start" -v e="$end" -v f="$ROOT/AGENTS.md" '
+    $0==s {print; while ((getline l < f) > 0) print l; skip=1; next}
+    $0==e {skip=0}
+    !skip' ~/.claude/CLAUDE.md > ~/.claude/CLAUDE.md.new && mv ~/.claude/CLAUDE.md.new ~/.claude/CLAUDE.md
+else
+  { echo "$start"; cat "$ROOT/AGENTS.md"; echo "$end"; } >> ~/.claude/CLAUDE.md
+fi
+
+# tmux and Claude settings
+cp "$ROOT/box/tmux.conf" ~/.tmux.conf
+tmux source-file ~/.tmux.conf 2>/dev/null || true
+[ -e ~/.claude/settings.json ] || cp "$ROOT/box/claude/settings.json" ~/.claude/settings.json
+
+# A tmux server that outlives every login. Enable, start if stopped, never restart.
+cp "$ROOT/box/egdir-tmux.service" ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now egdir-tmux.service
+systemctl --user enable egdir-tmux.service >/dev/null
+systemctl --user is-active egdir-tmux.service >/dev/null || systemctl --user start egdir-tmux.service
 
-echo "egdir ready: $(~/.local/bin/claude --version 2>/dev/null || echo 'claude not on PATH yet, open a new shell')"
+# Fulla's host worker: her tools for this box, served under the name egdir.
+if [ -n "${NORNS_API_KEY:-}" ]; then
+  if [ -d ~/.fulla/.git ]; then git -C ~/.fulla pull --ff-only -q; else gh repo clone nornscode/fulla ~/.fulla -- -q; fi
+  (cd ~/.fulla && uv sync -q && uv run fulla-host install --host egdir \
+     --norns-url "${NORNS_URL:?}" --norns-api-key "$NORNS_API_KEY" --fulla-url "${FULLA_URL:?}" \
+     --tmux-sessions main --shell)
+fi
+
+echo "egdir $(egdir --version | cut -d' ' -f2) ready. Try: egdir doctor; egdir llms"

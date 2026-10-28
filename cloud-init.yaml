@@ -1,5 +1,5 @@
 #cloud-config
-# Rendered by bin/egdir-create; only ${EGDIR_USER}, ${SSH_PUBKEY}, ${TS_AUTHKEY} are substituted.
+# Rendered by bin/egdir-create; only ${EGDIR_USER} and ${SSH_PUBKEY} are substituted. No secrets live here.
 hostname: egdir
 users:
   - name: ${EGDIR_USER}
@@ -17,7 +17,9 @@ packages:
   - gh
   - curl
   - jq
+  - help2man
   - ufw
+  - fail2ban
   - ripgrep
   - fd-find
   - build-essential
@@ -26,13 +28,13 @@ packages:
 runcmd:
   - curl -fsSL https://get.docker.com | sh
   - usermod -aG docker ${EGDIR_USER}
-  - curl -fsSL https://tailscale.com/install.sh | sh
-  - tailscale up --authkey=${TS_AUTHKEY} --ssh --hostname=egdir
   - ufw default deny incoming
   - ufw default allow outgoing
-  - ufw allow in on tailscale0
   - ufw allow 22/tcp
+  - ufw allow 60000:61000/udp
   - ufw --force enable
   - loginctl enable-linger ${EGDIR_USER}
-  - sed -i 's/^#\?PasswordAuthentication .*/PasswordAuthentication no/' /etc/ssh/sshd_config
+  - sed -i 's/^#\?PasswordAuthentication .*/PasswordAuthentication no/; s/^#\?PermitRootLogin .*/PermitRootLogin no/' /etc/ssh/sshd_config
+  - printf 'AllowUsers ${EGDIR_USER}\n' > /etc/ssh/sshd_config.d/egdir.conf
   - systemctl restart ssh
+  - systemctl enable --now fail2ban

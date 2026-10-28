@@ -1,32 +1,23 @@
 # Fulla and egdir
 
-Fulla is the only thing outside the box that knows about it. Two pieces.
+Fulla is the only thing outside the box that knows about it. One piece exists, one is a PR.
 
-## Webhook (in the fulla repo)
+## fulla-host (exists)
 
-`POST /egdir/hook`, bearer `EGDIR_NOTIFY_SECRET` (a Fly secret on `fulla`). Body from `box/egdir-notify`:
+`box/install.sh` clones nornscode/fulla to `~/.fulla` and runs `fulla-host install --host egdir --tmux-sessions main --shell`. That is Fulla's existing host worker: a tools-only Norns worker that announces the machine to her and serves `egdir_tmux_list`, `egdir_tmux_read`, `egdir_tmux_send`, `egdir_tmux_new`, `egdir_tmux_rename`, `egdir_exec`, and the file tools, under a systemd user service that pulls `main` hourly. Nothing inbound reaches the box and no key leaves the laptop except through `~/.config/egdir/env`.
+
+`egdir_exec egdir status` is her quickest picture. `egdir_exec egdir llms` tells her everything on this page and more.
+
+## Webhook (PR to fulla)
+
+`POST /egdir/hook`, bearer `EGDIR_NOTIFY_SECRET` (a Fly secret on `fulla`), from `box/egdir-notify` on Claude Code `Notification` and `Stop`:
 
 ```json
-{"host":"egdir","window":"norns","event":"Notification","session_id":"…","cwd":"/home/anson/projects/norns","message":"Claude needs your permission to…","title":null}
+{"host":"egdir","window":"norns","at":"2026-10-27T18:02:11Z","event":"Notification","session_id":"…","cwd":"/home/anson/projects/norns","message":"Claude needs your permission to…","title":null}
 ```
 
-`event` is `Notification` or `Stop`. Forward to Telegram as one line: window, event, message. Keep the last event per window in Fulla's store so `egdir_status` can say what each window last did.
-
-## Tools (a Norns worker on the box)
-
-A worker on the box connects outbound to Norns on Fulla's tenant and registers four tools. Nothing inbound reaches the box, no ssh key leaves the laptop, and Fulla calls them like every other tool. The worker is a systemd user service beside the tmux one, Python SDK, about sixty lines.
-
-| tool | runs |
-|---|---|
-| `egdir_status()` | `tmux list-windows -t main -F '#W #{window_activity} #{window_bell_flag}'`, joined with the last hook event per window |
-| `egdir_tail(window, lines=40)` | `tmux capture-pane -p -t main:<window> -S -<lines>` |
-| `egdir_send(window, text)` | `tmux send-keys -t main:<window> -l <text>` then `Enter` |
-| `egdir_new(name, git_url?, prompt?)` | `egdir-new <name> [git-url]`, then `egdir_send` the prompt if given |
-
-`egdir_send` is the fallback for answering a question when Claude Code remote control is not available. Try remote control first.
-
-Power on and off stays out of Fulla for now. A Hetzner token on her app is a bigger secret than the feature is worth; stop the box by hand when you want to.
+Forward to Telegram as one line (window, event, message). `server.py` routes by path; this is one more branch beside `/telegram`. A `Notification` that is a question is the moment to park on `ask_human` and answer it with `egdir_tmux_send` when the owner replies; try Claude Code remote control first.
 
 ## What this gives
 
-A Fulla trigger can open a window at 3am and hand Claude a task. A Claude question that needs you while you are away becomes a Telegram message, and if it needs a decision Fulla can park on `ask_human` until you answer. Her morning brief can say what every window did overnight.
+A Fulla trigger can open a window at 3am (`egdir_exec egdir new ...`) and hand Claude a task. A Claude question while you are away becomes a Telegram message. Her morning brief can read `egdir status` and say what every window did overnight.
