@@ -55,12 +55,13 @@ systemctl --user daemon-reload
 systemctl --user enable egdir-tmux.service >/dev/null
 systemctl --user is-active egdir-tmux.service >/dev/null || systemctl --user start egdir-tmux.service
 
-# Fulla's host worker: her tools for this box, served under the name egdir.
-if [ -n "${NORNS_API_KEY:-}" ]; then
+# Fulla's host worker: her tools for this box, served under the name egdir. Needs gh logged in (private repo).
+if [ -n "${NORNS_API_KEY:-}" ] && gh auth status >/dev/null 2>&1; then
   if [ -d ~/.fulla/.git ]; then git -C ~/.fulla pull --ff-only -q; else gh repo clone nornscode/fulla ~/.fulla -- -q; fi
   (cd ~/.fulla && uv sync -q && uv run fulla-host install --host egdir \
      --norns-url "${NORNS_URL:?}" --norns-api-key "$NORNS_API_KEY" --fulla-url "${FULLA_URL:?}" \
      --tmux-sessions main --shell)
 fi
 
+gh auth status >/dev/null 2>&1 || echo "gh is not logged in: run 'gh auth login' here, then 'egdir apply' to add fulla-host"
 echo "egdir $(egdir --version | cut -d' ' -f2) ready. Try: egdir doctor; egdir llms"
