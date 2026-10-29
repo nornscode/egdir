@@ -46,6 +46,22 @@ that workspace and refuses if anything is labelled otherwise. A failed
 create leaves its record in state `failed` for inspection; `destroy` cleans
 it up. `--yes` skips the prompt for scripts.
 
+## Picker
+
+`bin/egdir-ui` is a keyboard picker over the same commands, made for a tmux
+popup. In `~/.tmux.conf`:
+
+```
+bind e display-popup -E -w 90% -h 85% -e EGDIR_HOST=user@host "/path/to/egdir/bin/egdir-ui"
+```
+
+`j`/`k` move, Enter attaches (a new window of your session runs the real
+tmux session; the popup closes), `t` opens a tunnel window, `l` shows a
+component's or the database's log, `i` inspects, `s`/`x` start and stop,
+`n` creates from a recipe, `d` destroys after you type the name, `c` adds a
+Claude window, `q` quits. Normal keys pass through to whatever you attach
+to; the picker only exists while the popup is open.
+
 ## Recipes
 
 Recipes are JSON files in `runtime/recipes/`, installed with the runtime.

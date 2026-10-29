@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Keyboard picker over egdir-remote, meant for a tmux popup.
+
+Lists workspaces; one key per action. Attach, tunnel, and create open tmux
+windows in the surrounding session so the real sessions stay real.
+"""
+import curses
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+
+REPO = Path(__file__).resolve().parents[1]
+REMOTE = str(REPO / "bin/egdir-remote")
+HOST = os.environ.get("EGDIR_HOST")
+IN_TMUX = bool(os.environ.get("TMUX"))
+HELP = [
+    "j/k move   Enter/a attach   t tunnel   l logs   i inspect",
+    "s start    x stop   d destroy   c claude   n new   r refresh   q quit",
+]
+
+
+def remote(*args, **kwargs):
+    return subprocess.run([REMOTE, *args], text=True, capture_output=True, **kwargs)
+
+
+def window(title, command, background=False):
+    """Run a command in a new tmux window of the surrounding session, or in the foreground."""
+    shell = f"export EGDIR_HOST={shlex.quote(HOST)}; {command}"
+    if IN_TMUX:
+        args = ["tmux", "new-window", "-n", title]
+        if background:
+            args.append("-d")
+        subprocess.run(args + ["bash -c " + shlex.quote(shell)], check=False)
+        return True
+    curses.endwin()
+    subprocess.run(["bash", "-c", shell], check=False)
+    return False
+
+
+class UI:
+    def __init__(self, screen):
+        self.screen = screen
+        self.rows = []
+        self.index = 0
+        self.message = ""
+        curses.curs_set(0)
+        curses.use_default_colors()
+        curses.init_pair(1, curses.COLOR_GREEN, -1)
+        curses.init_pair(2, curses.COLOR_YELLOW, -1)
+        curses.init_pair(3, curses.COLOR_RED, -1)
+        self.refresh()
+
+    # Data
+
+    def refresh(self):
+        self.status("loading...")
+        result = remote("list", "--json")
+        if result.returncode:
+            self.rows = []
+            self.message = result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "list failed"
+            return
+        self.rows = json.loads(result.stdout or "[]")
+        self.index = min(self.index, max(0, len(self.rows) - 1))
+        self.message = f"{len(self.rows)} workspaces on {HOST}"
+
+    @property
+    def current(self):
+        return self.rows[self.index] if self.rows else None
+
+    # Drawing
+
+    def status(self, text):
+        height, width = self.screen.getmaxyx()
+        self.screen.move(height - 1, 0)
+        self.screen.clrtoeol()
+        self.screen.addnstr(height - 1, 0, text, width - 1, curses.A_DIM)
+        self.screen.refresh()
+
+    def draw(self):
+        self.screen.erase()
+        height, width = self.screen.getmaxyx()
+        self.screen.addnstr(0, 0, f" egdir workspaces  {HOST}", width - 1, curses.A_BOLD)
+        header = f" {'NAME':<14}{'STATE':<10}{'RECIPE':<12}{'READY':<7}COMPONENTS"
+        self.screen.addnstr(2, 0, header, width - 1, curses.A_UNDERLINE)
+        for n, row in enumerate(self.rows[: height - 7]):
+            comps = row.get("components", {})
+            ready = sum(1 for c in comps.values() if c.get("ready"))
+            parts = " ".join(f"{name}{':' + c['address'].rsplit(':', 1)[-1] if c.get('address') else ''}"
+                             for name, c in comps.items())
+            line = f" {row['name']:<14}{row['state']:<10}{row['recipe']:<12}{ready}/{len(comps):<5} {parts}"
+            attr = curses.A_REVERSE if n == self.index else curses.A_NORMAL
+            color = {"ready": 1, "stopped": 2, "failed": 3, "creating": 2}.get(row["state"], 0)
+            self.screen.addnstr(3 + n, 0, line.ljust(width - 1), width - 1, attr | curses.color_pair(color))
+        if not self.rows:
+            self.screen.addnstr(3, 1, "no workspaces; press n to create one", width - 2)
+        for n, text in enumerate(HELP):
+            self.screen.addnstr(height - 3 + n, 1, text, width - 2, curses.A_DIM)
+        self.status(self.message)
+
+    def prompt(self, label, default=""):
+        height, width = self.screen.getmaxyx()
+        self.screen.move(height - 1, 0)
+        self.screen.clrtoeol()
+        text = f"{label}" + (f" [{default}]" if default else "") + ": "
+        self.screen.addnstr(height - 1, 0, text, width - 1)
+        curses.echo()
+        curses.curs_set(1)
+        try:
+            value = self.screen.getstr(height - 1, min(len(text), width - 2), 200).decode(errors="replace").strip()
+        except KeyboardInterrupt:
+            value = None
+        finally:
+            curses.noecho()
+            curses.curs_set(0)
+        return default if value == "" else value
+
+    def choose(self, title, items):
+        if len(items) == 1:
+            return items[0]
+        index = 0
+        while True:
+            self.screen.erase()
+            height, width = self.screen.getmaxyx()
+            self.screen.addnstr(0, 0, f" {title}", width - 1, curses.A_BOLD)
+            for n, item in enumerate(items[: height - 3]):
+                self.screen.addnstr(2 + n, 1, item.ljust(width - 2), width - 2, curses.A_REVERSE if n == index else 0)
+            self.status("Enter choose   q back")
+            key = self.screen.getch()
+            if key in (ord("j"), curses.KEY_DOWN):
+                index = min(index + 1, len(items) - 1)
+            elif key in (ord("k"), curses.KEY_UP):
+                index = max(index - 1, 0)
+            elif key in (10, 13, curses.KEY_ENTER):
+                return items[index]
+            elif key in (ord("q"), 27):
+                return None
+
+    def view(self, title, text):
+        lines = text.splitlines() or ["(empty)"]
+        offset = 0
+        while True:
+            self.screen.erase()
+            height, width = self.screen.getmaxyx()
+            self.screen.addnstr(0, 0, f" {title}", width - 1, curses.A_BOLD)
+            for n, line in enumerate(lines[offset: offset + height - 3]):
+                self.screen.addnstr(2 + n, 0, line, width - 1)
+            self.status(f"{offset + 1}-{min(offset + height - 3, len(lines))}/{len(lines)}   j/k scroll   q back")
+            key = self.screen.getch()
+            page = height - 3
+            if key in (ord("j"), curses.KEY_DOWN):
+                offset = min(offset + 1, max(0, len(lines) - page))
+            elif key in (ord("k"), curses.KEY_UP):
+                offset = max(offset - 1, 0)
+            elif key in (curses.KEY_NPAGE, ord(" ")):
+                offset = min(offset + page, max(0, len(lines) - page))
+            elif key == curses.KEY_PPAGE:
+                offset = max(offset - page, 0)
+            elif key == ord("G"):
+                offset = max(0, len(lines) - page)
+            elif key in (ord("q"), 27):
+                return
+
+    # Actions
+
+    def act(self, label, *args):
+        self.status(f"{label}...")
+        result = remote(*args)
+        if result.returncode:
+            self.message = (result.stderr.strip().splitlines() or ["failed"])[-1]
+        else:
+            self.message = f"{label}: done"
+        self.refresh()
+
+    def attach(self):
+        row = self.current
+        if row and window("ws:" + row["name"], f"{shlex.quote(REMOTE)} attach {row['name']}"):
+            raise SystemExit  # the popup closes; the attached window is behind it
+
+    def tunnel(self):
+        row = self.current
+        if not row:
+            return
+        port = self.prompt("first local port", "18400")
+        if not port or not port.isdigit():
+            return
+        window("tunnel:" + row["name"], f"{shlex.quote(REMOTE)} tunnel {row['name']} --local-port {port}; read -n1 -p 'closed; any key'",
+               background=True)
+        self.message = f"tunnel for {row['name']} opened in a window; ports from {port}"
+
+    def logs(self):
+        row = self.current
+        if not row:
+            return
+        target = self.choose("logs: which?", list(row.get("components", {})) + ["db"])
+        if target:
+            result = remote("logs", row["name"], target, "--tail", "500")
+            self.view(f"{row['name']} {target}", result.stdout if not result.returncode else result.stderr)
+
+    def inspect(self):
+        row = self.current
+        if row:
+            result = remote("inspect", row["name"])
+            self.view(f"inspect {row['name']}", result.stdout or result.stderr)
+
+    def destroy(self):
+        row = self.current
+        if not row:
+            return
+        typed = self.prompt(f"type {row['name']} to destroy it and its data")
+        if typed == row["name"]:
+            self.act("destroy", "destroy", row["name"], "--yes")
+        else:
+            self.message = "not destroyed"
+
+    def claude(self):
+        row = self.current
+        if row:
+            self.act("claude", "claude", row["name"])
+            self.attach()
+
+    def create(self):
+        recipes = sorted(p.stem for p in (REPO / "runtime/recipes").glob("*.json"))
+        recipe = self.choose("recipe", recipes)
+        if not recipe:
+            return
+        spec = json.loads((REPO / "runtime/recipes" / (recipe + ".json")).read_text())
+        name = self.prompt("workspace name")
+        if not name:
+            return
+        command = f"{shlex.quote(REMOTE)} create {shlex.quote(name)} --recipe {recipe}"
+        for cname, component in spec.get("components", {}).items():
+            if component.get("seed"):
+                continue
+            default = component.get("source", "")
+            path = self.prompt(f"checkout for {cname}", default)
+            if not path:
+                return
+            command += f" --from {shlex.quote(cname + '=' + path)}"
+        window("create:" + name, command + "; echo; read -n1 -p 'any key to close'")
+        self.message = f"creating {name} in a window; press r to refresh"
+
+    def run(self):
+        actions = {ord("a"): self.attach, 10: self.attach, 13: self.attach, curses.KEY_ENTER: self.attach,
+                   ord("t"): self.tunnel, ord("l"): self.logs, ord("i"): self.inspect, ord("d"): self.destroy,
+                   ord("c"): self.claude, ord("n"): self.create, ord("r"): self.refresh,
+                   ord("s"): lambda: self.current and self.act("start", "start", self.current["name"]),
+                   ord("x"): lambda: self.current and self.act("stop", "stop", self.current["name"]),
+                   ord("?"): lambda: self.view("help", "\n".join(HELP))}
+        while True:
+            self.draw()
+            key = self.screen.getch()
+            if key in (ord("q"), 27):
+                return
+            if key in (ord("j"), curses.KEY_DOWN):
+                self.index = min(self.index + 1, max(0, len(self.rows) - 1))
+            elif key in (ord("k"), curses.KEY_UP):
+                self.index = max(self.index - 1, 0)
+            elif key in actions:
+                actions[key]()
+
+
+def main():
+    if not HOST:
+        sys.exit("set EGDIR_HOST=user@host")
+    curses.wrapper(lambda screen: UI(screen).run())
+
+
+if __name__ == "__main__":
+    main()

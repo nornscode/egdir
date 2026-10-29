@@ -34,7 +34,8 @@ Everything the CLI does is plain tmux underneath; `tmux list-windows -t main`, `
 `bin/egdir-remote --host user@host` (or `EGDIR_HOST`) controls the separately
 installed workspace runtime: `install`, `recipes`, `create`, `list`,
 `inspect`, `attach`, `start`, `stop`, `destroy`, `port`, `tunnel`, `logs`,
-`export`, `send`, and `claude`. See `docs/remote-prototype.md`. A workspace
+`export`, `send`, and `claude`; `bin/egdir-ui` is a tmux-popup picker over
+them. See `docs/remote-prototype.md`. A workspace
 holds several components (repositories) described by a recipe in
 `runtime/recipes/`; each has a tmux window named after it in session `work`.
 Records are in `~/.local/state/egdir/workspaces`, the installation under
