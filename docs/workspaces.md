@@ -4,7 +4,9 @@ Status: implementation in progress, 2026-10-29. Local `workspace capture`
 and `workspace export` are implemented (see README). The [remote
 runtime](remote-prototype.md) implements create, inspect, attach, start,
 stop, destroy, logs, export, inbox, and SSH tunnels for recipe-described
-multi-component workspaces on a Linux host with Docker. Service secrets,
+multi-component workspaces on a Linux host with Docker, and an installed
+box drives windows inside a workspace with `egdir tail`, `egdir send`, and
+`egdir status`. Service secrets, hook events from inside a workspace,
 browser isolation, stable ingress, and Norns binding remain planned.
 
 ## Direction
@@ -57,10 +59,38 @@ egdir-remote create NAME [--recipe R | --recipe-file F] [--from COMP=PATH ...]
 egdir-remote list [--json] | inspect NAME | logs NAME [COMP|db]
 egdir-remote attach NAME | start NAME | stop NAME | destroy NAME [--yes]
 egdir-remote tunnel NAME [--component COMP] [--local-port P]
-egdir-remote export NAME [--component COMP] --to PATH | send NAME FILE...
+egdir-remote export NAME [--component COMP] --to PATH | upload NAME FILE...
+egdir-remote claude NAME [--import-auth] | windows NAME | tail NAME WINDOW | send NAME WINDOW TEXT...
 ```
 
-Folding this into `egdir workspace ...` on an installed box is pending.
+On an installed box the same runtime is `egdir workspace ...`, and `egdir
+tail`, `egdir send`, and `egdir status` accept `workspace:window` targets.
+
+## Agents inside workspaces
+
+The box's tmux conventions apply inside a workspace unchanged: an agent is
+a process in a window, driven by reading the window and typing into it.
+The runtime adds no second control protocol. Where this stands:
+
+1. Done. `claude NAME` copies the box's Claude Code binary into the
+   workspace and opens a `claude` window in `/workspace`; `windows`,
+   `tail`, and `send` read and drive any window; `egdir status` on the box
+   lists `workspace:window` rows beside the ones in `main`, so
+   `egdir_exec egdir status` shows Fulla everything at once.
+2. Next: install egdir proper on the workspace host (`box/install.sh` from
+   a `~/.egdir` checkout) so `egdir` and `fulla-host` are there. Fulla then
+   creates a workspace, starts an agent, and talks to it with the
+   `egdir_exec` tool and the commands above; no new Fulla tools are needed
+   for the first version. The runtime's install path becomes
+   `~/.egdir/box/runtime.py` and `bin/egdir-remote` stays the laptop view.
+3. Next: hook events from inside a workspace. Give the inner Claude the
+   box's `settings.json` hooks with a notify script that posts
+   `workspace:window` as the window name, so a stopped session or a
+   question inside a workspace reaches Fulla like one in `main`.
+4. Later: per-component secrets injected from `~/.config/egdir/env` into
+   the component env files, so Fulla herself (a Norns agent) can run as a
+   component beside Norns; a Sleipnir worker inside a workspace; the
+   picker's `c` key using `send` to deliver a task without attaching.
 
 Preserve existing commands and the `main` tmux session. Bare `egdir` keeps
 its attachment behavior. The laptop shell function currently sends all

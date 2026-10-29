@@ -121,7 +121,7 @@ modified.
 bin/egdir-remote create norns-dev --recipe norns --from norns=~/projects/norns
 bin/egdir-remote export norns-dev --to /tmp/norns-result          # one component: no --component needed
 bin/egdir-remote export demo --component web --to /tmp/web-result --include notes.txt
-bin/egdir-remote send demo ./design.md ./fixture.sql               # lands in ~/inbox inside the workspace
+bin/egdir-remote upload demo ./design.md ./fixture.sql             # lands in ~/inbox inside the workspace
 ```
 
 `export` copies the component out of the container and writes a new Git
@@ -141,6 +141,23 @@ By default no credentials are copied; log in with `/login` in the window.
 `--import-auth` copies a private snapshot of the host's login whose refresh
 is not synchronised, so separate logins are preferable for long-lived use.
 No permissions are bypassed inside the workspace.
+
+Every window inside a workspace can be read and typed into without
+attaching, the same way `egdir tail` and `egdir send` drive session `main`
+on an installed box:
+
+```bash
+bin/egdir-remote windows norns-dev                      # JSON: name, path, last activity, bell
+bin/egdir-remote tail norns-dev claude 60               # what the claude window shows
+bin/egdir-remote send norns-dev claude fix the failing setup test
+bin/egdir-remote send norns-dev claude y                # answer a prompt
+```
+
+On the box itself the target is `workspace:window`: `egdir tail
+norns-dev:claude`, `egdir send norns-dev:claude y`, and `egdir status`
+lists those windows after the ones in `main`. `egdir workspace <command>`
+is the runtime CLI (list, create, start, stop, claude, destroy, ...). That
+is the surface Fulla drives through `egdir_exec`; see the workspace plan.
 
 ## On the host
 

@@ -623,6 +623,49 @@ def inbox(record):
     print(output("docker", "exec", "-u", "workspace", record["container"], "ls", "-la", HOME + "/inbox"))
 
 
+def window_rows(record):
+    """Windows of the workspace's tmux session with path, last activity and bell flag."""
+    # No control characters as separators: tmux replaces them in some locales.
+    result = subprocess.run(["docker", "exec", record["container"], "tmux", "list-windows", "-t", "work", "-F",
+                             "#{window_activity}|#{window_bell_flag}|#{window_name}|#{pane_current_path}"],
+                            capture_output=True, text=True)
+    rows = []
+    for line in result.stdout.splitlines() if result.returncode == 0 else []:
+        activity, bell, wname, path = line.split("|", 3)
+        rows.append({"name": wname, "path": path, "activity": int(activity), "bell": bell == "1"})
+    return rows
+
+
+def status_rows():
+    """One tab-separated line per window of each running workspace, for `egdir status`."""
+    now = int(time.time())
+    for record in records():
+        if record.get("state") not in ("ready", "failed"):
+            continue
+        for row in window_rows(record):
+            idle = now - row["activity"]
+            age = f"{idle}s" if idle < 60 else f"{idle // 60}m" if idle < 3600 else f"{idle // 3600}h"
+            print(f"{record['name']}:{row['name']}\t{row['path']}\t{age}\t{'yes' if row['bell'] else '-'}\tworkspace {record['name']}")
+
+
+def need_window(record, wname):
+    if wname not in windows(record):
+        raise ValueError(f"no window '{wname}' in {record['name']} (windows: {', '.join(windows(record)) or 'none; is it running?'})")
+    return "work:" + wname
+
+
+def tail(record, wname, lines):
+    target = need_window(record, wname)
+    text = output("docker", "exec", record["container"], "tmux", "capture-pane", "-p", "-t", target, "-S", f"-{lines}")
+    print(text.rstrip("\n"))
+
+
+def send(record, wname, text):
+    target = need_window(record, wname)
+    docker(record, "tmux", "send-keys", "-t", target, "-l", "--", text)
+    docker(record, "tmux", "send-keys", "-t", target, "Enter")
+
+
 def claude(record, import_auth):
     binary = (Path.home() / ".local/bin/claude").resolve(strict=True)
     ensure_session(record)
@@ -650,9 +693,17 @@ def main():
     sub.add_parser("build", help="build a recipe's image").add_argument("recipe", nargs="?", default="smoke")
     sub.add_parser("list", help="all workspaces").add_argument("--json", action="store_true")
     sub.add_parser("recipes", help="recipes installed on this host")
-    for command in ("create", "inspect", "attach", "start", "stop", "destroy", "port", "logs", "export", "inbox", "claude"):
+    sub.add_parser("status", help="window rows of running workspaces, tab separated, for egdir status")
+    for command in ("create", "inspect", "attach", "start", "stop", "destroy", "port", "logs", "export", "inbox", "claude",
+                    "windows", "tail", "send"):
         p = sub.add_parser(command)
         p.add_argument("name", type=name)
+        if command in ("tail", "send"):
+            p.add_argument("window", help="tmux window inside the workspace (egdir runtime windows NAME)")
+        if command == "tail":
+            p.add_argument("--lines", type=int, default=40)
+        if command == "send":
+            p.add_argument("text", nargs="+", help="typed into the window, then Enter")
         if command == "create":
             p.add_argument("--recipe", help="recipe name or path to a recipe JSON file")
             p.add_argument("--source-dir", help="uploaded snapshot directory with one subdirectory per component")
@@ -680,6 +731,8 @@ def main():
             for path in sorted(RECIPES.glob("*.json")):
                 spec = load_recipe(str(path))
                 print(spec["name"], " ".join(f"{c}:{s.get('port', '-')}" for c, s in spec["components"].items()))
+        elif args.command == "status":
+            status_rows()
         elif args.command == "create":
             create(args)
         elif args.command == "list":
@@ -715,6 +768,12 @@ def main():
                 inbox(record)
             elif args.command == "claude":
                 claude(record, args.import_auth)
+            elif args.command == "windows":
+                print(json.dumps(window_rows(record)))
+            elif args.command == "tail":
+                tail(record, args.window, args.lines)
+            elif args.command == "send":
+                send(record, args.window, " ".join(args.text))
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"egdir runtime: {error}\n")
 

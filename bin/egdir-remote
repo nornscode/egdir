@@ -28,7 +28,8 @@ p = sub.add_parser("install", help="copy the runtime to the host and build recip
 p.add_argument("--build", action="append", default=[], metavar="RECIPE")
 sub.add_parser("list").add_argument("--json", action="store_true")
 sub.add_parser("recipes")
-for command in ("create", "inspect", "attach", "start", "stop", "destroy", "port", "tunnel", "logs", "export", "send", "claude"):
+for command in ("create", "inspect", "attach", "start", "stop", "destroy", "port", "tunnel", "logs", "export", "upload", "claude",
+                "windows", "tail", "send"):
     p = sub.add_parser(command)
     p.add_argument("name")
     if command == "create":
@@ -52,8 +53,14 @@ for command in ("create", "inspect", "attach", "start", "stop", "destroy", "port
         p.add_argument("--component")
         p.add_argument("--to", required=True)
         p.add_argument("--include", action="append", default=[])
+    if command == "upload":
+        p.add_argument("files", nargs="+", help="copied into ~/inbox inside the workspace")
+    if command in ("tail", "send"):
+        p.add_argument("window", help="tmux window inside the workspace (see windows)")
+    if command == "tail":
+        p.add_argument("lines", nargs="?", type=int, default=40)
     if command == "send":
-        p.add_argument("files", nargs="+")
+        p.add_argument("text", nargs="+", help="typed into the window, then Enter")
     if command == "claude":
         p.add_argument("--import-auth", action="store_true")
 args = parser.parse_args()
@@ -105,7 +112,7 @@ def body():
         print(f"installed runtime at {args.host}:~/{REMOTE_ROOT}")
         sys.exit(0)
 
-    command = [args.command if args.command not in ("tunnel", "send") else {"tunnel": "port", "send": "inbox"}[args.command]]
+    command = [args.command if args.command not in ("tunnel", "upload") else {"tunnel": "port", "upload": "inbox"}[args.command]]
     if hasattr(args, "name"):
         command.append(args.name)
 
@@ -165,6 +172,10 @@ def body():
         command += [args.target, "--tail", str(args.tail)]
     elif args.command == "claude" and args.import_auth:
         command.append("--import-auth")
+    elif args.command == "tail":
+        command += [args.window, "--lines", str(args.lines)]
+    elif args.command == "send":
+        command += [args.window, "--", " ".join(args.text)]
 
     if args.command == "tunnel":
         if not 1 <= args.local_port <= 65535:
@@ -214,8 +225,8 @@ def body():
         print(f"exported to {destination}; changes since capture are in .git/egdir-changes.patch")
         sys.exit(0)
 
-    if args.command == "send":
-        with tempfile.TemporaryDirectory(prefix="egdir-send-") as temp:
+    if args.command == "upload":
+        with tempfile.TemporaryDirectory(prefix="egdir-upload-") as temp:
             archive = Path(temp) / "inbox.tar"
             with tarfile.open(archive, "w") as tar:
                 for item in args.files:
@@ -224,7 +235,7 @@ def body():
                         parser.exit(1, f"no such file: {item}\n")
                     tar.add(path, arcname=path.name)
             with archive.open("rb") as stream:
-                remote(command, stdin=stream)
+                remote(["inbox", args.name], stdin=stream)
         sys.exit(0)
 
     tty = ["-t"] if args.command in ("attach", "destroy", "claude") else []

@@ -18,11 +18,14 @@ Commands:
   status                        windows: name, dir, idle, bell, last hook event
   tail <window> [lines]         what a window shows now (default 40 lines)
   send <window> <text...>       type into a window and press Enter
+                                <window> may be <workspace>:<window> for a managed workspace
   new <name> [git-url] [-- claude args]
                                 clone or init ~/projects/<name>, open its window running claude
   resume <name> [uuid]          open <name>'s window with claude --continue or --resume <uuid>
   sessions <name>               Claude session uuids for a project, newest first
-  workspace capture|export     local source snapshots (workspace --help)
+  workspace <command> [args]    managed workspaces: list, create, start, stop, claude,
+                                windows, tail, send, ... (workspace --help); capture and
+                                export snapshot local source
   apply                         pull ~/.egdir and re-run its installer
   doctor                        check the pieces
   llms                          the agent guide (AGENTS.md)
@@ -34,33 +37,47 @@ USAGE
 }
 
 die() { echo "egdir: $*" >&2; exit 1; }
+RUNTIME=${EGDIR_ROOT:-$ROOT}/box/runtime.py
+runtime() { python3 "$RUNTIME" "$@"; }
+# A target like norns-dev:claude names a window inside a managed workspace's container.
+workspace_target() { case "$1" in *:*) return 0 ;; *) return 1 ;; esac; }
 need_window() { tmux list-windows -t "$SESSION" -F '#W' 2>/dev/null | grep -qx -- "$1" || die "no window '$1' (egdir status)"; }
 project_dir() { echo "$HOME/projects/$1"; }
 # Claude keys transcripts by the project path with / turned into -
 slug() { echo "$1" | sed 's|/|-|g'; }
 
 cmd_status() {
-  tmux has-session -t "$SESSION" 2>/dev/null || die "tmux session '$SESSION' is not running (systemctl --user start egdir-tmux)"
   local now; now=$(date +%s)
+  if ! tmux has-session -t "$SESSION" 2>/dev/null; then
+    ls "$STATE"/workspaces/*.json >/dev/null 2>&1 || die "tmux session '$SESSION' is not running (systemctl --user start egdir-tmux)"
+    echo "egdir: tmux session '$SESSION' is not running (systemctl --user start egdir-tmux)" >&2
+  fi
   printf '%-18s %-28s %-8s %-4s %s\n' WINDOW DIR IDLE BELL LAST
-  tmux list-windows -t "$SESSION" -F '#W|#{pane_current_path}|#{window_activity}|#{window_bell_flag}' | while IFS='|' read -r w dir act bell; do
+  tmux list-windows -t "$SESSION" -F '#W|#{pane_current_path}|#{window_activity}|#{window_bell_flag}' 2>/dev/null | while IFS='|' read -r w dir act bell; do
     local idle=$(( now - act )) last="-"
     local age; if [ $idle -lt 60 ]; then age="${idle}s"; elif [ $idle -lt 3600 ]; then age="$((idle/60))m"; else age="$((idle/3600))h"; fi
     [ -f "$STATE/events/$w.json" ] && last=$(jq -r '"\(.event) \(.message // "" | .[0:60])"' "$STATE/events/$w.json")
     printf '%-18s %-28s %-8s %-4s %s\n' "$w" "${dir/#$HOME/~}" "$age" "$([ "$bell" = 1 ] && echo yes || echo -)" "$last"
+  done || true  # pipefail: no session is not an error here
+  # Managed workspaces: one row per window inside each running workspace, as workspace:window.
+  ls "$STATE"/workspaces/*.json >/dev/null 2>&1 || return 0
+  runtime status 2>/dev/null | while IFS=$'\t' read -r w dir age bell last; do
+    printf '%-18s %-28s %-8s %-4s %s\n' "$w" "$dir" "$age" "$bell" "$last"
   done
 }
 
 cmd_tail() {
   local w=${1:?usage: egdir tail <window> [lines]} n=${2:-40}
+  workspace_target "$w" && exec python3 "$RUNTIME" tail "${w%%:*}" "${w#*:}" --lines "$n"
   need_window "$w"
   tmux capture-pane -p -t "$SESSION:$w" -S "-$n" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
 }
 
 cmd_send() {
   local w=${1:?usage: egdir send <window> <text...>}; shift
-  need_window "$w"
   [ $# -gt 0 ] || die "nothing to send"
+  workspace_target "$w" && exec python3 "$RUNTIME" send "${w%%:*}" "${w#*:}" -- "$*"
+  need_window "$w"
   tmux send-keys -t "$SESSION:$w" -l -- "$*"
   tmux send-keys -t "$SESSION:$w" Enter
 }
@@ -131,7 +148,12 @@ case "${1:-help}" in
   new) shift; cmd_new "$@" ;;
   resume) shift; cmd_resume "$@" ;;
   sessions) shift; cmd_sessions "$@" ;;
-  workspace) shift; exec python3 "${EGDIR_ROOT:-$ROOT}/box/workspace.py" "$@" ;;
+  workspace) shift
+    case "${1:-}" in
+      capture) exec python3 "${EGDIR_ROOT:-$ROOT}/box/workspace.py" "$@" ;;
+      export) if [ "${2:-}" = "--from" ]; then exec python3 "${EGDIR_ROOT:-$ROOT}/box/workspace.py" "$@"; else exec python3 "$RUNTIME" "$@"; fi ;;
+      *) exec python3 "$RUNTIME" "$@" ;;
+    esac ;;
   apply) cmd_apply ;;
   doctor) cmd_doctor ;;
   llms) cat "$ROOT/AGENTS.md" ;;

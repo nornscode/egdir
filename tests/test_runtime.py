@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -137,6 +138,30 @@ class StateTests(unittest.TestCase):
                  "components": {"web": {"ready": True, "box_address": "127.0.0.1:1"}, "api": {"ready": False, "box_address": None}}}]
         self.assertIn("1/2", r.table(rows))
         self.assertIn("web=127.0.0.1:1", r.table(rows))
+
+    def test_send_and_tail_address_a_window_in_session_work(self):
+        record = {"name": "demo", "container": "c"}
+        calls = []
+        with patch.object(r, "windows", return_value=["shell", "claude"]), \
+                patch.object(r, "docker", side_effect=lambda rec, *a: calls.append(a)):
+            r.send(record, "claude", "fix the tests")
+        self.assertEqual(calls, [("tmux", "send-keys", "-t", "work:claude", "-l", "--", "fix the tests"),
+                                 ("tmux", "send-keys", "-t", "work:claude", "Enter")])
+        with patch.object(r, "windows", return_value=["shell"]):
+            with self.assertRaisesRegex(ValueError, "no window 'claude'"):
+                r.tail(record, "claude", 40)
+
+    def test_box_cli_routes_workspace_targets_to_the_runtime(self):
+        env = dict(os.environ, EGDIR_ROOT=self.temp.name, HOME=self.temp.name)
+        (Path(self.temp.name) / "box").mkdir()
+        (Path(self.temp.name) / "box/runtime.py").write_text("import sys; print(sys.argv[1:])")
+        cli = str(Path(__file__).parents[1] / "box/egdir")
+        out = subprocess.check_output([cli, "send", "demo:claude", "fix", "the tests"], env=env, text=True)
+        self.assertEqual(out.strip(), "['send', 'demo', 'claude', '--', 'fix the tests']")
+        out = subprocess.check_output([cli, "tail", "demo:claude", "5"], env=env, text=True)
+        self.assertEqual(out.strip(), "['tail', 'demo', 'claude', '--lines', '5']")
+        out = subprocess.check_output([cli, "workspace", "list", "--json"], env=env, text=True)
+        self.assertEqual(out.strip(), "['list', '--json']")
 
 
 if __name__ == "__main__":

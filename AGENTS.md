@@ -14,6 +14,7 @@ egdir is one Linux box that hosts coding agents. It is tmux plus conventions. If
 egdir status                       windows: name, dir, idle time, bell, last hook event
 egdir tail <window> [lines]        what a window shows now
 egdir send <window> <text...>      type into a window and press Enter
+                                   <window> may be <workspace>:<window> inside a managed workspace
 egdir new <name> [git-url] [-- claude args]
                                    clone or init ~/projects/<name>, open its window running claude
 egdir resume <name> [uuid]         open <name>'s window running claude --continue, or --resume <uuid>
@@ -22,6 +23,8 @@ egdir workspace capture --from PATH --to PATH [--include FILE]
                                    copy dirty source into a new local Git checkout
 egdir workspace export --from PATH --to PATH [--include FILE]
                                    export a captured checkout and changes since capture
+egdir workspace <command> ...      the managed-workspace runtime: list, create, start, stop,
+                                   claude, windows, tail, send, logs, destroy (workspace --help)
 egdir apply                        pull ~/.egdir and re-run its installer (idempotent, never kills tmux)
 egdir doctor                       check tmux, claude, gh, docker, fulla-host, hooks
 egdir llms                         this page
@@ -34,10 +37,13 @@ Everything the CLI does is plain tmux underneath; `tmux list-windows -t main`, `
 `bin/egdir-remote --host user@host` (or `EGDIR_HOST`) controls the separately
 installed workspace runtime: `install`, `recipes`, `create`, `list`,
 `inspect`, `attach`, `start`, `stop`, `destroy`, `port`, `tunnel`, `logs`,
-`export`, `send`, and `claude`; `bin/egdir-ui` is a tmux-popup picker over
-them. See `docs/remote-prototype.md`. A workspace
-holds several components (repositories) described by a recipe in
-`runtime/recipes/`; each has a tmux window named after it in session `work`.
+`export`, `upload`, `claude`, `windows`, `tail`, and `send`; `bin/egdir-ui`
+is a tmux-popup picker over them. See `docs/remote-prototype.md`. A
+workspace holds several components (repositories) described by a recipe in
+`runtime/recipes/`; each has a tmux window named after it in session
+`work`. `egdir status` lists those windows as `workspace:window`, and
+`egdir tail` and `egdir send` accept that form, so an agent inside a
+workspace is driven exactly like one in `main`.
 Records are in `~/.local/state/egdir/workspaces`, the installation under
 `~/.local/share/egdir-prototype`, and Docker resources carry the
 `dev.egdir.workspace` label; `destroy` removes only those. Do not change
