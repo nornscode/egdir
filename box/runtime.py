@@ -566,7 +566,7 @@ def status(record):
     for cname, component in components(record).items():
         address = host_address(record, cname) if running else None
         data["components"][cname] = {
-            "path": workdir(record, cname), "port": component.get("port"), "address": address,
+            "path": workdir(record, cname), "port": component.get("port"), "box_address": address,
             "ready": component_ready(record, cname) if address else False,
             "window": cname in present, "source": (record.get("sources") or {}).get(cname)}
     data["sessions"] = present
@@ -574,12 +574,12 @@ def status(record):
 
 
 def table(rows):
-    header = ("NAME", "STATE", "RECIPE", "READY", "ADDRESSES")
+    header = ("NAME", "STATE", "RECIPE", "READY", "ON BOX (tunnel to reach)")
     lines = [header]
     for data in rows:
         comps = data["components"]
         ready = sum(1 for c in comps.values() if c["ready"])
-        addresses = " ".join(f"{n}={c['address']}" for n, c in comps.items() if c["address"])
+        addresses = " ".join(f"{n}={c['box_address']}" for n, c in comps.items() if c["box_address"])
         lines.append((data["name"], data["state"], data["recipe"], f"{ready}/{len(comps)}", addresses or "-"))
     widths = [max(len(row[i]) for row in lines) for i in range(len(header))]
     return "\n".join("  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)).rstrip() for row in lines)

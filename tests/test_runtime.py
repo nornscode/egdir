@@ -134,7 +134,7 @@ class StateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no workspace"):
             r.load("missing")
         rows = [{"name": "demo", "state": "ready", "recipe": "pair",
-                 "components": {"web": {"ready": True, "address": "127.0.0.1:1"}, "api": {"ready": False, "address": None}}}]
+                 "components": {"web": {"ready": True, "box_address": "127.0.0.1:1"}, "api": {"ready": False, "box_address": None}}}]
         self.assertIn("1/2", r.table(rows))
         self.assertIn("web=127.0.0.1:1", r.table(rows))
 

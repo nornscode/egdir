@@ -83,12 +83,12 @@ class UI:
         self.screen.erase()
         height, width = self.screen.getmaxyx()
         self.screen.addnstr(0, 0, f" egdir workspaces  {HOST}", width - 1, curses.A_BOLD)
-        header = f" {'NAME':<14}{'STATE':<10}{'RECIPE':<12}{'READY':<7}COMPONENTS"
+        header = f" {'NAME':<14}{'STATE':<10}{'RECIPE':<12}{'READY':<7}COMPONENTS:PORT ON BOX  (t opens a tunnel)"
         self.screen.addnstr(2, 0, header, width - 1, curses.A_UNDERLINE)
         for n, row in enumerate(self.rows[: height - 7]):
             comps = row.get("components", {})
             ready = sum(1 for c in comps.values() if c.get("ready"))
-            parts = " ".join(f"{name}{':' + c['address'].rsplit(':', 1)[-1] if c.get('address') else ''}"
+            parts = " ".join(f"{name}{':' + c['box_address'].rsplit(':', 1)[-1] if c.get('box_address') else ''}"
                              for name, c in comps.items())
             line = f" {row['name']:<14}{row['state']:<10}{row['recipe']:<12}{ready}/{len(comps):<5} {parts}"
             attr = curses.A_REVERSE if n == self.index else curses.A_NORMAL

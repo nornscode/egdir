@@ -33,7 +33,7 @@ Component ports bind only to the host's loopback and reach the laptop over
 at `--local-port`. Databases are never published.
 
 ```bash
-bin/egdir-remote inspect demo            # JSON: components, addresses, readiness, windows
+bin/egdir-remote inspect demo            # JSON: components, box_address (loopback on the box), readiness, windows
 bin/egdir-remote logs demo web --tail 50 # what a component's tmux window shows
 bin/egdir-remote logs demo db            # the Postgres container log
 bin/egdir-remote stop demo               # containers stop; files and data stay
