@@ -22,6 +22,7 @@ Commands:
                                 clone or init ~/projects/<name>, open its window running claude
   resume <name> [uuid]          open <name>'s window with claude --continue or --resume <uuid>
   sessions <name>               Claude session uuids for a project, newest first
+  workspace capture|export     local source snapshots (workspace --help)
   apply                         pull ~/.egdir and re-run its installer
   doctor                        check the pieces
   llms                          the agent guide (AGENTS.md)
@@ -130,6 +131,7 @@ case "${1:-help}" in
   new) shift; cmd_new "$@" ;;
   resume) shift; cmd_resume "$@" ;;
   sessions) shift; cmd_sessions "$@" ;;
+  workspace) shift; exec python3 "${EGDIR_ROOT:-$ROOT}/box/workspace.py" "$@" ;;
   apply) cmd_apply ;;
   doctor) cmd_doctor ;;
   llms) cat "$ROOT/AGENTS.md" ;;

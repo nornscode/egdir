@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Run source capture/export on the laptop without installing the host CLI.
+set -euo pipefail
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+exec python3 "$ROOT/box/workspace.py" "$@"

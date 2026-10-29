@@ -1,0 +1,723 @@
+#!/usr/bin/env python3
+"""Host-side isolated workspace runtime. Never changes existing tmux sessions.
+
+A workspace is one terminal container, one private Postgres, one Docker
+network, and persistent code/home/database volumes. A recipe describes the
+stack inside it: several components (repositories), each with its own
+directory under /workspace, setup and run commands, port, and environment,
+sharing the container, the tmux session `work`, and the database server.
+"""
+import argparse
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import secrets
+import shlex
+import shutil
+import string
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+from urllib.request import urlopen
+
+ROOT = Path(__file__).resolve().parents[1]
+STATE = Path(os.environ.get("EGDIR_STATE", str(Path.home() / ".local/state/egdir/workspaces")))
+INCOMING = ROOT / "incoming"
+OUTGOING = ROOT / "outgoing"
+RECIPES = ROOT / "runtime/recipes"
+LABEL = "dev.egdir.workspace"
+NAME = r"[a-z][a-z0-9-]{0,39}"
+DBNAME = r"[a-z][a-z0-9_]{0,62}"
+HOME = "/home/workspace"
+ENV_DIR = HOME + "/.egdir/env"
+
+# Workspaces created before recipes existed. Their containers already carry
+# DATABASE_URL, and their one component runs in a tmux window called "app".
+LEGACY = {
+    "smoke": {"version": 1, "name": "smoke", "image": "egdir-workspace:dev", "databases": ["workspace"],
+              "components": {"app": {"path": ".", "run": "python app.py", "port": 4000, "ready": "/", "env": {}}}},
+    "norns": {"version": 1, "name": "norns", "image": "egdir-workspace:norns", "databases": ["workspace", "workspace_test"],
+              "components": {"app": {"path": ".", "run": "mix phx.server", "port": 4001, "ready": "/", "env": {}}}},
+}
+
+
+def run(*args, **kwargs):
+    """Run a command, discarding its stdout unless asked; our own stdout is for results."""
+    kwargs.setdefault("stdout", subprocess.DEVNULL)
+    return subprocess.run(args, check=True, text=True, **kwargs)
+
+
+def stream(*args, **kwargs):
+    return subprocess.run(args, check=True, text=True, stdout=sys.stderr, **kwargs)
+
+
+def output(*args, **kwargs):
+    return subprocess.check_output(args, text=True, **kwargs).strip()
+
+
+def quiet(*args):
+    return subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def name(value):
+    if not re.fullmatch(NAME, value):
+        raise argparse.ArgumentTypeError("use lowercase letters, digits, and hyphens; start with a letter")
+    return value
+
+
+# Records and secrets
+
+def record_path(workspace):
+    return STATE / (workspace + ".json")
+
+
+def save(record):
+    path = record_path(record["name"])
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(record, indent=2) + "\n")
+    tmp.replace(path)
+
+
+def load(value):
+    path = record_path(value)
+    if not path.is_file():
+        for candidate in records():
+            if candidate["id"] == value:
+                return candidate
+        raise ValueError(f"no workspace named {value}")
+    return json.loads(path.read_text())
+
+
+def records():
+    for path in sorted(STATE.glob("*.json")):
+        if not path.name.endswith(".compose.json"):
+            yield json.loads(path.read_text())
+
+
+def secret_path(record):
+    return STATE / (record["name"] + ".secret")
+
+
+def write_secret(record, data):
+    fd = os.open(secret_path(record), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as file:
+        json.dump(data, file)
+
+
+def secret(record):
+    path = secret_path(record)
+    if path.is_file():
+        return json.loads(path.read_text())
+    # Older workspaces kept the password only inside the database container. Recover it once.
+    env = output("docker", "inspect", "--format", "{{range .Config.Env}}{{println .}}{{end}}", record["db"]).splitlines()
+    password = next((line.split("=", 1)[1] for line in env if line.startswith("POSTGRES_PASSWORD=")), None)
+    if not password:
+        raise ValueError("no database password is recorded for this workspace")
+    data = {"db_password": password}
+    write_secret(record, data)
+    return data
+
+
+# Recipes
+
+def load_recipe(ref):
+    path = Path(ref)
+    if path.suffix != ".json":
+        if not re.fullmatch(NAME, ref):
+            raise ValueError(f"invalid recipe name {ref!r}")
+        path = RECIPES / (ref + ".json")
+    if not path.is_file():
+        raise ValueError(f"no recipe at {path}")
+    try:
+        return validate_recipe(json.loads(path.read_text()))
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from None
+
+
+def validate_recipe(recipe):
+    if not isinstance(recipe, dict) or recipe.get("version") != 1:
+        raise ValueError("recipe version must be 1")
+    for key in ("name", "image"):
+        if not isinstance(recipe.get(key), str) or not recipe[key]:
+            raise ValueError(f"recipe needs a string {key}")
+    if not re.fullmatch(NAME, recipe["name"]):
+        raise ValueError("recipe name must be lowercase letters, digits, and hyphens")
+    if "dockerfile" in recipe and not isinstance(recipe["dockerfile"], str):
+        raise ValueError("dockerfile must be a string")
+    databases = recipe.setdefault("databases", [])
+    if not isinstance(databases, list) or len(set(databases)) != len(databases) \
+            or not all(isinstance(d, str) and re.fullmatch(DBNAME, d) for d in databases):
+        raise ValueError("databases must be a list of distinct names: lowercase letters, digits, underscores")
+    components = recipe.get("components")
+    if not isinstance(components, dict) or not components:
+        raise ValueError("recipe needs at least one component")
+    paths, ports = set(), set()
+    for cname, component in components.items():
+        if not re.fullmatch(NAME, cname) or cname in ("shell", "claude", "db"):
+            raise ValueError(f"invalid component name {cname!r}")
+        if not isinstance(component, dict):
+            raise ValueError(f"component {cname} must be an object")
+        path = PurePosixPath(component.setdefault("path", cname))
+        if path.is_absolute() or ".." in path.parts or str(path) in paths:
+            raise ValueError(f"component {cname}: path must be relative, inside the workspace, and unique")
+        paths.add(str(path))
+        for key in ("setup", "run", "seed", "source", "ready"):
+            if key in component and not isinstance(component[key], str):
+                raise ValueError(f"component {cname}: {key} must be a string")
+        if "seed" in component and ".." in PurePosixPath(component["seed"]).parts:
+            raise ValueError(f"component {cname}: seed must be a directory inside the runtime installation")
+        port = component.get("port")
+        if port is not None and (not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535 or port in ports):
+            raise ValueError(f"component {cname}: port must be a unique integer between 1 and 65535")
+        if port is not None:
+            ports.add(port)
+        requires = component.setdefault("requires", [])
+        if not isinstance(requires, list) or not all(isinstance(r, str) for r in requires):
+            raise ValueError(f"component {cname}: requires must be a list of paths")
+        env = component.setdefault("env", {})
+        if not isinstance(env, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
+            raise ValueError(f"component {cname}: env must map strings to strings")
+    if "." in paths and len(components) > 1:
+        raise ValueError("a component at the workspace root cannot share the workspace with others")
+    return recipe
+
+
+def manifest(record):
+    if "manifest" in record:
+        return record["manifest"]
+    return LEGACY[record["recipe"]]
+
+
+def components(record):
+    return manifest(record)["components"]
+
+
+def workdir(record, cname):
+    return str(PurePosixPath("/workspace") / components(record)[cname]["path"])
+
+
+# Environment
+
+def common_env(record, password):
+    env = {"EGDIR_WORKSPACE": record["name"], "DB_HOST": "db", "DB_PORT": "5432",
+           "DB_USER": "workspace", "DB_PASSWORD": password}
+    for database in manifest(record)["databases"]:
+        env["DB_URL_" + database] = f"postgresql://workspace:{password}@db:5432/{database}"
+    if "manifest" not in record:
+        env["DATABASE_URL"] = env["DB_URL_workspace"]
+        env["TEST_DATABASE_URL"] = env.get("DB_URL_workspace_test", env["DB_URL_workspace"])
+    return env
+
+
+def component_env(record, cname, common):
+    component = components(record)[cname]
+    env = {}
+    if component.get("port") is not None:
+        env["PORT"] = str(component["port"])
+    for key, value in component["env"].items():
+        try:
+            env[key] = string.Template(value).substitute(common)
+        except KeyError as error:
+            raise ValueError(f"component {cname}: env {key} references unknown ${error.args[0]}") from None
+        except ValueError:
+            raise ValueError(f"component {cname}: env {key} has a malformed $ reference; write $$ for a literal $") from None
+    return env
+
+
+def env_file(cname):
+    return f"{ENV_DIR}/{cname}"
+
+
+def write_env_files(record):
+    common = common_env(record, secret(record)["db_password"])
+    for cname in components(record):
+        content = "".join(f"{key}={shlex.quote(value)}\n" for key, value in component_env(record, cname, common).items())
+        run("docker", "exec", "-i", "-u", "workspace", record["container"], "sh", "-c",
+            f"umask 077 && mkdir -p {ENV_DIR} && cat > {env_file(cname)}", input=content)
+
+
+def with_env(cname, command):
+    file = env_file(cname)
+    return f"if [ -f {file} ]; then set -a; . {file}; set +a; fi; {command}"
+
+
+def docker(record, *args):
+    return run("docker", "exec", record["container"], *args)
+
+
+def exec_component(record, cname, command):
+    stream("docker", "exec", "-u", "workspace", "-w", workdir(record, cname), record["container"],
+           "bash", "-c", with_env(cname, command))
+
+
+# Database
+
+def db_ready(record):
+    # The image's first-run init serves a temporary server on the unix socket only;
+    # checking over TCP waits for the real one.
+    return quiet("docker", "exec", record["db"], "pg_isready", "-h", "127.0.0.1", "-U", "workspace", "-d", "postgres")
+
+
+def wait_db(record):
+    streak = 0
+    for _ in range(120):
+        streak = streak + 1 if db_ready(record) else 0
+        if streak == 2:
+            return
+        time.sleep(0.5)
+    raise ValueError("database did not become ready; see `logs <name> db`")
+
+
+def ensure_databases(record):
+    wanted = manifest(record)["databases"]
+    if not wanted:
+        return
+    existing = output("docker", "exec", record["db"], "psql", "-U", "workspace", "-d", "postgres",
+                      "-XAtc", "SELECT datname FROM pg_database").split()
+    for database in wanted:
+        if database not in existing:
+            run("docker", "exec", record["db"], "createdb", "-U", "workspace", database)
+
+
+# tmux
+
+def windows(record):
+    result = subprocess.run(["docker", "exec", record["container"], "tmux", "list-windows", "-t", "work", "-F", "#{window_name}"],
+                            capture_output=True, text=True)
+    return result.stdout.split() if result.returncode == 0 else []
+
+
+def ensure_session(record):
+    if not quiet("docker", "exec", record["container"], "tmux", "has-session", "-t", "work"):
+        docker(record, "tmux", "new-session", "-d", "-s", "work", "-n", "shell", "-c", "/workspace", "bash")
+
+
+def ensure_windows(record):
+    ensure_session(record)
+    present = windows(record)
+    for cname, component in components(record).items():
+        if component.get("run") and cname not in present:
+            docker(record, "tmux", "new-window", "-d", "-t", "work", "-n", cname, "-c", workdir(record, cname),
+                   with_env(cname, component["run"] + "; exec bash"))
+
+
+# Readiness
+
+def host_address(record, cname):
+    port = components(record)[cname].get("port")
+    if port is None:
+        return None
+    result = subprocess.run(["docker", "port", record["container"], f"{port}/tcp"], capture_output=True, text=True)
+    lines = result.stdout.split()
+    return lines[0] if result.returncode == 0 and lines else None
+
+
+def component_ready(record, cname):
+    address = host_address(record, cname)
+    if not address:
+        return False
+    try:
+        with urlopen("http://" + address + components(record)[cname].get("ready", "/"), timeout=1) as response:
+            return response.status < 500
+    except urllib.error.HTTPError as error:
+        return error.code < 500
+    except (OSError, ValueError):
+        return False
+
+
+def wait_ready(record, timeout=240):
+    pending = {c for c, spec in components(record).items() if spec.get("port") is not None}
+    deadline = time.monotonic() + timeout
+    while pending and time.monotonic() < deadline:
+        pending = {c for c in pending if not component_ready(record, c)}
+        if pending:
+            time.sleep(0.5)
+    if pending:
+        raise ValueError("not ready: " + ", ".join(sorted(pending)) + "; see `logs <name> <component>`")
+
+
+# Compose
+
+def compose_document(record):
+    spec = manifest(record)
+    ports = sorted(c["port"] for c in spec["components"].values() if c.get("port") is not None)
+    keys = common_env(record, "").keys()
+    return {
+        "services": {"app": {
+            "image": spec["image"], "container_name": record["container"], "restart": "unless-stopped",
+            "labels": {LABEL: record["id"]},
+            "environment": {key: "${" + key + ":?}" for key in keys},
+            "ports": [f"127.0.0.1::{port}" for port in ports],
+            "networks": ["workspace"], "volumes": ["code:/workspace", "home:" + HOME]}},
+        "networks": {"workspace": {"external": True, "name": record["network"]}},
+        "volumes": {key: {"external": True, "name": volume} for key, volume in zip(("code", "home"), record["volumes"])},
+    }
+
+
+def compose_up(record):
+    # Secrets are interpolated from this process's environment only; the file holds references.
+    env = dict(os.environ, **common_env(record, secret(record)["db_password"]))
+    run("docker", "compose", "-p", record["id"], "-f", record["compose"], "up", "-d", "--no-build", env=env)
+
+
+# Lifecycle
+
+def create(args):
+    STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    source_dir = Path(args.source_dir).resolve() if args.source_dir else None
+    if source_dir and (not source_dir.is_dir() or not source_dir.is_relative_to(INCOMING.resolve())):
+        raise ValueError("--source-dir must be an uploaded directory under the runtime's incoming directory")
+    try:
+        record, sources, seeds = reserve(args, source_dir)
+    except ValueError:
+        # Nothing was reserved, so the upload has no owner; do not leave it behind.
+        if source_dir:
+            shutil.rmtree(source_dir, ignore_errors=True)
+        raise
+    try:
+        provision(record, record["manifest"], source_dir, sources, seeds)
+    except Exception as error:
+        record["state"] = "failed"
+        record["error"] = f"{type(error).__name__}: {error}"[:500]
+        save(record)
+        raise
+    print(json.dumps(status(record), indent=2))
+
+
+def reserve(args, source_dir):
+    """Validate the recipe and sources, then write the record exclusively."""
+    ref = args.recipe
+    if not ref and source_dir and (source_dir / "recipe.json").is_file():
+        ref = str(source_dir / "recipe.json")
+    spec = load_recipe(ref or "smoke")
+    sources, seeds = {}, {}
+    for cname, component in spec["components"].items():
+        src = source_dir / cname if source_dir else None
+        if src and src.is_dir():
+            if not (src / ".git/egdir.json").is_file():
+                raise ValueError(f"component {cname}: uploaded source is not an Egdir snapshot")
+            missing = [r for r in component["requires"] if not (src / r).exists()]
+            if missing:
+                raise ValueError(f"component {cname}: source lacks {', '.join(missing)}")
+            sources[cname] = json.loads((src / ".git/egdir.json").read_text())
+        elif component.get("seed"):
+            seed = (ROOT / component["seed"]).resolve()
+            if not seed.is_relative_to(ROOT) or not seed.is_dir():
+                raise ValueError(f"component {cname}: seed directory {component['seed']} is missing")
+            seeds[cname] = seed
+        else:
+            raise ValueError(f"component {cname} needs a source; create with --from {cname}=PATH")
+    path = record_path(args.name)
+    if path.exists():
+        raise ValueError(f"workspace {args.name} already exists (state {json.loads(path.read_text()).get('state')}); destroy it first")
+    prefix = "egdir-ws-" + args.name + "-" + secrets.token_hex(4)
+    record = {"version": 2, "name": args.name, "id": prefix, "container": prefix, "db": prefix + "-db",
+              "network": prefix, "volumes": [prefix + "-code", prefix + "-home", prefix + "-db"],
+              "recipe": spec["name"], "manifest": spec, "image": spec["image"], "state": "creating",
+              "created": now(), "sources": sources, "source_dir": str(source_dir) if source_dir else None}
+    # Exclusive reservation prevents duplicate creation for the same name.
+    with path.open("x") as file:
+        json.dump(record, file)
+    return record, sources, seeds
+
+
+def provision(record, spec, source_dir, sources, seeds):
+    prefix = record["id"]
+    write_secret(record, {"db_password": secrets.token_urlsafe(24)})
+    label = LABEL + "=" + prefix
+    run("docker", "network", "create", "--label", label, record["network"])
+    for volume in record["volumes"]:
+        run("docker", "volume", "create", "--label", label, volume)
+    env = dict(os.environ, POSTGRES_PASSWORD=secret(record)["db_password"])
+    run("docker", "run", "-d", "--name", record["db"], "--label", label, "--restart", "unless-stopped",
+        "--network", record["network"], "--network-alias", "db", "-e", "POSTGRES_PASSWORD",
+        "-e", "POSTGRES_USER=workspace", "-e", "POSTGRES_DB=" + (spec["databases"][0] if spec["databases"] else "workspace"),
+        "-v", record["volumes"][2] + ":/var/lib/postgresql/data", "postgres:16-alpine", env=env)
+    compose = STATE / (record["name"] + ".compose.json")
+    compose.write_text(json.dumps(compose_document(record), indent=2) + "\n")  # JSON is valid YAML.
+    record["compose"] = str(compose)
+    save(record)
+    compose_up(record)
+    wait_db(record)
+    ensure_databases(record)
+    write_env_files(record)
+    for cname in spec["components"]:
+        directory = workdir(record, cname)
+        run("docker", "exec", "-u", "0", record["container"], "mkdir", "-p", directory)
+        origin = source_dir / cname if cname in sources else seeds[cname]
+        run("docker", "cp", str(origin) + "/.", record["container"] + ":" + directory)
+        run("docker", "exec", "-u", "0", record["container"], "chown", "-R", "workspace:workspace", directory)
+        if cname in seeds and not quiet("docker", "exec", record["container"], "test", "-e", directory + "/.git"):
+            exec_component(record, cname, "git init -q && git add -A && "
+                           "git -c user.name=Egdir -c user.email=egdir@localhost commit -qm 'Seed workspace component'")
+    for cname, component in spec["components"].items():
+        if component.get("setup"):
+            print(f"[{record['name']}] setup {cname}", file=sys.stderr, flush=True)
+            exec_component(record, cname, component["setup"])
+    ensure_windows(record)
+    wait_ready(record)
+    record["state"] = "ready"
+    if source_dir:
+        shutil.rmtree(source_dir)
+        record["source_dir"] = None
+    save(record)
+
+
+def start(record):
+    if record.get("state") == "failed":
+        raise ValueError("workspace creation failed; destroy it and create it again")
+    run("docker", "start", record["db"])
+    wait_db(record)
+    if record.get("compose"):
+        compose_up(record)
+    else:
+        run("docker", "start", record["container"])
+    if "manifest" in record:
+        ensure_databases(record)
+        write_env_files(record)
+    ensure_windows(record)
+    wait_ready(record)
+    record["state"] = "ready"
+    save(record)
+
+
+def stop(record):
+    run("docker", "stop", record["container"], record["db"])
+    record["state"] = "stopped"
+    save(record)
+
+
+def resources(record):
+    yield "container", record["container"]
+    yield "container", record["db"]
+    yield "network", record["network"]
+    for volume in record["volumes"]:
+        yield "volume", volume
+
+
+def owner(kind, ref):
+    """The workspace id a Docker resource is labelled with, None if it does not exist."""
+    command = ["docker", "inspect", "--type", kind] if kind == "container" else ["docker", kind, "inspect"]
+    path = ".Config.Labels" if kind == "container" else ".Labels"
+    result = subprocess.run(command + ["--format", "{{index " + path + " \"" + LABEL + "\"}}", ref],
+                            capture_output=True, text=True)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def destroy_plan(record):
+    plan, foreign = [], []
+    for kind, ref in resources(record):
+        label = owner(kind, ref)
+        if label is None:
+            plan.append((kind, ref, "missing"))
+        elif label == record["id"]:
+            plan.append((kind, ref, "remove"))
+        else:
+            foreign.append(f"{kind} {ref}")
+    if foreign:
+        raise ValueError("refusing to destroy: not labelled for this workspace: " + ", ".join(foreign))
+    return plan
+
+
+def destroy(record, yes):
+    plan = destroy_plan(record)
+    print(f"Destroying workspace {record['name']} ({record['id']}). Data in these volumes is lost:")
+    for kind, ref, action in plan:
+        print(f"  {action:7} {kind} {ref}")
+    if not yes:
+        if not sys.stdin.isatty():
+            raise ValueError("pass --yes to destroy without a prompt")
+        if input(f"Type {record['name']} to confirm: ").strip() != record["name"]:
+            raise ValueError("aborted")
+    for kind, ref, action in plan:
+        if action == "remove" and kind == "container":
+            run("docker", "rm", "-f", ref)
+    for kind, ref, action in plan:
+        if action == "remove" and kind != "container":
+            run("docker", kind, "rm", ref)
+    for path in (record_path(record["name"]), secret_path(record), Path(record.get("compose") or "/nonexistent")):
+        if path.is_file():
+            path.unlink()
+    source_dir = record.get("source_dir")
+    if source_dir and Path(source_dir).resolve().is_relative_to(INCOMING.resolve()) and Path(source_dir).is_dir():
+        shutil.rmtree(source_dir)
+    print(f"destroyed {record['name']}")
+
+
+# Inspection
+
+def status(record):
+    data = {key: value for key, value in record.items() if key != "manifest"}
+    result = subprocess.run(["docker", "inspect", "--format", "{{json .State}}", record["container"]],
+                            capture_output=True, text=True)
+    data["runtime"] = json.loads(result.stdout) if result.returncode == 0 else None
+    running = bool(data["runtime"] and data["runtime"].get("Running"))
+    data["databases"] = {"container": record["db"], "private": True, "names": manifest(record)["databases"],
+                         "ready": db_ready(record)}
+    present = windows(record) if running else []
+    data["components"] = {}
+    for cname, component in components(record).items():
+        address = host_address(record, cname) if running else None
+        data["components"][cname] = {
+            "path": workdir(record, cname), "port": component.get("port"), "address": address,
+            "ready": component_ready(record, cname) if address else False,
+            "window": cname in present, "source": (record.get("sources") or {}).get(cname)}
+    data["sessions"] = present
+    return data
+
+
+def table(rows):
+    header = ("NAME", "STATE", "RECIPE", "READY", "ADDRESSES")
+    lines = [header]
+    for data in rows:
+        comps = data["components"]
+        ready = sum(1 for c in comps.values() if c["ready"])
+        addresses = " ".join(f"{n}={c['address']}" for n, c in comps.items() if c["address"])
+        lines.append((data["name"], data["state"], data["recipe"], f"{ready}/{len(comps)}", addresses or "-"))
+    widths = [max(len(row[i]) for row in lines) for i in range(len(header))]
+    return "\n".join("  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)).rstrip() for row in lines)
+
+
+def logs(record, target, tail):
+    if target == "db":
+        os.execvp("docker", ["docker", "logs", "--tail", str(tail), record["db"]])
+    if target not in components(record):
+        raise ValueError(f"log targets: db, " + ", ".join(components(record)))
+    if target not in windows(record):
+        raise ValueError(f"no tmux window {target}; is the workspace running?")
+    print(output("docker", "exec", record["container"], "tmux", "capture-pane", "-p", "-J", "-t", "work:" + target, "-S", str(-tail)))
+
+
+def export(record, cname, destination, includes):
+    if cname is None:
+        if len(components(record)) != 1:
+            raise ValueError("--component is required: " + ", ".join(components(record)))
+        cname = next(iter(components(record)))
+    if cname not in components(record):
+        raise ValueError(f"no component {cname}")
+    destination = Path(destination).absolute()
+    if destination.exists():
+        raise ValueError("destination must not exist")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".egdir-export-", dir=destination.parent) as tmp:
+        copy = Path(tmp) / "copy"
+        run("docker", "cp", f"{record['container']}:{workdir(record, cname)}/.", str(copy))
+        command = [sys.executable, "-I", str(ROOT / "box/workspace.py"), "export", "--from", str(copy), "--to", str(destination)]
+        for include in includes:
+            command += ["--include", include]
+        run(*command)
+    print(json.dumps({"component": cname, "destination": str(destination)}))
+
+
+def inbox(record):
+    """Unpack a tar stream from stdin into the workspace home's inbox directory."""
+    run("docker", "exec", "-i", "-u", "workspace", record["container"], "sh", "-c",
+        f"mkdir -p {HOME}/inbox && tar -xf - -C {HOME}/inbox", stdin=sys.stdin.buffer)
+    print(output("docker", "exec", "-u", "workspace", record["container"], "ls", "-la", HOME + "/inbox"))
+
+
+def claude(record, import_auth):
+    binary = (Path.home() / ".local/bin/claude").resolve(strict=True)
+    ensure_session(record)
+    docker(record, "mkdir", "-p", HOME + "/.local/bin", HOME + "/.claude")
+    run("docker", "cp", str(binary), record["container"] + ":" + HOME + "/.local/bin/claude")
+    if import_auth:
+        run("docker", "cp", str(Path.home() / ".claude/.credentials.json"), record["container"] + ":" + HOME + "/.claude/.credentials.json")
+    run("docker", "exec", "-u", "0", record["container"], "chown", "-R", "workspace:workspace", HOME + "/.local", HOME + "/.claude")
+    docker(record, "chmod", "700", HOME + "/.claude")
+    if import_auth:
+        docker(record, "chmod", "600", HOME + "/.claude/.credentials.json")
+        print("copied this host's Claude login; it is a private copy and its refresh is not synchronised")
+    else:
+        print("no credentials copied; run /login in the claude window, or pass --import-auth")
+    if "claude" in windows(record):
+        docker(record, "tmux", "select-window", "-t", "work:claude")
+        print("claude window already open")
+    else:
+        docker(record, "tmux", "new-window", "-t", "work", "-n", "claude", "-c", "/workspace", "claude")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("build", help="build a recipe's image").add_argument("recipe", nargs="?", default="smoke")
+    sub.add_parser("list", help="all workspaces").add_argument("--json", action="store_true")
+    sub.add_parser("recipes", help="recipes installed on this host")
+    for command in ("create", "inspect", "attach", "start", "stop", "destroy", "port", "logs", "export", "inbox", "claude"):
+        p = sub.add_parser(command)
+        p.add_argument("name", type=name)
+        if command == "create":
+            p.add_argument("--recipe", help="recipe name or path to a recipe JSON file")
+            p.add_argument("--source-dir", help="uploaded snapshot directory with one subdirectory per component")
+        if command == "destroy":
+            p.add_argument("--yes", action="store_true")
+        if command == "port":
+            p.add_argument("component", nargs="?")
+        if command == "logs":
+            p.add_argument("target", nargs="?", default="db")
+            p.add_argument("--tail", type=int, default=100)
+        if command == "export":
+            p.add_argument("--component")
+            p.add_argument("--to", required=True)
+            p.add_argument("--include", action="append", default=[])
+        if command == "claude":
+            p.add_argument("--import-auth", action="store_true", help="copy only this host's Claude credential file into the workspace")
+    args = parser.parse_args()
+    try:
+        if args.command == "build":
+            spec = load_recipe(args.recipe)
+            if not spec.get("dockerfile"):
+                raise ValueError("recipe uses a prebuilt image; nothing to build")
+            stream("docker", "build", "-t", spec["image"], "-f", str(ROOT / "runtime" / spec["dockerfile"]), str(ROOT / "runtime"))
+        elif args.command == "recipes":
+            for path in sorted(RECIPES.glob("*.json")):
+                spec = load_recipe(str(path))
+                print(spec["name"], " ".join(f"{c}:{s.get('port', '-')}" for c, s in spec["components"].items()))
+        elif args.command == "create":
+            create(args)
+        elif args.command == "list":
+            rows = [status(record) for record in records()]
+            print(json.dumps(rows, indent=2) if args.json else table(rows))
+        else:
+            record = load(args.name)
+            if args.command == "inspect":
+                print(json.dumps(status(record), indent=2))
+            elif args.command == "port":
+                ports = {c: host_address(record, c) for c in components(record) if components(record)[c].get("port") is not None}
+                if args.component:
+                    if not ports.get(args.component):
+                        raise ValueError(f"no published port for {args.component}; is the workspace running?")
+                    print(ports[args.component].rsplit(":", 1)[-1])
+                else:
+                    print(json.dumps({c: a.rsplit(":", 1)[-1] for c, a in ports.items() if a}))
+            elif args.command == "attach":
+                ensure_session(record)
+                os.execvp("docker", ["docker", "exec", "-it", record["container"], "tmux", "attach", "-t", "work"])
+            elif args.command == "stop":
+                stop(record)
+            elif args.command == "start":
+                start(record)
+                print(json.dumps(status(record), indent=2))
+            elif args.command == "destroy":
+                destroy(record, args.yes)
+            elif args.command == "logs":
+                logs(record, args.target, args.tail)
+            elif args.command == "export":
+                export(record, args.component, args.to, args.include)
+            elif args.command == "inbox":
+                inbox(record)
+            elif args.command == "claude":
+                claude(record, args.import_auth)
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"egdir runtime: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

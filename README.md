@@ -4,6 +4,34 @@ One cloud dev box that hosts coding agents. Close the laptop; the sessions keep 
 
 Any Linux machine that stays on, reached over plain ssh and mosh: the one at home, or a Hetzner server if there is none. tmux session `main` with one window per project under `~/projects`, each running Claude Code. Durability is the disk, git, and whatever backs the disk up. `egdir resume <name> [uuid]` brings a session back. The box does not know about Norns. Fulla, who runs on Norns, does: her existing `fulla-host` worker runs here and gives her tmux and shell tools under the name `egdir`, and a hook tells her when a session stops or asks something (`docs/fulla.md`).
 
+## Next: managed workspaces
+
+The [workspace plan](docs/workspaces.md) extends the tmux workflow to
+isolated remote environments. Two pieces exist.
+
+Local capture and export, with Python 3.9+ and Git, from this repository:
+
+```bash
+bin/egdir-workspace capture --from ~/projects/my-app --to /tmp/my-app-workspace
+bin/egdir-workspace export --from /tmp/my-app-workspace --to /tmp/my-app-result
+```
+
+Both create a new Git checkout. Capture includes tracked working files with
+staged and unstaged edits and deletions; `--include FILE` adds a non-ignored
+untracked file. Source files, HEAD, and index stay untouched. Export also
+writes `.git/egdir-changes.patch`, the changes since capture, separate from
+the edits you started with. Submodules, LFS, merge conflicts, and escaping
+symlinks are rejected. On an installed box: `egdir workspace capture|export`.
+
+The [remote runtime](docs/remote-prototype.md) runs recipe-described
+workspaces on a Linux host with Docker: one terminal container with a real
+tmux session, a private Postgres, a network and persistent volumes per
+workspace, and several components (repositories) per workspace, each with
+its own directory, window, database, port, and environment. `bin/egdir-remote`
+creates them from local checkouts, tunnels their ports over SSH, attaches,
+stops, starts, exports changes, and destroys them. Recipes are JSON in
+`runtime/recipes/`. Tests: `python3 -m unittest discover -s tests -v`.
+
 ## Agent-first
 
 `AGENTS.md` is the one description of the box for agents. It is `egdir llms`, `man egdir`, and the global instructions every Claude Code session on the box reads (`~/.claude/CLAUDE.md`). Fulla reads it with `egdir_exec egdir llms`. Agents already understand tmux; that page is what makes them understand egdir, and `egdir help` is the rest.

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "name": "norns",
+  "image": "egdir-workspace:norns",
+  "dockerfile": "Dockerfile.norns",
+  "databases": ["norns", "norns_test"],
+  "components": {
+    "norns": {
+      "source": "~/projects/norns",
+      "requires": ["mix.exs"],
+      "setup": "mix local.hex --force && mix local.rebar --force && mix deps.get && mix setup",
+      "run": "mix phx.server",
+      "port": 4001,
+      "ready": "/",
+      "env": {
+        "DATABASE_URL": "${DB_URL_norns}",
+        "TEST_DATABASE_URL": "${DB_URL_norns_test}"
+      }
+    }
+  }
+}

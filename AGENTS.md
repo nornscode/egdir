@@ -18,12 +18,34 @@ egdir new <name> [git-url] [-- claude args]
                                    clone or init ~/projects/<name>, open its window running claude
 egdir resume <name> [uuid]         open <name>'s window running claude --continue, or --resume <uuid>
 egdir sessions <name>              Claude session uuids for a project, newest first
+egdir workspace capture --from PATH --to PATH [--include FILE]
+                                   copy dirty source into a new local Git checkout
+egdir workspace export --from PATH --to PATH [--include FILE]
+                                   export a captured checkout and changes since capture
 egdir apply                        pull ~/.egdir and re-run its installer (idempotent, never kills tmux)
 egdir doctor                       check tmux, claude, gh, docker, fulla-host, hooks
 egdir llms                         this page
 ```
 
 Everything the CLI does is plain tmux underneath; `tmux list-windows -t main`, `capture-pane`, and `send-keys` work the same. Use the CLI when it exists for the job, so the conventions hold.
+
+## Workspace runtime
+
+`bin/egdir-remote --host user@host` (or `EGDIR_HOST`) controls the separately
+installed workspace runtime: `install`, `recipes`, `create`, `list`,
+`inspect`, `attach`, `start`, `stop`, `destroy`, `port`, `tunnel`, `logs`,
+`export`, `send`, and `claude`. See `docs/remote-prototype.md`. A workspace
+holds several components (repositories) described by a recipe in
+`runtime/recipes/`; each has a tmux window named after it in session `work`.
+Records are in `~/.local/state/egdir/workspaces`, the installation under
+`~/.local/share/egdir-prototype`, and Docker resources carry the
+`dev.egdir.workspace` label; `destroy` removes only those. Do not change
+existing project containers. Never print `*.secret` files or imported agent
+credentials.
+
+Local tests: `python3 -m unittest discover -s tests -v`. The separate
+`tests/host_smoke.py` is a mutating host integration test; read its scope
+before running it.
 
 ## Talking to another agent on the box
 

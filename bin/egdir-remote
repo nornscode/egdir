@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Control the workspace runtime on a Linux host over SSH.
+
+The runtime lives at ~/.local/share/egdir-prototype on the host; `install`
+puts it there. Sources for a workspace's components are captured locally
+with box/workspace.py and uploaded before `create` runs on the host.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tarfile
+import tempfile
+import uuid
+
+REPO = Path(__file__).resolve().parents[1]
+REMOTE_ROOT = ".local/share/egdir-prototype"
+RUNTIME = f"python3 ~/{REMOTE_ROOT}/box/runtime.py "
+INSTALL_FILES = ["box/runtime.py", "box/workspace.py", "runtime", "examples/workspace-smoke", "tests/host_smoke.py"]
+
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument("--host", default=os.environ.get("EGDIR_HOST"), help="user@host (or EGDIR_HOST)")
+sub = parser.add_subparsers(dest="command", required=True)
+p = sub.add_parser("install", help="copy the runtime to the host and build recipe images")
+p.add_argument("--build", action="append", default=[], metavar="RECIPE")
+sub.add_parser("list").add_argument("--json", action="store_true")
+sub.add_parser("recipes")
+for command in ("create", "inspect", "attach", "start", "stop", "destroy", "port", "tunnel", "logs", "export", "send", "claude"):
+    p = sub.add_parser(command)
+    p.add_argument("name")
+    if command == "create":
+        p.add_argument("--recipe", help="recipe name shipped with the runtime")
+        p.add_argument("--recipe-file", help="a local recipe JSON file, uploaded with the sources")
+        p.add_argument("--from", dest="sources", action="append", default=[], metavar="COMPONENT=PATH",
+                       help="local checkout for a component (plain PATH when one component needs a source)")
+        p.add_argument("--include", action="append", default=[], metavar="COMPONENT=FILE",
+                       help="untracked file to include in a component's capture")
+    if command == "destroy":
+        p.add_argument("--yes", action="store_true")
+    if command == "port":
+        p.add_argument("component", nargs="?")
+    if command == "tunnel":
+        p.add_argument("--component", help="forward one component only")
+        p.add_argument("--local-port", type=int, default=18400, help="first local port; later components count up")
+    if command == "logs":
+        p.add_argument("target", nargs="?", default="db")
+        p.add_argument("--tail", type=int, default=100)
+    if command == "export":
+        p.add_argument("--component")
+        p.add_argument("--to", required=True)
+        p.add_argument("--include", action="append", default=[])
+    if command == "send":
+        p.add_argument("files", nargs="+")
+    if command == "claude":
+        p.add_argument("--import-auth", action="store_true")
+args = parser.parse_args()
+if not args.host or args.host.startswith("-"):
+    parser.error("set --host user@host or EGDIR_HOST")
+ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8"]
+
+
+def main():
+    body()
+
+
+def remote(command, **kwargs):
+    return subprocess.run(ssh + [args.host, RUNTIME + shlex.join(command)], check=True, **kwargs)
+
+
+def remote_output(command):
+    return subprocess.check_output(ssh + [args.host, RUNTIME + shlex.join(command)], text=True)
+
+
+def load_recipe(ref):
+    path = Path(ref) if ref.endswith(".json") else REPO / "runtime/recipes" / (ref + ".json")
+    if not path.is_file():
+        parser.error(f"no recipe at {path}")
+    return json.loads(path.read_text())
+
+
+def pairs(values, what):
+    result = {}
+    for value in values:
+        if "=" not in value:
+            parser.error(f"--{what} takes COMPONENT=VALUE")
+        component, item = value.split("=", 1)
+        result.setdefault(component, []).append(item)
+    return result
+
+
+def body():
+    if args.command == "install":
+        with tempfile.TemporaryDirectory(prefix="egdir-install-") as temp:
+            archive = Path(temp) / "runtime.tar"
+            with tarfile.open(archive, "w") as tar:
+                for item in INSTALL_FILES:
+                    tar.add(REPO / item, arcname=item)
+            with archive.open("rb") as stream:
+                subprocess.run(ssh + [args.host, f"mkdir -p ~/{REMOTE_ROOT} && tar -xf - -C ~/{REMOTE_ROOT}"], stdin=stream, check=True)
+        for recipe in args.build:
+            remote(["build", recipe])
+        print(f"installed runtime at {args.host}:~/{REMOTE_ROOT}")
+        sys.exit(0)
+
+    command = [args.command if args.command not in ("tunnel", "send") else {"tunnel": "port", "send": "inbox"}[args.command]]
+    if hasattr(args, "name"):
+        command.append(args.name)
+
+    if args.command == "create":
+        if args.recipe and args.recipe_file:
+            parser.error("use --recipe or --recipe-file, not both")
+        spec = load_recipe(args.recipe_file or args.recipe or "smoke")
+        components = spec.get("components") or {}
+        includes = pairs(args.include, "include")
+        sources = {}
+        for value in args.sources:
+            if "=" in value and value.split("=", 1)[0] in components:
+                component, path = value.split("=", 1)
+            else:
+                needing = [c for c, s in components.items() if not s.get("seed")]
+                if len(needing) != 1:
+                    parser.error("--from needs COMPONENT=PATH when the recipe has several components: " + ", ".join(components))
+                component, path = needing[0], value
+            sources[component] = Path(path).expanduser()
+        for cname, component in components.items():
+            default = component.get("source")
+            if cname not in sources and default and Path(default).expanduser().is_dir() and not component.get("seed"):
+                sources[cname] = Path(default).expanduser()
+            if cname not in sources and not component.get("seed"):
+                parser.error(f"component {cname} needs --from {cname}=PATH")
+        if args.recipe:
+            command += ["--recipe", args.recipe]
+        if sources or args.recipe_file:
+            upload = f"{REMOTE_ROOT}/incoming/" + uuid.uuid4().hex
+            with tempfile.TemporaryDirectory(prefix="egdir-upload-") as temp:
+                bundle = Path(temp) / "bundle"
+                bundle.mkdir()
+                for cname, path in sources.items():
+                    capture = [sys.executable, "-I", str(REPO / "box/workspace.py"), "capture",
+                               "--from", str(path), "--to", str(bundle / cname)]
+                    for include in includes.get(cname, []):
+                        capture += ["--include", include]
+                    print(f"capturing {cname} from {path}", flush=True)
+                    subprocess.run(capture, check=True, stdout=subprocess.DEVNULL)
+                if args.recipe_file:
+                    (bundle / "recipe.json").write_text(json.dumps(spec, indent=2) + "\n")
+                archive = Path(temp) / "source.tar"
+                with tarfile.open(archive, "w") as tar:
+                    tar.add(bundle, arcname=".")
+                with archive.open("rb") as stream:
+                    subprocess.run(ssh + [args.host, f"mkdir -p {upload} && tar -xf - -C {upload}"], stdin=stream, check=True)
+            # Relative paths are resolved in the SSH login's home directory.
+            command += ["--source-dir", upload]
+
+    elif args.command == "list" and args.json:
+        command.append("--json")
+    elif args.command == "destroy" and args.yes:
+        command.append("--yes")
+    elif args.command == "port" and args.component:
+        command.append(args.component)
+    elif args.command == "logs":
+        command += [args.target, "--tail", str(args.tail)]
+    elif args.command == "claude" and args.import_auth:
+        command.append("--import-auth")
+
+    if args.command == "tunnel":
+        if not 1 <= args.local_port <= 65535:
+            parser.error("local port must be between 1 and 65535")
+        try:
+            ports = json.loads(remote_output(command).strip())
+        except (ValueError, subprocess.CalledProcessError):
+            parser.exit(1, "could not resolve workspace ports; is the workspace running?\n")
+        if args.component:
+            if args.component not in ports:
+                parser.exit(1, f"no published port for {args.component}; components: {', '.join(ports) or 'none'}\n")
+            ports = {args.component: ports[args.component]}
+        if not ports:
+            parser.exit(1, "the workspace publishes no ports\n")
+        forwards = []
+        for offset, (component, port) in enumerate(ports.items()):
+            local = args.local_port + offset
+            if not 1 <= local <= 65535 or not 1 <= int(port) <= 65535:
+                parser.exit(1, "invalid port\n")
+            forwards += ["-L", f"127.0.0.1:{local}:127.0.0.1:{int(port)}"]
+            print(f"{component}: http://127.0.0.1:{local}", flush=True)
+        print("Ctrl-C closes the tunnel", flush=True)
+        os.execvp("ssh", ssh + ["-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=30", "-N"] + forwards + [args.host])
+
+    if args.command == "export":
+        destination = Path(args.to).expanduser().absolute()
+        if destination.exists():
+            parser.exit(1, "destination must not exist\n")
+        staging = f"{REMOTE_ROOT}/outgoing/" + uuid.uuid4().hex
+        remote_command = ["export", args.name, "--to", staging + "/export"]
+        if args.component:
+            remote_command += ["--component", args.component]
+        for include in args.include:
+            remote_command += ["--include", include]
+        try:
+            remote(remote_command)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix=".egdir-export-", dir=destination.parent) as temp:
+                download = subprocess.Popen(ssh + [args.host, f"tar -cf - -C {staging} export"], stdout=subprocess.PIPE)
+                with tarfile.open(fileobj=download.stdout, mode="r|") as tar:
+                    tar.extractall(temp, filter="data")
+                if download.wait():
+                    parser.exit(1, "download failed\n")
+                (Path(temp) / "export").rename(destination)
+        finally:
+            subprocess.run(ssh + [args.host, f"rm -rf {shlex.quote(staging)}"], check=False)
+        print(f"exported to {destination}; changes since capture are in .git/egdir-changes.patch")
+        sys.exit(0)
+
+    if args.command == "send":
+        with tempfile.TemporaryDirectory(prefix="egdir-send-") as temp:
+            archive = Path(temp) / "inbox.tar"
+            with tarfile.open(archive, "w") as tar:
+                for item in args.files:
+                    path = Path(item).expanduser()
+                    if not path.exists():
+                        parser.exit(1, f"no such file: {item}\n")
+                    tar.add(path, arcname=path.name)
+            with archive.open("rb") as stream:
+                remote(command, stdin=stream)
+        sys.exit(0)
+
+    tty = ["-t"] if args.command in ("attach", "destroy", "claude") else []
+    os.execvp("ssh", ssh + tty + [args.host, RUNTIME + shlex.join(command)])
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        # The remote command already reported its error on stderr.
+        sys.exit(error.returncode or 1)
+    except KeyboardInterrupt:
+        sys.exit(130)

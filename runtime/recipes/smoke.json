@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "name": "smoke",
+  "image": "egdir-workspace:dev",
+  "dockerfile": "Dockerfile",
+  "databases": ["workspace"],
+  "components": {
+    "app": {
+      "path": ".",
+      "seed": "examples/workspace-smoke",
+      "run": "python app.py",
+      "port": 4000,
+      "ready": "/",
+      "env": {"DATABASE_URL": "${DB_URL_workspace}"}
+    }
+  }
+}

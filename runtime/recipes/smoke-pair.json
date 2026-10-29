@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "name": "smoke-pair",
+  "image": "egdir-workspace:dev",
+  "dockerfile": "Dockerfile",
+  "databases": ["web", "api"],
+  "components": {
+    "web": {
+      "seed": "examples/workspace-smoke",
+      "run": "python app.py",
+      "port": 4000,
+      "ready": "/",
+      "env": {"DATABASE_URL": "${DB_URL_web}"}
+    },
+    "api": {
+      "seed": "examples/workspace-smoke",
+      "run": "python app.py",
+      "port": 4010,
+      "ready": "/",
+      "env": {"DATABASE_URL": "${DB_URL_api}"}
+    }
+  }
+}
