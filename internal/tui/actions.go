@@ -128,6 +128,8 @@ func (m *Model) actions() []Action {
 			return nil
 		}},
 		{"view.refresh", "Refresh from tmux now", always, func(m *Model) tea.Cmd { return m.reload(true) }},
+		{"view.list_narrower", "Narrow the list (drag the divider with the mouse, too)", always, func(m *Model) tea.Cmd { return m.setListWidth(m.listWidth() - 4) }},
+		{"view.list_wider", "Widen the list", always, func(m *Model) tea.Cmd { return m.setListWidth(m.listWidth() + 4) }},
 		{"view.preview", "Toggle preview pane", always, func(m *Model) tea.Cmd {
 			m.showPreview = !m.showPreview
 			return m.watch()

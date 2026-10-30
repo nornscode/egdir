@@ -80,7 +80,7 @@ var Actions = []string{
 	"nav.down", "nav.up", "nav.top", "nav.bottom", "nav.page_down", "nav.page_up",
 	"agent.focus", "agent.interact", "agent.fit", "agent.last", "agent.next_attention", "agent.interrupt", "agent.ack", "agent.send",
 	"agent.launch", "agent.resume", "agent.forget", "workspace.create",
-	"view.filter", "view.attention", "view.refresh", "view.preview",
+	"view.filter", "view.attention", "view.refresh", "view.preview", "view.list_narrower", "view.list_wider",
 	"palette.open", "help.toggle", "app.quit",
 }
 
@@ -92,6 +92,7 @@ func DefaultKeys() map[string][]string {
 		"agent.interrupt": {"x"}, "agent.ack": {"a"}, "agent.send": {"m"},
 		"agent.launch": {"c"}, "agent.resume": {"R"}, "agent.forget": {"D"}, "workspace.create": {"C"},
 		"view.filter": {"/"}, "view.attention": {"A"}, "view.refresh": {"r"}, "view.preview": {"p"},
+		"view.list_narrower": {"<", "H"}, "view.list_wider": {">", "L"},
 		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"},
 	}
 }

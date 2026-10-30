@@ -5,9 +5,11 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -83,9 +85,11 @@ type Model struct {
 	watching  string // agent id the supervisor streams frames for on this connection
 	listW     int    // width of the list column at last render
 
-	fitOnce bool // next watch resizes the pane to the panel even with other viewers (agent.fit)
-	redial  func() (*client.Client, error)
-	send    func(proto.KeysParams) error // how keystrokes leave; tests swap it
+	listPref int  // list width the person chose (keys or drag); 0 is automatic
+	dragging bool // the divider is being dragged
+	fitOnce  bool // next watch resizes the pane to the panel even with other viewers (agent.fit)
+	redial   func() (*client.Client, error)
+	send     func(proto.KeysParams) error // how keystrokes leave; tests swap it
 }
 
 // Messages.
@@ -114,7 +118,7 @@ func Run(cfg config.Config, c *client.Client, box *remote.Target, redial func() 
 	ti := textinput.New()
 	ti.Prompt = "> "
 	ti.SetStyles(textinput.DefaultDarkStyles())
-	m := &Model{cfg: cfg, c: c, box: box, keys: bindings(cfg.Keys), input: ti, showPreview: true, redial: redial}
+	m := &Model{cfg: cfg, c: c, box: box, keys: bindings(cfg.Keys), input: ti, showPreview: true, redial: redial, listPref: loadPrefs().ListWidth}
 	m.send = func(p proto.KeysParams) error { return m.c.Notify("agent.keys", p) }
 	if box == nil {
 		m.client = tmuxClient(cfg)
@@ -245,7 +249,42 @@ func (m *Model) listWidth() int {
 	if m.width < 100 {
 		return m.width
 	}
+	if m.listPref > 0 {
+		return max(20, min(m.listPref, m.width-40))
+	}
 	return min(48, m.width/3)
+}
+
+// setListWidth changes the list width, keeps it on disk, and re-sizes the pane.
+func (m *Model) setListWidth(w int) tea.Cmd {
+	m.listPref = max(20, min(w, m.width-40))
+	savePrefs(prefs{ListWidth: m.listPref})
+	return m.rewatch()
+}
+
+// prefs are the small things the TUI remembers between runs.
+type prefs struct {
+	ListWidth int `json:"list_width,omitempty"`
+}
+
+func prefsPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local/state/egdir/tui.json")
+}
+
+func loadPrefs() prefs {
+	var p prefs
+	if b, err := os.ReadFile(prefsPath()); err == nil {
+		_ = json.Unmarshal(b, &p)
+	}
+	return p
+}
+
+func savePrefs(p prefs) {
+	_ = os.MkdirAll(filepath.Dir(prefsPath()), 0o700)
+	if b, err := json.Marshal(p); err == nil {
+		_ = os.WriteFile(prefsPath(), b, 0o600)
+	}
 }
 
 // interactStart puts the keyboard into the selected agent's pane.
@@ -376,7 +415,23 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.flash, m.flashAt = "reconnected", time.Now()
 		return m, tea.Batch(m.reload(false), m.listen())
 	case tea.MouseClickMsg:
-		return m.click(msg.Mouse())
+		mo := msg.Mouse()
+		if mo.Button == tea.MouseLeft && m.width >= 100 && (mo.X == m.listWidth() || mo.X == m.listWidth()-1) && mo.Y > 0 && mo.Y < m.height-1 {
+			m.dragging = true // the divider: drag to resize the list
+			return m, nil
+		}
+		return m.click(mo)
+	case tea.MouseMotionMsg:
+		if m.dragging {
+			m.listPref = max(20, min(msg.Mouse().X, m.width-40))
+		}
+		return m, nil
+	case tea.MouseReleaseMsg:
+		if m.dragging {
+			m.dragging = false
+			return m, m.setListWidth(msg.Mouse().X)
+		}
+		return m, nil
 	case tea.PasteMsg:
 		if m.mode == modeInteract {
 			m.sendKey(msg.Content, "") // one request for the whole paste
@@ -1027,7 +1082,11 @@ func (m *Model) viewMain() string {
 	} else {
 		right = m.viewDetail(m.width-listW-1, h)
 	}
-	return lipgloss.JoinHorizontal(lipgloss.Top, list, dim.Render(strings.Repeat("│\n", h-1)+"│"), right)
+	divider := dim.Render(strings.Repeat("│\n", h-1) + "│")
+	if m.dragging {
+		divider = headerSt.Render(strings.Repeat("┃\n", h-1) + "┃")
+	}
+	return lipgloss.JoinHorizontal(lipgloss.Top, list, divider, right)
 }
 
 // screenSkip is how many top rows of the pane fall outside a panel of
