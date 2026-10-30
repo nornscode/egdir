@@ -37,8 +37,10 @@ fi
 # checkout egdir-setup copied over is used as is and `gh auth login` is a first-session job.
 if ! gh auth status >/dev/null 2>&1 && [ -n "${GH_TOKEN:-}" ]; then echo "$GH_TOKEN" | gh auth login --with-token; fi
 gh auth status >/dev/null 2>&1 && gh auth setup-git
-if gh auth status >/dev/null 2>&1; then
-  if [ -d ~/.egdir/.git ]; then git -C ~/.egdir pull --ff-only || true; else gh repo clone nornscode/egdir ~/.egdir; fi
+if [ -d ~/.egdir/.git ]; then
+  git -C ~/.egdir pull --ff-only || true   # over whatever remote the clone has, ssh key or gh
+elif gh auth status >/dev/null 2>&1; then
+  gh repo clone nornscode/egdir ~/.egdir
 fi
 [ -f ~/.egdir/box/install.sh ] || { echo "no ~/.egdir checkout and gh is not logged in; run bin/egdir-setup from the laptop"; exit 1; }
 exec bash ~/.egdir/box/install.sh

@@ -18,8 +18,10 @@ until ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new "$target" true
   done
 } | ssh "$target" 'mkdir -p ~/.config/egdir && chmod 700 ~/.config/egdir && cat > ~/.config/egdir/env && chmod 600 ~/.config/egdir/env'
 
-# Without a GitHub token the box cannot clone this private repo, so copy the checkout over.
-[ -n "${GH_TOKEN:-}" ] || rsync -az --delete --exclude .env --exclude '*.rendered.yaml' ./ "$target:~/.egdir/"
+# Without a GitHub token the box may not be able to clone this private repo, so copy the tracked
+# files over (tar, since not every box has rsync). A box that can pull does so in the bootstrap.
+[ -n "${GH_TOKEN:-}" ] || git ls-files -z | tar --null -T - -cf - | ssh "$target" 'mkdir -p ~/.egdir && tar -xf - -C ~/.egdir'
+
 ssh -t "$target" 'bash -s' < box/bootstrap.sh
 echo
 echo "Attach:  mosh $target -- tmux -u new -A -s main   (or source local/egdir.sh; egdir)"
