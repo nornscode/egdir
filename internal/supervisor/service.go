@@ -266,6 +266,14 @@ func (s *Service) workspace(ref string) (*model.Workspace, *proto.Error) {
 	return nil, &proto.Error{Code: proto.ErrNotFound, Message: fmt.Sprintf("no workspace %q", ref)}
 }
 
+// sameAgent reports whether ref names the agent with id.
+func (s *Service) sameAgent(ref, id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, perr := s.resolve(ref)
+	return perr == nil && a.ID == id
+}
+
 // Agent returns one agent's view.
 func (s *Service) Agent(ref string) (proto.AgentView, *proto.Error) {
 	s.mu.Lock()

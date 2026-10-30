@@ -9,10 +9,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -495,4 +497,71 @@ func (s Server) StreamScreen(ctx context.Context, target string, interval time.D
 		}
 	}
 	return ctx.Err()
+}
+
+// KeySink is one long-lived shell next to the pane that turns lines into
+// send-keys calls, so a keystroke costs a pipe write rather than a process
+// (and, for a container, rather than a docker exec).
+type KeySink struct {
+	cmd    *exec.Cmd
+	in     io.WriteCloser
+	mu     sync.Mutex
+	tmux   string
+	target string
+	dead   bool
+}
+
+// OpenKeySink starts the shell for target.
+func (s Server) OpenKeySink(ctx context.Context, target string) (*KeySink, error) {
+	tmuxCmd := "tmux"
+	if s.SocketName != "" {
+		tmuxCmd += " -L " + Quote([]string{s.SocketName})
+	}
+	argv := append([]string{}, s.Prefix...)
+	argv = append(argv, "sh")
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	k := &KeySink{cmd: cmd, in: in, tmux: tmuxCmd, target: target}
+	go func() { _ = cmd.Wait(); k.mu.Lock(); k.dead = true; k.mu.Unlock() }()
+	return k, nil
+}
+
+// Send types text literally, then the named keys. ok is false once the
+// shell is gone; the caller then falls back to a direct call.
+func (k *KeySink) Send(text string, keys []string) (ok bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.dead {
+		return false
+	}
+	var b strings.Builder
+	if text != "" {
+		b.WriteString(k.tmux + " send-keys -t " + Quote([]string{k.target}) + " -l -- " + Quote([]string{text}) + "\n")
+	}
+	if len(keys) > 0 {
+		b.WriteString(k.tmux + " send-keys -t " + Quote([]string{k.target}) + " " + Quote(keys) + "\n")
+	}
+	if _, err := io.WriteString(k.in, b.String()); err != nil {
+		k.dead = true
+		return false
+	}
+	return true
+}
+
+// Close ends the shell.
+func (k *KeySink) Close() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	_ = k.in.Close()
+	if k.cmd.Process != nil {
+		_ = syscall.Kill(-k.cmd.Process.Pid, syscall.SIGKILL)
+	}
 }

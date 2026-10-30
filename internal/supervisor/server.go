@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -98,20 +99,24 @@ func (d *Daemon) serveConn(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
 	w := &connWriter{enc: json.NewEncoder(conn)}
 	var sub *Sub
-	var stopWatch func()
+	var watch *Watch
 	defer func() {
 		if sub != nil {
 			d.svc.hub.Unsubscribe(sub)
 		}
-		if stopWatch != nil {
-			stopWatch()
+		if watch != nil {
+			watch.Stop()
 		}
 	}()
-	sc := bufio.NewScanner(conn)
-	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for sc.Scan() {
+	rd := bufio.NewReaderSize(conn, 256*1024)
+	lines := &lineReader{r: rd}
+	for {
+		line, err := lines.next()
+		if err != nil {
+			return
+		}
 		var req proto.Request
-		if err := json.Unmarshal(sc.Bytes(), &req); err != nil {
+		if err := json.Unmarshal(line, &req); err != nil {
 			_ = w.send(proto.Response{V: proto.Version, Error: &proto.Error{Code: proto.ErrBadRequest, Message: "not a JSON request line"}})
 			continue
 		}
@@ -141,26 +146,85 @@ func (d *Daemon) serveConn(ctx context.Context, conn net.Conn) {
 				reply(w, req.ID, nil, perr)
 				continue
 			}
-			if stopWatch != nil {
-				stopWatch()
-				stopWatch = nil
+			if watch != nil {
+				watch.Stop()
+				watch = nil
 			}
 			if p.Agent != "" {
-				stop, perr := d.svc.watch(ctx, p, func(sc proto.ScreenResult) bool {
+				wt, perr := d.svc.watch(ctx, p, func(sc proto.ScreenResult) bool {
 					return w.send(proto.Push{V: proto.Version, Event: &proto.Event{Type: "screen", At: time.Now(), Screen: &sc}}) == nil
 				})
 				if perr != nil {
 					reply(w, req.ID, nil, perr)
 					continue
 				}
-				stopWatch = stop
+				watch = wt
 			}
 			reply(w, req.ID, map[string]bool{"ok": true}, nil)
+			continue
+		}
+		if req.Method == "agent.keys" {
+			p, perr := decode[proto.KeysParams](req.Params)
+			if perr != nil {
+				reply(w, req.ID, nil, perr)
+				continue
+			}
+			// A burst of plain text for the same agent (fast typing, a paste) becomes one send.
+			for len(p.Keys) == 0 && lines.buffered() {
+				next, ok := lines.peekKeysText(p.Agent)
+				if !ok {
+					break
+				}
+				p.Text += next
+			}
+			if watch != nil && (p.Agent == watch.AgentID || d.svc.sameAgent(p.Agent, watch.AgentID)) && watch.Sink != nil && watch.Sink.Send(p.Text, p.Keys) {
+				reply(w, req.ID, map[string]bool{"ok": true}, nil)
+				continue
+			}
+			reply(w, req.ID, map[string]bool{"ok": true}, d.svc.Keys(ctx, p))
 			continue
 		}
 		result, perr := d.dispatch(ctx, req)
 		reply(w, req.ID, result, perr)
 	}
+}
+
+// lineReader reads request lines and can peek at the next one.
+type lineReader struct {
+	r *bufio.Reader
+}
+
+func (l *lineReader) next() ([]byte, error) {
+	line, err := l.r.ReadBytes('\n')
+	if err != nil {
+		return nil, err
+	}
+	return line, nil
+}
+
+func (l *lineReader) buffered() bool { return l.r.Buffered() > 0 }
+
+// peekKeysText consumes the next buffered line if it is an agent.keys
+// request carrying only text for agent, and returns that text.
+func (l *lineReader) peekKeysText(agent string) (string, bool) {
+	buf, err := l.r.Peek(l.r.Buffered())
+	if err != nil {
+		return "", false
+	}
+	i := bytes.IndexByte(buf, '\n')
+	if i < 0 {
+		return "", false
+	}
+	var req proto.Request
+	if json.Unmarshal(buf[:i], &req) != nil || req.Method != "agent.keys" {
+		return "", false
+	}
+	var p proto.KeysParams
+	if json.Unmarshal(req.Params, &p) != nil || p.Agent != agent || p.Text == "" || len(p.Keys) > 0 {
+		return "", false
+	}
+	_, _ = l.r.Discard(i + 1)
+	return p.Text, true
 }
 
 func reply(w *connWriter, id string, result any, perr *proto.Error) {

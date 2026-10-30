@@ -17,7 +17,22 @@ type tmuxScreen = tmux.Screen
 // container agent), a frame every 30ms, pushed only when it differs from the
 // last. The client never asks for frames, so no round trip sits between a
 // keystroke and its echo.
-func (s *Service) watch(ctx context.Context, p proto.WatchParams, push func(proto.ScreenResult) bool) (func(), *proto.Error) {
+// Watch is a running watch: frames flow to the client; keys for the agent
+// go through Sink, one process for the watch's lifetime.
+type Watch struct {
+	AgentID string
+	Sink    *tmux.KeySink
+	stop    func()
+}
+
+func (w *Watch) Stop() {
+	if w.Sink != nil {
+		w.Sink.Close()
+	}
+	w.stop()
+}
+
+func (s *Service) watch(ctx context.Context, p proto.WatchParams, push func(proto.ScreenResult) bool) (*Watch, *proto.Error) {
 	s.mu.Lock()
 	a, perr := s.resolve(p.Agent)
 	if perr != nil {
@@ -30,13 +45,23 @@ func (s *Service) watch(ctx context.Context, p proto.WatchParams, push func(prot
 	if perr != nil {
 		return nil, perr
 	}
+	// Sampling: the box's own tmux answers in a millisecond or two; a container's
+	// tmux is reached through one docker exec held open, cheap too, but keep it gentler.
+	interval := 15 * time.Millisecond
+	if len(server.Prefix) > 0 {
+		interval = 40 * time.Millisecond
+	}
 	ctx, cancel := context.WithCancel(ctx)
+	w := &Watch{AgentID: id, stop: cancel}
+	if sink, err := server.OpenKeySink(ctx, pane); err == nil {
+		w.Sink = sink
+	}
 	go func() {
 		var last uint64
 		var prev []string
 		sized := p.Width == 0 || p.Height == 0
 		for ctx.Err() == nil {
-			err := server.StreamScreen(ctx, pane, 30*time.Millisecond, func(sc tmuxScreen, err error) bool {
+			err := server.StreamScreen(ctx, pane, interval, func(sc tmuxScreen, err error) bool {
 				if err != nil {
 					prev = nil
 					return push(proto.ScreenResult{Agent: id, Lines: []string{"(" + err.Error() + ")"}})
@@ -90,5 +115,5 @@ func (s *Service) watch(ctx context.Context, p proto.WatchParams, push func(prot
 			}
 		}
 	}()
-	return cancel, nil
+	return w, nil
 }
