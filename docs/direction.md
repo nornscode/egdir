@@ -53,13 +53,57 @@ egdir, and so can an agent.
    and a small set of semantic pairs (ready, stopped, failed, attention).
    Themes are a tmux.conf concern: egdir ships one and respects yours.
 
+## What HumanLayer's code says
+
+Their core went Apache-2.0 on 2026-10-23 (`github.com/humanlayer/humanlayer`).
+The parts that matter here are `apps/riptide-claude-code-plugin`, which
+mirrors a Claude Code session, and `apps/riptide-rpi-claude-plugin`, the
+workflow skills. Read on 2026-10-29; the points egdir should take:
+
+- **Session state is four words plus one flag:** `running`,
+  `ready_for_input`, `interrupted`, `failed`, and "needs approval" while
+  a permission ask is open. Nothing is guessed from the screen. A turn
+  start means running; a turn end means one of the other three by its
+  reason (answer, aborted, error). The resting state is *settled*: it is
+  not reported until the turn's open tool calls have returned or a short
+  timeout passes, because a tool result landing after the turn end would
+  read as running again. A long quiet turn re-sends running every few
+  minutes so it never looks stuck. If the process that was running dies,
+  the session is reported interrupted.
+- **Detection is from inside the agent,** through Claude Code hooks: the
+  classic ones (SessionStart, UserPromptSubmit, PermissionRequest,
+  PostCompact) and, from Claude Code 2.1.287, a plugin "mod" that sees
+  turns and tool calls and can submit prompts, abort a turn, and answer
+  permission asks. Content is mirrored by reading the transcript JSONL
+  from saved byte offsets, subagent files included.
+- **Steering is the user's own prompt.** A message from the web runs as if
+  typed; a stop aborts the turn; an approval can be answered on either
+  side and the first answer wins. That is `egdir send` with a state file.
+- **Artifacts are a folder convention.** `.humanlayer/tasks/<slug>` in the
+  worktree links to the task's files; the system prompt names it; files
+  written there sync. The task diff is the working tree against HEAD at
+  the first prompt, with `.env` and the task folder excluded.
+- **The workflow is skills.** `create-research`, `create-plan`,
+  `implement-plan`, `iterate-*` for each artifact, `review-artifact-
+  comments`, `setup-worktree`. Checkpoints are where one skill ends.
+
+For egdir this fixes the design of window state (gap 2 below): keep the
+`$STATE/events/<window>.json` file the hook already writes, add a `state`
+field set by UserPromptSubmit (working), Stop (idle), Notification and
+PermissionRequest (waiting), SessionEnd (done), and let `egdir status`
+mark a window whose pane no longer runs an agent as gone. The same hook
+runs inside a workspace container and the runtime reads its files, so
+`workspace:window` rows carry the same state. The box's Claude Code is
+2.1.185; mods need 2.1.287, so hooks alone until the box updates.
+
 ## Gaps to close, in order
 
 1. Install egdir on the workspace box so `fulla-host` is in the loop.
-2. Hook events from inside workspaces; window state in `egdir status`
-   and in the picker rows.
+2. Window state (working, waiting, idle, done, gone) from hooks, in
+   `egdir status` and the picker rows; the same hook inside workspaces.
 3. Artifacts as a convention: research, plan, and review notes at a known
-   path in the workspace, versioned, exported with the code.
+   path in the workspace, named in the agent's instructions, versioned,
+   exported with the code.
 4. Workflow checkpoints: research, plan, implement as skills in the box's
    Claude config, with a stop at each phase that reaches Fulla or you.
 5. Palette over session `main` as well as workspaces, on the box.
