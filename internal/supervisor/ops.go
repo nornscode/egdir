@@ -125,7 +125,7 @@ func (s *Service) Interrupt(ctx context.Context, ref string) *proto.Error {
 	}
 	server, pane, perr := s.liveTarget(a)
 	if perr == nil && a.Lifecycle != model.LifecycleLive {
-		perr = &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("%s has exited; nothing to interrupt", a.Name)}
+		perr = &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("%s is %s; nothing to interrupt", a.Name, a.Lifecycle)}
 	}
 	keys := []string{"Escape"}
 	if p, ok := s.cfg.Profiles[a.Profile]; ok && len(p.Interrupt) > 0 {
@@ -388,7 +388,7 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 			return proto.AgentView{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 		}
 		windowID = existing.WindowID
-	case existing != nil && existing.Lifecycle == model.LifecycleExited && existing.PaneID != "":
+	case existing != nil && existing.Lifecycle == model.LifecycleShell && existing.PaneID != "":
 		// The window is still there at a shell: run the command in it rather than opening a second window.
 		line := tmux.Quote(argv)
 		if profile.Shell {

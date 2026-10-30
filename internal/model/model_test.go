@@ -21,10 +21,12 @@ func TestDescribeAttention(t *testing.T) {
 		{"working is quiet", agent(ActivityWorking, "UserPromptSubmit", t0, LifecycleLive), AttentionNone},
 		{"stop completes", agent(ActivityIdle, "Stop", t0, LifecycleLive), AttentionCompleted},
 		{"session start is just idle", agent(ActivityIdle, "SessionStart", t0, LifecycleLive), AttentionNone},
-		{"shell after working is failure", agent(ActivityWorking, "UserPromptSubmit", t0, LifecycleExited), AttentionFailed},
-		{"shell after idle is exited", agent(ActivityIdle, "Stop", t0, LifecycleExited), AttentionExited},
+		{"dead pane after working is failure", agent(ActivityWorking, "UserPromptSubmit", t0, LifecycleExited), AttentionFailed},
+		{"dead pane after idle is exited", agent(ActivityIdle, "Stop", t0, LifecycleExited), AttentionExited},
+		{"shell after working is failure", agent(ActivityWorking, "UserPromptSubmit", t0, LifecycleShell), AttentionFailed},
+		{"shell after idle is exited", agent(ActivityIdle, "Stop", t0, LifecycleShell), AttentionExited},
 		{"gone is nothing", agent(ActivityWaiting, "Notification", t0, LifecycleGone), AttentionNone},
-		{"a shell window that never ran an agent is nothing", Agent{Lifecycle: LifecycleExited}, AttentionNone},
+		{"a shell window that never ran an agent is nothing", Agent{Lifecycle: LifecycleShell}, AttentionNone},
 	}
 	for _, c := range cases {
 		if got := Describe(c.a, t0.Add(time.Second), 10*time.Minute).Attention; got != c.want {

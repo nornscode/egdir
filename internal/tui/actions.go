@@ -40,6 +40,18 @@ func needsLive(m *Model) (bool, string) {
 	return true, ""
 }
 
+// needsPane: something that takes keys, an agent or a shell.
+func needsPane(m *Model) (bool, string) {
+	a := m.selected()
+	if a == nil {
+		return false, "no agent selected"
+	}
+	if a.Lifecycle != model.LifecycleLive && a.Lifecycle != model.LifecycleShell {
+		return false, fmt.Sprintf("%s is %s", a.Name, a.Lifecycle)
+	}
+	return true, ""
+}
+
 func needsWindow(m *Model) (bool, string) {
 	a := m.selected()
 	if a == nil {
@@ -60,7 +72,7 @@ func (m *Model) actions() []Action {
 		{"nav.page_down", "Page down", always, func(m *Model) tea.Cmd { m.move(m.listHeight() / 2); return nil }},
 		{"nav.page_up", "Page up", always, func(m *Model) tea.Cmd { m.move(-m.listHeight() / 2); return nil }},
 		{"agent.focus", "Focus agent terminal (full screen)", needsWindow, (*Model).focus},
-		{"agent.interact", "Interact: type into the agent in the right pane", needsLive, (*Model).interactStart},
+		{"agent.interact", "Interact: type into the agent (or shell) in the right pane", needsPane, (*Model).interactStart},
 		{"agent.fit", "Resize the agent's pane to this panel even while others view it", needsLive, func(m *Model) tea.Cmd {
 			m.fitOnce = true
 			return m.fetchScreen()
@@ -83,7 +95,7 @@ func (m *Model) actions() []Action {
 		{"agent.ack", "Acknowledge attention", needsAgent, func(m *Model) tea.Cmd {
 			return m.call("agent.ack", m.selectedRef(), nil, "%s acknowledged")
 		}},
-		{"agent.send", "Send a line to the agent", needsLive, func(m *Model) tea.Cmd { return m.openPrompt(promptSend) }},
+		{"agent.send", "Send a line to the agent", needsPane, func(m *Model) tea.Cmd { return m.openPrompt(promptSend) }},
 		{"agent.launch", "Launch an agent in a project", always, func(m *Model) tea.Cmd { return m.openPrompt(promptLaunch) }},
 		{"agent.resume", "Resume agent (continue its last session)", func(m *Model) (bool, string) {
 			a := m.selected()

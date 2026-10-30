@@ -88,7 +88,7 @@ func DefaultKeys() map[string][]string {
 	return map[string][]string{
 		"nav.down": {"j", "down"}, "nav.up": {"k", "up"}, "nav.top": {"g g", "home"}, "nav.bottom": {"G", "end"},
 		"nav.page_down": {"ctrl+d", "pgdown"}, "nav.page_up": {"ctrl+u", "pgup"},
-		"agent.focus": {"enter", "l"}, "agent.interact": {"i"}, "agent.last": {"tab", "'"}, "agent.next_attention": {"n"},
+		"agent.interact": {"enter", "i"}, "agent.focus": {"f"}, "agent.last": {"tab", "'"}, "agent.next_attention": {"n"},
 		"agent.interrupt": {"x"}, "agent.ack": {"a"}, "agent.send": {"m"},
 		"agent.launch": {"c"}, "agent.resume": {"R"}, "agent.forget": {"D"}, "workspace.create": {"C"},
 		"view.filter": {"/"}, "view.attention": {"A"}, "view.refresh": {"r"}, "view.preview": {"p"},

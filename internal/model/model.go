@@ -18,7 +18,8 @@ type Lifecycle string
 const (
 	LifecycleUnknown Lifecycle = "unknown" // never observed, or the server was unreachable
 	LifecycleLive    Lifecycle = "live"    // the window exists and a non-shell command runs in pane 0
-	LifecycleExited  Lifecycle = "exited"  // the window exists but pane 0 is dead or back at a shell: the agent exited
+	LifecycleShell   Lifecycle = "shell"   // pane 0 is at a shell prompt: a plain shell window, or an agent that exited to one
+	LifecycleExited  Lifecycle = "exited"  // pane 0's command ended and the pane was kept (remain-on-exit)
 	LifecycleGone    Lifecycle = "gone"    // the window is not there any more
 )
 
@@ -127,18 +128,21 @@ func Describe(a Agent, now time.Time, staleAfter time.Duration) Status {
 		s.Activity = ActivityUnknown
 		s.Inferred = true
 		return s
-	case LifecycleExited:
+	case LifecycleExited, LifecycleShell:
+		if a.Lifecycle == LifecycleShell && a.Observation.At.IsZero() {
+			// A shell window that never ran an agent: a terminal, not news.
+			s.Activity = ActivityUnknown
+			s.Inferred = true
+			return s
+		}
 		// The process is gone. A turn that was running did not finish on its own terms.
 		if a.Observation.Activity == ActivityWorking || a.Observation.Activity == ActivityWaiting {
 			s.Activity = ActivityFailed
 			s.Inferred = true
 		}
-		switch {
-		case s.Activity == ActivityFailed:
+		if s.Activity == ActivityFailed {
 			s.Attention = needs(a, AttentionFailed)
-		case a.Observation.At.IsZero():
-			// A plain shell window that never ran an agent is not news.
-		default:
+		} else if !a.Observation.At.IsZero() {
 			s.Attention = needs(a, AttentionExited)
 		}
 		return s

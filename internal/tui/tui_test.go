@@ -37,6 +37,8 @@ func press(m *Model, k string) {
 		switch k {
 		case "enter":
 			msg = tea.KeyPressMsg{Code: tea.KeyEnter}
+		case "f":
+			msg = tea.KeyPressMsg{Code: 'f', Text: "f"}
 		case "esc":
 			msg = tea.KeyPressMsg{Code: tea.KeyEscape}
 		case "down":
@@ -182,11 +184,11 @@ func TestInteractModeKeysGoToTheAgentAndLeaveKeyReturns(t *testing.T) {
 
 func TestInteractNeedsLiveAgent(t *testing.T) {
 	m := newModel()
-	m.state.Agents[0].Lifecycle = model.LifecycleExited
+	m.state.Agents[0].Lifecycle = model.LifecycleGone
 	m.rebuild()
 	m.selectID("a1")
 	press(m, "i")
-	if m.mode == modeInteract || !contains(m.flash, "exited") {
+	if m.mode == modeInteract || !contains(m.flash, "gone") {
 		t.Fatalf("interact on an exited agent: mode %v flash %q", m.mode, m.flash)
 	}
 }

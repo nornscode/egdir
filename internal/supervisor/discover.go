@@ -179,19 +179,22 @@ func (s *Service) reconcileWorkspace(ctx context.Context, w *model.Workspace, se
 		}
 		seen[a.ID] = true
 		lifecycle := model.LifecycleLive
-		if p.Dead || model.Shells[p.Command] || p.Command == "" {
+		switch {
+		case p.Dead:
 			lifecycle = model.LifecycleExited
+		case model.Shells[p.Command] || p.Command == "":
+			lifecycle = model.LifecycleShell
 		}
 		changed := created || a.WindowID != p.WindowID || a.PaneID != p.PaneID || a.Name != p.WindowName || a.Dir != p.Path ||
 			a.Command != p.Command || a.Lifecycle != lifecycle || !a.LastActivityAt.Equal(p.Activity) || a.Dead != p.Dead
-		if a.Lifecycle == model.LifecycleLive && lifecycle == model.LifecycleExited {
+		if a.Lifecycle == model.LifecycleLive && lifecycle != model.LifecycleLive {
 			s.record(ctx, store.EventRecord{AgentID: a.ID, WorkspaceID: w.ID, Window: a.Name, Kind: "pane.exited", Source: model.SourceTmux,
 				At: now, ReceivedAt: now, Message: map[bool]string{true: "pane 0's command exited", false: "pane 0 returned to a shell"}[p.Dead]})
 		}
 		if a.Lifecycle != model.LifecycleLive && lifecycle == model.LifecycleLive && !created {
 			s.record(ctx, store.EventRecord{AgentID: a.ID, WorkspaceID: w.ID, Window: a.Name, Kind: "pane.started", Source: model.SourceTmux,
 				At: now, ReceivedAt: now, Message: p.Command})
-			if a.Lifecycle == model.LifecycleGone || a.Lifecycle == model.LifecycleExited {
+			if a.Lifecycle != model.LifecycleUnknown {
 				// A fresh process: whatever it last said no longer describes it.
 				a.Apply(model.Observation{Activity: model.ActivityUnknown, Source: model.SourceTmux, At: now, Event: "pane.started"})
 			}

@@ -205,7 +205,7 @@ func (m *Model) listen() tea.Cmd {
 // what you see is what the agent has.
 func (m *Model) fetchScreen() tea.Cmd {
 	a := m.selected()
-	if a == nil || a.Lifecycle != model.LifecycleLive || (!m.showPreview && m.mode != modeInteract) || m.inflight {
+	if a == nil || !hasPane(a) || (!m.showPreview && m.mode != modeInteract) || m.inflight {
 		return nil
 	}
 	m.inflight = true
@@ -229,6 +229,11 @@ func (m *Model) fetchScreen() tea.Cmd {
 }
 
 func (m *Model) fetchPreview() tea.Cmd { return m.fetchScreen() }
+
+// hasPane says whether there is a pane to show: live, at a shell, or dead but kept.
+func hasPane(a *proto.AgentView) bool {
+	return a.Lifecycle == model.LifecycleLive || a.Lifecycle == model.LifecycleShell || a.Lifecycle == model.LifecycleExited
+}
 
 // panelSize is the pane area of the right panel in interact mode.
 func (m *Model) panelSize() (int, int) {
@@ -659,7 +664,7 @@ func (m *Model) click(mo tea.Mouse) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.mode != modeInteract {
-		if a := m.selected(); a != nil && a.Lifecycle == model.LifecycleLive {
+		if a := m.selected(); a != nil && (a.Lifecycle == model.LifecycleLive || a.Lifecycle == model.LifecycleShell) {
 			return m, m.interactStart()
 		}
 	}
@@ -1108,6 +1113,9 @@ func (m *Model) renderAgent(a *proto.AgentView, w int, selected bool) string {
 	state := string(a.Activity)
 	if a.Lifecycle != model.LifecycleLive {
 		state, glyph, st = string(a.Lifecycle), "·", dim
+		if a.Lifecycle == model.LifecycleShell {
+			glyph = "$"
+		}
 		if a.Activity == model.ActivityFailed {
 			state, glyph, st = "failed", "✕", colors[model.ActivityFailed]
 		}
@@ -1183,6 +1191,9 @@ func (m *Model) viewDetail(w, h int) string {
 	}
 	if a.Dead {
 		lc += dim.Render("  (pane kept after exit)")
+	}
+	if a.Lifecycle == model.LifecycleShell && a.Observation.At.IsZero() {
+		lc += dim.Render("  a terminal; i or click to use it")
 	}
 	b.WriteString(ansi.Truncate(lc, w, "…") + "\n")
 	if a.Attention != model.AttentionNone {
@@ -1294,7 +1305,7 @@ func (m *Model) viewHelp() string {
 	b.WriteString(dim.Render(" the agent's own keys work as usual; eg is not in the way") + "\n\n")
 	b.WriteString(bold.Render(" states") + "\n")
 	b.WriteString(" " + colors[model.ActivityWorking].Render("● working") + "  " + colors[model.ActivityWaiting].Render("◆ waiting") + "  " +
-		colors[model.ActivityIdle].Render("○ idle") + "  " + colors[model.ActivityFailed].Render("✕ failed") + "  " + dim.Render("· done/exited/gone") + "\n")
+		colors[model.ActivityIdle].Render("○ idle") + "  " + colors[model.ActivityFailed].Render("✕ failed") + "  " + dim.Render("$ shell  · done/exited/gone") + "\n")
 	b.WriteString(dim.Render(" ? = reported long ago (not refreshed)   ~ = inferred from tmux, not reported by the agent   ! = needs you") + "\n")
 	lines := strings.Split(b.String(), "\n")
 	for len(lines) < m.listHeight() {
@@ -1323,7 +1334,7 @@ func (m *Model) viewFooter() string {
 	hint := func(id, label string) string {
 		return bold.Render(m.cfg.KeyFor(id)) + dim.Render(" "+label)
 	}
-	parts := []string{hint("nav.down", "move"), hint("agent.interact", "type"), hint("agent.focus", "attach"), hint("agent.next_attention", "next!"), hint("agent.last", "last"),
+	parts := []string{hint("nav.down", "move"), hint("agent.interact", "type into"), hint("agent.focus", "attach"), hint("agent.next_attention", "next!"), hint("agent.last", "last"),
 		hint("agent.send", "send"), hint("agent.interrupt", "interrupt"), hint("agent.ack", "ack"), hint("palette.open", "palette"), hint("help.toggle", "help"), hint("app.quit", "quit")}
 	return ansi.Truncate(" "+strings.Join(parts, "  "), m.width, "…")
 }

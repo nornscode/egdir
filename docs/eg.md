@@ -80,8 +80,8 @@ by name with its keys, and an action that does not apply says why.
 | key            | action                                                   |
 |----------------|----------------------------------------------------------|
 | `j` `k`        | move (headers are skipped); `g g` `G` top and bottom      |
-| `i` or click   | interact: type into the agent in the right pane; `ctrl+]` leaves |
-| `enter`        | attach: hand this whole client to the agent's pane         |
+| `enter`, `i`, or click | interact: type into the agent in the right pane; `ctrl+]` leaves |
+| `f`            | attach: hand this whole terminal to the agent's pane       |
 | `tab`          | focus the agent you focused last                          |
 | `n`            | jump to the next agent that needs you                     |
 | `A`            | show only agents that need you                            |
@@ -93,7 +93,7 @@ by name with its keys, and an action that does not apply says why.
 | `p` `r`        | toggle the preview pane, refresh from tmux now            |
 | `q`            | quit; agents keep running                                 |
 
-Interact mode, `i` or a click on the right pane, keeps the list and turns
+Interact mode, `Enter`, `i`, or a click on the right pane, keeps the list and turns
 the right pane into the agent's screen: tmux renders the pane (colors and
 all, `capture-pane -e`), the TUI shows it at about ten frames a second with
 the agent's cursor where tmux says it is, and every key you press is
@@ -106,7 +106,7 @@ the prompt is; the palette's "fit" action resizes it anyway. There is no
 terminal emulator in the middle: tmux is the terminal, the TUI is a window
 onto it.
 
-Attach mode, `Enter`, hands your whole terminal to the agent's real pane
+Attach mode, `f`, hands your whole terminal to the agent's real pane
 for when you want scrollback, copy mode, or the full width. `prefix g`
 comes back to the overview. That binding
 lives in the egdir block of `tmux.conf` and runs `eg back '#{client_tty}'`;
@@ -156,8 +156,11 @@ event. The URL and secret come from `~/.config/egdir/env`. Main's windows
 are not forwarded twice; their hook already does it.
 
 Process health comes from tmux: `live` when pane 0 runs something other than
-a shell, `exited` when it is a dead pane or a shell prompt, `gone` when the
-window is not there. A missing window means the session disappeared, not
+a shell, `shell` when it sits at a shell prompt (a plain terminal window, or
+an agent that exited back to one, which the hook history tells apart),
+`exited` when the pane's command ended and the pane was kept, `gone` when
+the window is not there. A shell window is usable like an agent: `i` or a
+click types into it. A missing window means the session disappeared, not
 that work succeeded; eg shows `gone` and `unknown`.
 
 `eg launch` starts the profile with `exec` and `remain-on-exit`, so tmux
