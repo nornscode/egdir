@@ -6,10 +6,20 @@ source ~/.config/egdir/env 2>/dev/null || true
 export PATH="$HOME/.local/bin:$PATH"
 mkdir -p ~/projects ~/.local/bin ~/.local/share/man/man1 ~/.local/state/egdir/events ~/.claude ~/.config/systemd/user
 
-# Toolchain manager, uv, Claude Code
+# Toolchain manager, uv, Claude Code, and gh when the package manager did not provide it
 command -v mise >/dev/null || curl -fsSL https://mise.run | sh
 command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
 command -v claude >/dev/null || curl -fsSL https://claude.ai/install.sh | bash
+if ! command -v gh >/dev/null; then
+  gh_version=$(curl -fsSL https://api.github.com/repos/cli/cli/releases/latest | python3 -c 'import json, sys; print(json.load(sys.stdin)["tag_name"].lstrip("v"))')
+  case "$(uname -m)" in x86_64) gh_arch=amd64 ;; aarch64|arm64) gh_arch=arm64 ;; *) gh_arch= ;; esac
+  if [ -n "$gh_arch" ]; then
+    gh_tmp=$(mktemp -d)
+    curl -fsSL "https://github.com/cli/cli/releases/download/v${gh_version}/gh_${gh_version}_linux_${gh_arch}.tar.gz" | tar -xz -C "$gh_tmp"
+    install -m 755 "$gh_tmp/gh_${gh_version}_linux_${gh_arch}/bin/gh" ~/.local/bin/gh
+    rm -rf "$gh_tmp"
+  fi
+fi
 
 grep -q 'config/egdir/env' ~/.bashrc || cat >> ~/.bashrc <<'RC'
 export PATH="$HOME/.local/bin:$PATH"
