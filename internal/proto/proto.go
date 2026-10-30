@@ -1,0 +1,182 @@
+// Package proto is the supervisor's wire protocol: version 1, newline-delimited
+// JSON over a Unix socket.
+//
+// A client sends Request lines and reads Response lines matched by id. After
+// "events.subscribe" the server also sends Push lines, each carrying one
+// Event with a sequence number. Sequence numbers increase by one; a gap, or a
+// Push of type "resync", means the client missed events and should call
+// "state" again. The server never blocks supervision on a slow client: a
+// client whose outbound queue fills gets a resync marker instead of the
+// events it missed.
+package proto
+
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/nornscode/egdir/internal/model"
+)
+
+const Version = 1
+
+// Request is one call from a client.
+type Request struct {
+	V      int             `json:"v"`
+	ID     string          `json:"id"`
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params,omitempty"`
+}
+
+// Response answers a Request. Exactly one of Result and Error is set.
+type Response struct {
+	V      int             `json:"v"`
+	ID     string          `json:"id"`
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  *Error          `json:"error,omitempty"`
+}
+
+// Push is a server-initiated line: an Event for subscribers.
+type Push struct {
+	V     int    `json:"v"`
+	Event *Event `json:"event"`
+}
+
+// Error codes are stable strings a client can switch on.
+type Error struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+const (
+	ErrBadRequest  = "bad_request"
+	ErrNotFound    = "not_found"
+	ErrUnavailable = "unavailable" // the action does not apply right now (agent gone, no client)
+	ErrTmux        = "tmux"
+	ErrInternal    = "internal"
+)
+
+// Event is one change the supervisor noticed.
+type Event struct {
+	Seq       uint64           `json:"seq"`
+	Type      string           `json:"type"` // agent.changed, agent.removed, workspace.changed, resync
+	At        time.Time        `json:"at"`
+	Agent     *AgentView       `json:"agent,omitempty"`
+	Workspace *model.Workspace `json:"workspace,omitempty"`
+}
+
+// AgentView is an Agent plus its derived Status, so clients do not redo the
+// derivation (and so every client agrees on it).
+type AgentView struct {
+	model.Agent
+	Workspace string          `json:"workspace"` // the workspace name, for display
+	Activity  model.Activity  `json:"activity"`  // derived, see model.Describe
+	Stale     bool            `json:"stale"`
+	Inferred  bool            `json:"inferred"`
+	Age       time.Duration   `json:"age"`
+	Attention model.Attention `json:"attention"`
+	Target    string          `json:"target"` // the tmux target a person would attach to
+}
+
+// State is the full picture: what "state" returns and what a client reloads
+// after a resync.
+type State struct {
+	Host       string            `json:"host"`
+	At         time.Time         `json:"at"`
+	Seq        uint64            `json:"seq"`
+	Workspaces []model.Workspace `json:"workspaces"`
+	Agents     []AgentView       `json:"agents"`
+}
+
+// Methods and their parameters.
+
+type AgentRef struct {
+	Agent string `json:"agent"` // id, or workspace/name
+}
+
+type SubscribeParams struct {
+	Since uint64 `json:"since"` // last seq the client saw; 0 for "from now"
+}
+
+type SubscribeResult struct {
+	Seq    uint64 `json:"seq"`
+	Resync bool   `json:"resync"` // since was too old; call state
+}
+
+// ClientInfo says where the person is, so focus and back can bring them home.
+type ClientInfo struct {
+	TTY      string `json:"tty,omitempty"`      // tmux client tty, when inside tmux
+	Overview string `json:"overview,omitempty"` // the TUI's own window id, when inside tmux
+}
+
+type FocusParams struct {
+	AgentRef
+	Client ClientInfo `json:"client"`
+}
+
+// FocusResult is the handoff plan. Either the supervisor already switched the
+// client (Switched), or the client must run Argv in its terminal and call
+// "focus.release" with Session when it returns.
+type FocusResult struct {
+	Switched bool     `json:"switched"`
+	Argv     []string `json:"argv,omitempty"`
+	Session  string   `json:"session,omitempty"`
+	Target   string   `json:"target"`
+}
+
+type ReleaseParams struct {
+	Session string `json:"session"`
+}
+
+type BackParams struct {
+	TTY string `json:"tty"`
+}
+
+type BackResult struct {
+	Action string `json:"action"` // switched, detached, last
+}
+
+type LaunchParams struct {
+	Workspace string            `json:"workspace"` // id or name; default main
+	Name      string            `json:"name"`
+	Profile   string            `json:"profile,omitempty"`
+	Dir       string            `json:"dir,omitempty"`
+	Resume    bool              `json:"resume,omitempty"`
+	Extra     []string          `json:"extra,omitempty"` // appended to the profile's argv
+	Env       map[string]string `json:"env,omitempty"`
+}
+
+type SendParams struct {
+	AgentRef
+	Text string `json:"text"`
+}
+
+type PeekParams struct {
+	AgentRef
+	Lines int `json:"lines"`
+}
+
+type PeekResult struct {
+	Text string `json:"text"`
+}
+
+// ReportParams is a lifecycle event from a hook or from `eg event`.
+type ReportParams struct {
+	Workspace        string    `json:"workspace,omitempty"` // default main
+	Window           string    `json:"window"`
+	Event            string    `json:"event"`
+	State            string    `json:"state,omitempty"` // working, waiting, idle, done, failed
+	NotificationType string    `json:"notification_type,omitempty"`
+	SessionID        string    `json:"session_id,omitempty"`
+	Message          string    `json:"message,omitempty"`
+	Cwd              string    `json:"cwd,omitempty"`
+	At               time.Time `json:"at"`
+}
+
+type CreateWorkspaceParams struct {
+	Name    string `json:"name"`
+	Dir     string `json:"dir,omitempty"`
+	GitURL  string `json:"git_url,omitempty"`
+	Profile string `json:"profile,omitempty"`
+}

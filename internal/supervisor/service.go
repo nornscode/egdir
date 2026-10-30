@@ -1,0 +1,275 @@
+// Package supervisor owns identities and state: it reads tmux and the hook
+// files, keeps SQLite current, and answers clients over the socket. Agents
+// run in tmux, not under the supervisor, so it can restart at will.
+package supervisor
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nornscode/egdir/internal/config"
+	"github.com/nornscode/egdir/internal/model"
+	"github.com/nornscode/egdir/internal/proto"
+	"github.com/nornscode/egdir/internal/store"
+	"github.com/nornscode/egdir/internal/tmux"
+)
+
+// Service is the supervisor's application core. Every method is safe for
+// concurrent use; the socket server calls them from many connections.
+type Service struct {
+	cfg   config.Config
+	store *store.Store
+	local tmux.Server
+	host  string
+	exe   string // this binary, for commands tmux runs on our behalf
+	hub   *Hub
+	log   *log.Logger
+
+	mu          sync.Mutex
+	workspaces  map[string]*model.Workspace
+	agents      map[string]*model.Agent
+	unreachable map[string]bool // workspace id -> its tmux server could not be read
+	now         func() time.Time
+	skipCmd     string // pane command that is this program (the TUI's own window)
+}
+
+func New(cfg config.Config, st *store.Store, logger *log.Logger) *Service {
+	host, _ := os.Hostname()
+	exe, _ := os.Executable()
+	if logger == nil {
+		logger = log.New(os.Stderr, "", log.LstdFlags)
+	}
+	return &Service{
+		cfg: cfg, store: st, host: host, exe: exe, hub: NewHub(), log: logger,
+		local:      tmux.Server{SocketName: cfg.Tmux.SocketName},
+		workspaces: map[string]*model.Workspace{}, agents: map[string]*model.Agent{}, unreachable: map[string]bool{},
+		now: time.Now, skipCmd: filepath.Base(exe),
+	}
+}
+
+// Hub exposes the event stream to the socket server.
+func (s *Service) Hub() *Hub { return s.hub }
+
+// Start loads what the database remembers, reconciles it against tmux once,
+// then keeps polling until ctx ends.
+func (s *Service) Start(ctx context.Context) error {
+	ws, err := s.store.Workspaces(ctx)
+	if err != nil {
+		return err
+	}
+	ags, err := s.store.Agents(ctx)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	for i := range ws {
+		w := ws[i]
+		s.workspaces[w.ID] = &w
+	}
+	for i := range ags {
+		a := ags[i]
+		s.agents[a.ID] = &a
+	}
+	s.mu.Unlock()
+	s.log.Printf("loaded %d workspaces, %d agents; reconciling", len(ws), len(ags))
+	s.Reconcile(ctx)
+	s.pollHookFiles(ctx)
+	go s.loop(ctx)
+	return nil
+}
+
+func (s *Service) loop(ctx context.Context) {
+	fast := time.NewTicker(s.cfg.Supervisor.Poll.Duration)
+	slow := time.NewTicker(s.cfg.Supervisor.Containers.Duration)
+	defer fast.Stop()
+	defer slow.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-fast.C:
+			s.reconcileLocal(ctx)
+			s.pollHookFiles(ctx)
+		case <-slow.C:
+			s.reconcileManaged(ctx)
+		}
+	}
+}
+
+// Reconcile reads every tmux server once.
+func (s *Service) Reconcile(ctx context.Context) {
+	s.reconcileLocal(ctx)
+	s.reconcileManaged(ctx)
+}
+
+func newID(prefix string) string {
+	b := make([]byte, 4)
+	_, _ = rand.Read(b)
+	return prefix + "_" + hex.EncodeToString(b)
+}
+
+// server returns the tmux server a workspace lives on.
+func (s *Service) server(w *model.Workspace) tmux.Server {
+	if w.Kind == "managed" {
+		return tmux.Server{Prefix: []string{"docker", "exec", "-i", w.Container}}
+	}
+	return s.local
+}
+
+// Snapshot: everything a client shows.
+func (s *Service) State() proto.State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := proto.State{Host: s.host, At: s.now(), Seq: s.hub.Seq()}
+	for _, w := range s.workspaces {
+		st.Workspaces = append(st.Workspaces, *w)
+	}
+	sort.Slice(st.Workspaces, func(i, j int) bool {
+		a, b := st.Workspaces[i], st.Workspaces[j]
+		if (a.Kind == "main") != (b.Kind == "main") {
+			return a.Kind == "main"
+		}
+		return a.Name < b.Name
+	})
+	order := map[string]int{}
+	for i, w := range st.Workspaces {
+		order[w.ID] = i
+	}
+	for _, a := range s.agents {
+		st.Agents = append(st.Agents, s.view(a))
+	}
+	sort.Slice(st.Agents, func(i, j int) bool {
+		a, b := st.Agents[i], st.Agents[j]
+		if a.WorkspaceID != b.WorkspaceID {
+			return order[a.WorkspaceID] < order[b.WorkspaceID]
+		}
+		if (a.Lifecycle == model.LifecycleGone) != (b.Lifecycle == model.LifecycleGone) {
+			return b.Lifecycle == model.LifecycleGone
+		}
+		return a.Name < b.Name
+	})
+	return st
+}
+
+// view derives the presentation of an agent. Call with s.mu held.
+func (s *Service) view(a *model.Agent) proto.AgentView {
+	st := model.Describe(*a, s.now(), s.cfg.Supervisor.StaleAfter.Duration)
+	v := proto.AgentView{Agent: *a, Activity: st.Activity, Stale: st.Stale, Inferred: st.Inferred, Age: st.Age, Attention: st.Attention}
+	if w := s.workspaces[a.WorkspaceID]; w != nil {
+		v.Workspace = w.Name
+		if w.Kind == "managed" {
+			v.Target = w.Name + ":" + a.Name
+		} else {
+			v.Target = w.Session + ":" + a.Name
+		}
+		if s.unreachable[w.ID] {
+			v.Activity, v.Inferred = model.ActivityUnknown, true
+		}
+	}
+	return v
+}
+
+func (s *Service) publishAgent(a *model.Agent) {
+	s.hub.Publish(proto.Event{Type: "agent.changed", At: s.now(), Agent: ptr(s.view(a))})
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// save writes an agent and announces it. Call with s.mu held.
+func (s *Service) save(ctx context.Context, a *model.Agent) {
+	a.UpdatedAt = s.now()
+	if err := s.store.PutAgent(ctx, *a); err != nil {
+		s.log.Printf("store agent %s: %v", a.ID, err)
+	}
+	s.publishAgent(a)
+}
+
+// resolve finds an agent by id, "workspace/name", or bare name. Call with s.mu held.
+func (s *Service) resolve(ref string) (*model.Agent, *proto.Error) {
+	if ref == "" {
+		return nil, &proto.Error{Code: proto.ErrBadRequest, Message: "no agent given"}
+	}
+	if a, ok := s.agents[ref]; ok {
+		return a, nil
+	}
+	wsName, name := "", ref
+	if i := strings.IndexAny(ref, "/:"); i >= 0 {
+		wsName, name = ref[:i], ref[i+1:]
+	}
+	var found []*model.Agent
+	for _, a := range s.agents {
+		w := s.workspaces[a.WorkspaceID]
+		if a.Name != name || w == nil {
+			continue
+		}
+		if wsName != "" && w.Name != wsName && w.ID != wsName {
+			continue
+		}
+		found = append(found, a)
+	}
+	switch len(found) {
+	case 1:
+		return found[0], nil
+	case 0:
+		return nil, &proto.Error{Code: proto.ErrNotFound, Message: fmt.Sprintf("no agent %q; `eg ls` shows them", ref)}
+	}
+	names := make([]string, len(found))
+	for i, a := range found {
+		names[i] = s.workspaces[a.WorkspaceID].Name + "/" + a.Name
+	}
+	return nil, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("%q matches %s; say which", ref, strings.Join(names, ", "))}
+}
+
+// workspace finds a workspace by id or name; "" means main. Call with s.mu held.
+func (s *Service) workspace(ref string) (*model.Workspace, *proto.Error) {
+	if ref == "" || ref == "main" {
+		if w, ok := s.workspaces["main"]; ok {
+			return w, nil
+		}
+		return nil, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("tmux session %q is not running", s.cfg.Tmux.MainSession)}
+	}
+	if w, ok := s.workspaces[ref]; ok {
+		return w, nil
+	}
+	for _, w := range s.workspaces {
+		if w.Name == ref {
+			return w, nil
+		}
+	}
+	return nil, &proto.Error{Code: proto.ErrNotFound, Message: fmt.Sprintf("no workspace %q", ref)}
+}
+
+// Agent returns one agent's view.
+func (s *Service) Agent(ref string) (proto.AgentView, *proto.Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, perr := s.resolve(ref)
+	if perr != nil {
+		return proto.AgentView{}, perr
+	}
+	return s.view(a), nil
+}
+
+// History returns recorded events for an agent, newest first.
+func (s *Service) History(ctx context.Context, ref string, limit int) ([]store.EventRecord, *proto.Error) {
+	s.mu.Lock()
+	a, perr := s.resolve(ref)
+	s.mu.Unlock()
+	if perr != nil {
+		return nil, perr
+	}
+	evs, err := s.store.Events(ctx, a.ID, limit)
+	if err != nil {
+		return nil, &proto.Error{Code: proto.ErrInternal, Message: err.Error()}
+	}
+	return evs, nil
+}

@@ -1,0 +1,349 @@
+package supervisor
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/nornscode/egdir/internal/model"
+	"github.com/nornscode/egdir/internal/proto"
+	"github.com/nornscode/egdir/internal/store"
+	"github.com/nornscode/egdir/internal/tmux"
+)
+
+// Report ingests one lifecycle event from a hook (over the socket or from a
+// file) or from `eg event`. The same event arriving twice is dropped by its
+// dedupe key; a late event is kept as history but does not move the agent
+// backwards.
+func (s *Service) Report(ctx context.Context, p proto.ReportParams) *proto.Error {
+	if p.Window == "" || p.Event == "" {
+		return &proto.Error{Code: proto.ErrBadRequest, Message: "window and event are required"}
+	}
+	if p.At.IsZero() {
+		p.At = s.now()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	w, perr := s.workspace(p.Workspace)
+	if perr != nil {
+		return perr
+	}
+	var a *model.Agent
+	for _, c := range s.agents {
+		if c.WorkspaceID == w.ID && c.Name == p.Window {
+			a = c
+			break
+		}
+	}
+	if a == nil {
+		// The hook spoke before we saw the window; the next reconcile fills in the pane.
+		a = &model.Agent{ID: newID("ag"), WorkspaceID: w.ID, Name: p.Window, Dir: p.Cwd, Lifecycle: model.LifecycleUnknown, CreatedAt: s.now()}
+		s.agents[a.ID] = a
+	}
+	var activity model.Activity
+	if p.State != "" {
+		act, err := model.ParseActivity(p.State)
+		if err != nil {
+			return &proto.Error{Code: proto.ErrBadRequest, Message: err.Error()}
+		}
+		activity = act
+	} else {
+		activity = model.HookActivity(p.Event, p.NotificationType, a.Observation.Activity)
+	}
+	dedupe := strings.Join([]string{w.ID, p.Window, p.At.UTC().Format(time.RFC3339), p.Event, p.NotificationType}, "|")
+	err := s.store.AddEvent(ctx, store.EventRecord{AgentID: a.ID, WorkspaceID: w.ID, Window: p.Window, Kind: p.Event, Activity: activity,
+		Source: model.SourceHook, At: p.At, ReceivedAt: s.now(), Message: p.Message, Payload: p, Dedupe: dedupe})
+	if err == store.ErrDuplicate {
+		return nil
+	}
+	if err != nil {
+		return &proto.Error{Code: proto.ErrInternal, Message: err.Error()}
+	}
+	changed := a.Apply(model.Observation{Activity: activity, Source: model.SourceHook, At: p.At, Event: p.Event, Message: p.Message})
+	if p.SessionID != "" && a.ExternalSession != p.SessionID {
+		a.ExternalSession, changed = p.SessionID, true
+	}
+	if changed {
+		s.save(ctx, a)
+	}
+	return nil
+}
+
+// Ack clears an agent's attention until it reports again.
+func (s *Service) Ack(ctx context.Context, ref string) (proto.AgentView, *proto.Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, perr := s.resolve(ref)
+	if perr != nil {
+		return proto.AgentView{}, perr
+	}
+	a.AckAt = s.now()
+	s.save(ctx, a)
+	return s.view(a), nil
+}
+
+// liveTarget returns the server and pane target for an agent that is running.
+func (s *Service) liveTarget(a *model.Agent) (tmux.Server, string, *proto.Error) {
+	w := s.workspaces[a.WorkspaceID]
+	if w == nil {
+		return tmux.Server{}, "", &proto.Error{Code: proto.ErrInternal, Message: "agent without workspace"}
+	}
+	switch a.Lifecycle {
+	case model.LifecycleGone:
+		return tmux.Server{}, "", &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("%s's window is gone; `eg resume %s` opens a new one", a.Name, a.Name)}
+	case model.LifecycleUnknown:
+		return tmux.Server{}, "", &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("%s has not been seen in tmux yet", a.Name)}
+	}
+	if a.PaneID == "" {
+		return tmux.Server{}, "", &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("%s has no pane recorded", a.Name)}
+	}
+	return s.server(w), a.PaneID, nil
+}
+
+// Interrupt sends the profile's interrupt keys (Escape for Claude Code) to
+// the agent's own pane and nothing else. It never signals the shell, the
+// window, or the container.
+func (s *Service) Interrupt(ctx context.Context, ref string) *proto.Error {
+	s.mu.Lock()
+	a, perr := s.resolve(ref)
+	if perr != nil {
+		s.mu.Unlock()
+		return perr
+	}
+	server, pane, perr := s.liveTarget(a)
+	if perr == nil && a.Lifecycle != model.LifecycleLive {
+		perr = &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("%s has exited; nothing to interrupt", a.Name)}
+	}
+	keys := []string{"Escape"}
+	if p, ok := s.cfg.Profiles[a.Profile]; ok && len(p.Interrupt) > 0 {
+		keys = p.Interrupt
+	}
+	name, wsID := a.Name, a.WorkspaceID
+	s.mu.Unlock()
+	if perr != nil {
+		return perr
+	}
+	if err := server.SendKeys(ctx, pane, keys...); err != nil {
+		return &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+	}
+	now := s.now()
+	s.record(ctx, store.EventRecord{AgentID: a.ID, WorkspaceID: wsID, Window: name, Kind: "interrupt", Source: "eg", At: now, ReceivedAt: now,
+		Message: strings.Join(keys, " ")})
+	return nil
+}
+
+// Send types a line into the agent.
+func (s *Service) Send(ctx context.Context, p proto.SendParams) *proto.Error {
+	if strings.TrimSpace(p.Text) == "" {
+		return &proto.Error{Code: proto.ErrBadRequest, Message: "nothing to send"}
+	}
+	s.mu.Lock()
+	a, perr := s.resolve(p.Agent)
+	if perr != nil {
+		s.mu.Unlock()
+		return perr
+	}
+	server, pane, perr := s.liveTarget(a)
+	s.mu.Unlock()
+	if perr != nil {
+		return perr
+	}
+	if err := server.SendText(ctx, pane, p.Text); err != nil {
+		return &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+	}
+	return nil
+}
+
+// Peek returns the last lines of the agent's pane.
+func (s *Service) Peek(ctx context.Context, p proto.PeekParams) (string, *proto.Error) {
+	if p.Lines <= 0 {
+		p.Lines = 60
+	}
+	s.mu.Lock()
+	a, perr := s.resolve(p.Agent)
+	if perr != nil {
+		s.mu.Unlock()
+		return "", perr
+	}
+	server, pane, perr := s.liveTarget(a)
+	s.mu.Unlock()
+	if perr != nil {
+		return "", perr
+	}
+	out, err := server.Capture(ctx, pane, p.Lines)
+	if err != nil {
+		return "", &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+	}
+	return out, nil
+}
+
+// Launch opens (or reuses) a window named p.Name in a workspace and starts
+// the profile's command there. The command runs as argv, quoted for the
+// shell tmux hands it to; the window stays open at a shell afterwards so an
+// exit is visible rather than silent.
+func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.AgentView, *proto.Error) {
+	if p.Name == "" {
+		return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: "name is required"}
+	}
+	if strings.ContainsAny(p.Name, " :./") {
+		return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: "a name is a tmux window name: no spaces, ':', '.', or '/'"}
+	}
+	profileName := p.Profile
+	if profileName == "" {
+		profileName = s.cfg.Defaults.Profile
+	}
+	profile, ok := s.cfg.Profiles[profileName]
+	if !ok {
+		return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("no profile %q; profiles: %s", profileName, strings.Join(s.cfg.ProfileNames(), ", "))}
+	}
+	s.mu.Lock()
+	w, perr := s.workspace(p.Workspace)
+	if perr != nil {
+		s.mu.Unlock()
+		return proto.AgentView{}, perr
+	}
+	var existing *model.Agent
+	for _, a := range s.agents {
+		if a.WorkspaceID == w.ID && a.Name == p.Name {
+			existing = a
+		}
+	}
+	if existing != nil && existing.Lifecycle == model.LifecycleLive {
+		s.mu.Unlock()
+		return proto.AgentView{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("%s is already running; focus it, or pick another name", p.Name)}
+	}
+	dir := p.Dir
+	if dir == "" && existing != nil {
+		dir = existing.Dir
+	}
+	if dir == "" {
+		dir = filepath.Join(w.Location, p.Name)
+	}
+	if w.Kind == "main" {
+		if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+			s.mu.Unlock()
+			return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("%s is not a directory; `eg new %s [git-url]` creates a project", dir, p.Name)}
+		}
+	}
+	argv := append([]string{}, profile.Command...)
+	if p.Resume {
+		switch {
+		case existing != nil && existing.ExternalSession != "" && len(profile.ResumeSession) > 0:
+			argv = argv[:0]
+			for _, a := range profile.ResumeSession {
+				argv = append(argv, strings.ReplaceAll(a, "{session}", existing.ExternalSession))
+			}
+		case len(profile.Resume) > 0:
+			argv = append([]string{}, profile.Resume...)
+		}
+	}
+	argv = append(argv, p.Extra...)
+	env := map[string]string{"EGDIR_WINDOW": p.Name}
+	for k, v := range profile.Env {
+		env[k] = v
+	}
+	for k, v := range p.Env {
+		env[k] = v
+	}
+	command := ""
+	switch {
+	case profile.Shell && len(argv) > 0:
+		command = tmux.Exec(strings.Join(argv, " "))
+	case len(argv) > 0:
+		command = tmux.Exec(tmux.Quote(argv))
+	}
+	server := s.server(w)
+	session := w.Session
+	s.mu.Unlock()
+
+	var windowID string
+	now := s.now()
+	switch {
+	case existing != nil && existing.Lifecycle == model.LifecycleExited && existing.PaneID != "" && existing.Dead:
+		// The old process died and its pane is kept: start the new one in place.
+		if err := server.RespawnPane(ctx, existing.PaneID, dir, command, env); err != nil {
+			return proto.AgentView{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+		}
+		windowID = existing.WindowID
+	case existing != nil && existing.Lifecycle == model.LifecycleExited && existing.PaneID != "":
+		// The window is still there at a shell: run the command in it rather than opening a second window.
+		line := tmux.Quote(argv)
+		if profile.Shell {
+			line = strings.Join(argv, " ")
+		}
+		if dir != "" {
+			line = "cd " + tmux.Quote([]string{dir}) + " && " + line
+		}
+		if err := server.SendText(ctx, existing.PaneID, line); err != nil {
+			return proto.AgentView{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+		}
+		windowID = existing.WindowID
+	default:
+		id, err := server.NewWindow(ctx, session, p.Name, dir, command, env)
+		if err != nil {
+			return proto.AgentView{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+		}
+		windowID = id
+		if command != "" {
+			if err := server.KeepOnExit(ctx, id); err != nil {
+				s.log.Printf("remain-on-exit on %s: %v", id, err)
+			}
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := existing
+	if a == nil {
+		a = &model.Agent{ID: newID("ag"), WorkspaceID: w.ID, Name: p.Name, CreatedAt: now}
+		s.agents[a.ID] = a
+	}
+	a.Profile, a.WindowID, a.Dir, a.Lifecycle, a.Dead = profileName, windowID, dir, model.LifecycleLive, false
+	a.Command = ""
+	if len(argv) > 0 {
+		a.Command = filepath.Base(argv[0])
+	}
+	a.AckAt = now
+	a.Apply(model.Observation{Activity: model.ActivityUnknown, Source: model.SourceTmux, At: now, Event: "launch"})
+	s.record(ctx, store.EventRecord{AgentID: a.ID, WorkspaceID: w.ID, Window: a.Name, Kind: "launch", Source: "eg", At: now, ReceivedAt: now,
+		Message: strings.Join(argv, " ")})
+	s.save(ctx, a)
+	return s.view(a), nil
+}
+
+// CreateWorkspace makes a project directory under the main workspace (clone
+// or git init) and launches an agent in it. Managed workspaces are created by
+// the runtime (`egdir workspace create`), not here.
+func (s *Service) CreateWorkspace(ctx context.Context, p proto.CreateWorkspaceParams) (proto.AgentView, *proto.Error) {
+	if p.Name == "" || strings.ContainsAny(p.Name, " :./") {
+		return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: "name is required and becomes a directory and window name: no spaces, ':', '.', or '/'"}
+	}
+	s.mu.Lock()
+	w, perr := s.workspace("main")
+	s.mu.Unlock()
+	if perr != nil {
+		return proto.AgentView{}, perr
+	}
+	dir := p.Dir
+	if dir == "" {
+		dir = filepath.Join(w.Location, p.Name)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		var cmd *exec.Cmd
+		if p.GitURL != "" {
+			cmd = exec.CommandContext(ctx, "git", "clone", "--", p.GitURL, dir)
+		} else {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return proto.AgentView{}, &proto.Error{Code: proto.ErrInternal, Message: err.Error()}
+			}
+			cmd = exec.CommandContext(ctx, "git", "init", "-q", dir)
+		}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return proto.AgentView{}, &proto.Error{Code: proto.ErrInternal, Message: strings.TrimSpace(string(out))}
+		}
+	}
+	return s.Launch(ctx, proto.LaunchParams{Workspace: w.ID, Name: p.Name, Profile: p.Profile, Dir: dir})
+}

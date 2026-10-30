@@ -1,0 +1,231 @@
+// Package model is the domain: workspaces, agents, what state an agent is in,
+// how much to trust that state, and which agents need a person.
+//
+// Two things are kept apart on purpose. Lifecycle is whether the agent's
+// process is still there, which tmux can observe. Activity is what the agent
+// said it was doing, which only the agent (through its hooks) can report. An
+// agent can finish a turn and stay alive, so "idle" and "live" coexist.
+package model
+
+import (
+	"fmt"
+	"time"
+)
+
+// Lifecycle is what tmux shows about the agent's window.
+type Lifecycle string
+
+const (
+	LifecycleUnknown Lifecycle = "unknown" // never observed, or the server was unreachable
+	LifecycleLive    Lifecycle = "live"    // the window exists and a non-shell command runs in pane 0
+	LifecycleExited  Lifecycle = "exited"  // the window exists but pane 0 is dead or back at a shell: the agent exited
+	LifecycleGone    Lifecycle = "gone"    // the window is not there any more
+)
+
+// Activity is what the agent last reported about itself.
+type Activity string
+
+const (
+	ActivityUnknown Activity = "unknown"
+	ActivityWorking Activity = "working" // a turn is running
+	ActivityWaiting Activity = "waiting" // asked a question or for permission
+	ActivityIdle    Activity = "idle"    // ready for a prompt
+	ActivityDone    Activity = "done"    // the session ended normally
+	ActivityFailed  Activity = "failed"  // the process died or the agent reported an error
+)
+
+// Source says where an observation came from, in order of trust.
+type Source string
+
+const (
+	SourceHook Source = "hook" // the agent's own lifecycle hook
+	SourceTmux Source = "tmux" // inferred from the pane (process gone, window gone)
+	SourceNone Source = ""
+)
+
+// Observation is one report about an agent, with its provenance.
+type Observation struct {
+	Activity Activity  `json:"activity"`
+	Source   Source    `json:"source"`
+	At       time.Time `json:"at"`
+	Event    string    `json:"event,omitempty"`   // the hook event name that produced it, if any
+	Message  string    `json:"message,omitempty"` // what the agent said, for waiting prompts
+}
+
+// Workspace is a place agents live: the box's own tmux session, or a managed
+// container with its own tmux server.
+type Workspace struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind"` // "main" or "managed"
+	Location  string `json:"location,omitempty"`
+	Container string `json:"container,omitempty"`
+	Session   string `json:"session"`
+	State     string `json:"state,omitempty"` // for managed: ready, stopped, failed
+}
+
+// Agent is one tmux window that runs (or ran) a coding agent.
+type Agent struct {
+	ID              string      `json:"id"`
+	WorkspaceID     string      `json:"workspace_id"`
+	Name            string      `json:"name"`
+	Profile         string      `json:"profile,omitempty"`
+	WindowID        string      `json:"window_id,omitempty"`
+	PaneID          string      `json:"pane_id,omitempty"`
+	Dir             string      `json:"dir,omitempty"`
+	Command         string      `json:"command,omitempty"` // pane 0's current command
+	Dead            bool        `json:"dead,omitempty"`    // pane 0's command exited; the pane shows its last screen
+	ExternalSession string      `json:"external_session,omitempty"`
+	Lifecycle       Lifecycle   `json:"lifecycle"`
+	LastActivityAt  time.Time   `json:"last_activity_at"` // tmux window activity, for idle time
+	Observation     Observation `json:"observation"`
+	AckAt           time.Time   `json:"ack_at"`
+	CreatedAt       time.Time   `json:"created_at"`
+	UpdatedAt       time.Time   `json:"updated_at"`
+}
+
+// Attention is why an agent needs a person, or "" when it does not.
+type Attention string
+
+const (
+	AttentionNone      Attention = ""
+	AttentionWaiting   Attention = "waiting"   // a question or permission ask is open
+	AttentionFailed    Attention = "failed"    // the agent died or reported failure
+	AttentionCompleted Attention = "completed" // a turn ended since the last acknowledgement
+	AttentionExited    Attention = "exited"    // the process left; the window shows a shell
+)
+
+// Status is the presentation of an agent at a moment: the activity to show,
+// whether to trust it, and whether it needs attention.
+type Status struct {
+	Activity  Activity
+	Stale     bool          // reported long ago and never refreshed
+	Inferred  bool          // not from the agent itself
+	Age       time.Duration // since the observation
+	Attention Attention
+}
+
+// Describe derives Status at now. staleAfter bounds how long a "working" claim
+// is believed without a fresh report; a hook that never fires (an API error,
+// a crash) leaves "working" behind, and this is how that is shown honestly.
+func Describe(a Agent, now time.Time, staleAfter time.Duration) Status {
+	s := Status{Activity: a.Observation.Activity, Inferred: a.Observation.Source != SourceHook}
+	if s.Activity == "" {
+		s.Activity = ActivityUnknown
+	}
+	if !a.Observation.At.IsZero() {
+		s.Age = now.Sub(a.Observation.At)
+	}
+	switch a.Lifecycle {
+	case LifecycleGone:
+		s.Activity = ActivityUnknown
+		s.Inferred = true
+		return s
+	case LifecycleExited:
+		// The process is gone. A turn that was running did not finish on its own terms.
+		if a.Observation.Activity == ActivityWorking || a.Observation.Activity == ActivityWaiting {
+			s.Activity = ActivityFailed
+			s.Inferred = true
+		}
+		switch {
+		case s.Activity == ActivityFailed:
+			s.Attention = needs(a, AttentionFailed)
+		case a.Observation.At.IsZero():
+			// A plain shell window that never ran an agent is not news.
+		default:
+			s.Attention = needs(a, AttentionExited)
+		}
+		return s
+	}
+	if s.Activity == ActivityWorking && staleAfter > 0 && s.Age > staleAfter {
+		s.Stale = true
+	}
+	switch s.Activity {
+	case ActivityWaiting:
+		s.Attention = needs(a, AttentionWaiting)
+	case ActivityFailed:
+		s.Attention = needs(a, AttentionFailed)
+	case ActivityIdle:
+		if a.Observation.Event == "Stop" {
+			s.Attention = needs(a, AttentionCompleted)
+		}
+	}
+	return s
+}
+
+// needs returns the attention unless the observation was acknowledged.
+func needs(a Agent, kind Attention) Attention {
+	if !a.AckAt.IsZero() && !a.AckAt.Before(a.Observation.At) {
+		return AttentionNone
+	}
+	return kind
+}
+
+// Apply records an observation. Late reports (older than what is known) are
+// kept as history by the caller but do not move the agent backwards.
+// It returns false when the observation was not applied.
+func (a *Agent) Apply(o Observation) bool {
+	if o.At.IsZero() {
+		return false
+	}
+	if !a.Observation.At.IsZero() && o.At.Before(a.Observation.At) {
+		return false
+	}
+	// A hook report beats an inference made at the same instant.
+	if o.At.Equal(a.Observation.At) && a.Observation.Source == SourceHook && o.Source != SourceHook {
+		return false
+	}
+	a.Observation = o
+	return true
+}
+
+// HookActivity maps a Claude Code hook event to the activity it means. The
+// egdir-notify hook already carries the result in its "state" field; this is
+// the same table so events reported without it still resolve.
+func HookActivity(event, notificationType string, previous Activity) Activity {
+	switch event {
+	case "SessionStart", "Stop":
+		return ActivityIdle
+	case "UserPromptSubmit":
+		return ActivityWorking
+	case "PermissionRequest":
+		return ActivityWaiting
+	case "SessionEnd":
+		return ActivityDone
+	case "Notification":
+		switch notificationType {
+		case "idle_prompt":
+			return ActivityIdle
+		case "permission_prompt", "elicitation_dialog", "":
+			return ActivityWaiting
+		}
+	}
+	return previous
+}
+
+// ParseActivity accepts the state words the hook writes.
+func ParseActivity(s string) (Activity, error) {
+	switch Activity(s) {
+	case ActivityWorking, ActivityWaiting, ActivityIdle, ActivityDone, ActivityFailed, ActivityUnknown:
+		return Activity(s), nil
+	}
+	return "", fmt.Errorf("unknown activity %q (want working, waiting, idle, done, failed)", s)
+}
+
+// Shells are the commands that mean "no agent runs here".
+var Shells = map[string]bool{"bash": true, "zsh": true, "sh": true, "fish": true, "dash": true}
+
+// FormatAge renders a duration the way a status column wants it.
+func FormatAge(d time.Duration) string {
+	switch {
+	case d < 0:
+		return "0s"
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	}
+	return fmt.Sprintf("%dd", int(d.Hours()/24))
+}

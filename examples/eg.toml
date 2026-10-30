@@ -1,0 +1,71 @@
+# eg configuration. Copy to ~/.config/egdir/eg.toml (or point $EG_CONFIG at it).
+# Every key is optional; what you leave out keeps the default shown here.
+
+[paths]
+socket     = "~/.local/state/egdir/eg.sock"   # Unix socket the supervisor listens on (keep it short)
+database   = "~/.local/state/egdir/eg.db"     # SQLite: identities, observations, events
+events     = "~/.local/state/egdir/events"    # where egdir-notify writes <window>.json
+workspaces = "~/.local/state/egdir/workspaces" # the managed runtime's records
+projects   = "~/projects"                      # one project per tmux window in `main`
+log        = "~/.local/state/egdir/eg.log"
+
+[supervisor]
+poll        = "2s"   # how often the local tmux is read
+containers  = "6s"   # how often managed containers are read (docker exec is slower)
+stale_after = "10m"  # a "working" report older than this shows as working? (stale)
+
+[tmux]
+main_session = "main"
+socket_name  = ""    # tmux -L NAME; empty for the default server
+return_key   = "g"   # documents the prefix binding in tmux.conf that runs `eg back`
+
+[defaults]
+profile = "claude"
+
+# Keys name actions. A key bound here replaces the default for that action only.
+# Two-key chords are written with a space ("g g"). Names follow Bubble Tea:
+# "enter", "esc", "tab", "up", "down", "ctrl+p", "pgdown", "home", "G".
+[keys]
+"nav.down"             = ["j", "down"]
+"nav.up"               = ["k", "up"]
+"nav.top"              = ["g g", "home"]
+"nav.bottom"           = ["G", "end"]
+"nav.page_down"        = ["ctrl+d", "pgdown"]
+"nav.page_up"          = ["ctrl+u", "pgup"]
+"agent.focus"          = ["enter", "l"]
+"agent.last"           = ["tab", "'"]
+"agent.next_attention" = ["n"]
+"agent.interrupt"      = ["x"]
+"agent.ack"            = ["a"]
+"agent.send"           = ["m"]
+"agent.launch"         = ["c"]
+"agent.resume"         = ["R"]
+"workspace.create"     = ["C"]
+"view.filter"          = ["/"]
+"view.attention"       = ["A"]
+"view.refresh"         = ["r"]
+"view.preview"         = ["p"]
+"palette.open"         = ["ctrl+p", ":"]
+"help.toggle"          = ["?"]
+"app.quit"             = ["q", "ctrl+c"]
+
+# Launch profiles. command is argv: no shell interpretation, so arguments with
+# spaces are safe. resume continues the directory's last session; resume_session
+# resumes a known session id ({session} is replaced). interrupt is the tmux key
+# sent by agent.interrupt, to that pane only.
+[profiles.claude]
+command        = ["claude"]
+resume         = ["claude", "--continue"]
+resume_session = ["claude", "--resume", "{session}"]
+interrupt      = ["Escape"]
+
+[profiles.codex]
+command   = ["codex"]
+resume    = ["codex", "resume", "--last"]
+interrupt = ["Escape"]
+
+# shell = true runs command[0] through the shell, deliberately.
+# [profiles.watch]
+# command = ["cd app && npm run dev"]
+# shell = true
+# interrupt = ["C-c"]

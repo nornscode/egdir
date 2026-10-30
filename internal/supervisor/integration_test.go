@@ -1,0 +1,295 @@
+package supervisor
+
+import (
+	"context"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nornscode/egdir/internal/config"
+	"github.com/nornscode/egdir/internal/model"
+	"github.com/nornscode/egdir/internal/proto"
+	"github.com/nornscode/egdir/internal/store"
+	"github.com/nornscode/egdir/internal/tmux"
+)
+
+// These tests drive a private tmux server (-L eg-test-PID). They never touch
+// the user's own sessions. Skipped when tmux is not installed.
+
+func testServer(t *testing.T) tmux.Server {
+	t.Helper()
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
+	srv := tmux.Server{SocketName: "eg-test-" + strings.ReplaceAll(t.Name(), "/", "-")}
+	ctx := context.Background()
+	_, _ = (tmux.ExecRunner{}).Run(ctx, srv.Argv("kill-server"))
+	t.Cleanup(func() { _, _ = (tmux.ExecRunner{}).Run(ctx, srv.Argv("kill-server")) })
+	return srv
+}
+
+func testService(t *testing.T, srv tmux.Server, dir string) (*Service, *store.Store) {
+	t.Helper()
+	cfg := config.Default()
+	cfg.Tmux.SocketName = srv.SocketName
+	cfg.Paths.Events = filepath.Join(dir, "events")
+	cfg.Paths.Workspaces = filepath.Join(dir, "workspaces")
+	cfg.Paths.Projects = filepath.Join(dir, "projects")
+	cfg.Profiles["sleeper"] = config.Profile{Command: []string{"sleep", "300"}, Interrupt: []string{"C-c"}}
+	st, err := store.Open(filepath.Join(dir, "eg.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := New(cfg, st, log.New(os.Stderr, "test ", 0))
+	return svc, st
+}
+
+func TestLifecycleEndToEnd(t *testing.T) {
+	srv := testServer(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	proj := filepath.Join(dir, "projects", "demo")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.NewSession(ctx, "main", "claude", proj, "sleep 300"); err != nil {
+		t.Fatal(err)
+	}
+	svc, st := testService(t, srv, dir)
+	defer st.Close()
+	svc.Reconcile(ctx)
+
+	state := svc.State()
+	if len(state.Agents) != 1 || state.Agents[0].Name != "claude" || state.Agents[0].Lifecycle != model.LifecycleLive {
+		t.Fatalf("discovery: %+v", state.Agents)
+	}
+	id := state.Agents[0].ID
+
+	// A hook event: the agent asks something.
+	at := time.Now().Truncate(time.Second)
+	if perr := svc.Report(ctx, proto.ReportParams{Window: "claude", Event: "Notification", Message: "may I?", SessionID: "sess-1", At: at}); perr != nil {
+		t.Fatal(perr)
+	}
+	a, _ := svc.Agent(id)
+	if a.Activity != model.ActivityWaiting || a.Attention != model.AttentionWaiting || a.ExternalSession != "sess-1" {
+		t.Fatalf("after Notification: %+v", a)
+	}
+	// The same event again, from the file path: a no-op.
+	seq := svc.hub.Seq()
+	_ = svc.Report(ctx, proto.ReportParams{Window: "claude", Event: "Notification", Message: "may I?", SessionID: "sess-1", At: at})
+	if svc.hub.Seq() != seq {
+		t.Fatal("duplicate event published a change")
+	}
+	// A late event does not move it backwards.
+	_ = svc.Report(ctx, proto.ReportParams{Window: "claude", Event: "UserPromptSubmit", At: at.Add(-time.Minute)})
+	if a, _ = svc.Agent(id); a.Activity != model.ActivityWaiting {
+		t.Fatalf("late event applied: %+v", a)
+	}
+	// Ack clears attention until the next report.
+	if _, perr := svc.Ack(ctx, id); perr != nil {
+		t.Fatal(perr)
+	}
+	if a, _ = svc.Agent(id); a.Attention != model.AttentionNone {
+		t.Fatalf("ack did not clear: %+v", a)
+	}
+	_ = svc.Report(ctx, proto.ReportParams{Window: "claude", Event: "Stop", At: at.Add(2 * time.Second)})
+	if a, _ = svc.Agent(id); a.Attention != model.AttentionCompleted || a.Activity != model.ActivityIdle {
+		t.Fatalf("after Stop: %+v", a)
+	}
+
+	// Launch runs the profile with exec, so tmux reports the agent's own command.
+	launched, perr := svc.Launch(ctx, proto.LaunchParams{Name: "demo", Profile: "sleeper"})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	time.Sleep(300 * time.Millisecond)
+	svc.Reconcile(ctx)
+	if l, _ := svc.Agent(launched.ID); l.Command != "sleep" || l.Lifecycle != model.LifecycleLive {
+		t.Fatalf("launched agent: %+v", l)
+	}
+	// Launching the same name while it runs is refused, with no second window.
+	if _, perr := svc.Launch(ctx, proto.LaunchParams{Name: "demo", Profile: "sleeper"}); perr == nil || perr.Code != proto.ErrUnavailable {
+		t.Fatalf("second launch: %v", perr)
+	}
+	// Interrupt goes to that pane only; sleep dies on C-c, the pane stays (remain-on-exit) and reads as exited.
+	if perr := svc.Interrupt(ctx, launched.ID); perr != nil {
+		t.Fatal(perr)
+	}
+	time.Sleep(400 * time.Millisecond)
+	svc.Reconcile(ctx)
+	l, _ := svc.Agent(launched.ID)
+	if l.Lifecycle != model.LifecycleExited || !l.Dead {
+		t.Fatalf("after interrupt: %+v", l)
+	}
+	if other, _ := svc.Agent(id); other.Lifecycle != model.LifecycleLive {
+		t.Fatal("interrupt touched another window")
+	}
+	// Resume respawns in place: same window, same id.
+	again, perr := svc.Launch(ctx, proto.LaunchParams{Name: "demo", Profile: "sleeper", Resume: true})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if again.ID != launched.ID || again.WindowID != launched.WindowID {
+		t.Fatalf("resume made a new agent/window: %+v vs %+v", again, launched)
+	}
+
+	// A supervisor restart over the same database rediscovers the same agents without relaunching.
+	st.Close()
+	st2, err := store.Open(filepath.Join(dir, "eg.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st2.Close()
+	svc2 := New(svc.cfg, st2, svc.log)
+	if err := svc2.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	state2 := svc2.State()
+	if len(state2.Agents) != 2 {
+		t.Fatalf("after restart: %d agents", len(state2.Agents))
+	}
+	ids := map[string]bool{}
+	for _, a := range state2.Agents {
+		ids[a.ID] = true
+		if a.Lifecycle != model.LifecycleLive {
+			t.Fatalf("after restart %s is %s", a.Name, a.Lifecycle)
+		}
+	}
+	if !ids[id] || !ids[launched.ID] {
+		t.Fatalf("ids changed across restart: %v", ids)
+	}
+	panes, _, _ := srv.Panes(ctx, "main")
+	if len(tmux.FirstPanes(panes)) != 2 {
+		t.Fatalf("restart changed the windows: %d", len(tmux.FirstPanes(panes)))
+	}
+
+	// Kill the window: gone, not success.
+	if _, err := (tmux.ExecRunner{}).Run(ctx, srv.Argv("kill-window", "-t", launched.WindowID)); err != nil {
+		t.Fatal(err)
+	}
+	svc2.Reconcile(ctx)
+	if g, _ := svc2.Agent(launched.ID); g.Lifecycle != model.LifecycleGone || g.Activity != model.ActivityUnknown {
+		t.Fatalf("after kill-window: %+v", g)
+	}
+}
+
+func TestFocusFromOrdinaryTerminalMakesPrivateGroupedSession(t *testing.T) {
+	srv := testServer(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	if _, err := srv.NewSession(ctx, "main", "claude", dir, "sleep 300"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.NewWindow(ctx, "main", "other", dir, "sleep 300", nil); err != nil {
+		t.Fatal(err)
+	}
+	svc, st := testService(t, srv, dir)
+	defer st.Close()
+	svc.Reconcile(ctx)
+	res, perr := svc.Focus(ctx, proto.FocusParams{AgentRef: proto.AgentRef{Agent: "main/other"}})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if res.Switched || !strings.HasPrefix(res.Session, "eg-") || len(res.Argv) == 0 || res.Argv[len(res.Argv)-1] != res.Session {
+		t.Fatalf("plan: %+v", res)
+	}
+	// The grouped session shows "other" without touching main's own current window.
+	cur, _ := srv.Display(ctx, res.Session+":", "#{window_name}")
+	mainCur, _ := srv.Display(ctx, "main:", "#{window_name}")
+	if cur != "other" || mainCur != "claude" {
+		t.Fatalf("viewer on %q, main on %q", cur, mainCur)
+	}
+	if perr := svc.Release(ctx, res.Session); perr != nil {
+		t.Fatal(perr)
+	}
+	if srv.HasSession(ctx, res.Session) {
+		t.Fatal("viewer session survived release")
+	}
+}
+
+// TestBackPerClient attaches two real tmux clients (through a pty helper) and
+// checks each returns to its own overview. Needs python3 for the pty.
+func TestBackPerClient(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not installed")
+	}
+	srv := testServer(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	if _, err := srv.NewSession(ctx, "main", "overview-a", dir, "sleep 300"); err != nil {
+		t.Fatal(err)
+	}
+	ovB, _ := srv.NewWindow(ctx, "main", "overview-b", dir, "sleep 300", nil)
+	ovA, _ := srv.Display(ctx, "main:overview-a", "#{window_id}")
+	agentWin, _ := srv.NewWindow(ctx, "main", "claude", dir, "sleep 300", nil)
+	_ = agentWin
+	svc, st := testService(t, srv, dir)
+	defer st.Close()
+	svc.Reconcile(ctx)
+
+	helper := filepath.Join("..", "..", "tests", "ptyclient.py")
+	clients := make([]*exec.Cmd, 2)
+	for i := range clients {
+		clients[i] = exec.Command("python3", helper, "20", "--", "tmux", "-L", srv.SocketName, "attach", "-t", "main")
+		if err := clients[i].Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer func(c *exec.Cmd) { _ = c.Process.Kill(); _ = c.Wait() }(clients[i])
+		time.Sleep(600 * time.Millisecond)
+	}
+	out, err := (tmux.ExecRunner{}).Run(ctx, srv.Argv("list-clients", "-F", "#{client_tty}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ttys := strings.Fields(out)
+	if len(ttys) != 2 {
+		t.Fatalf("expected 2 clients, got %v", ttys)
+	}
+	// Each client focuses the same agent from a different overview window.
+	for i, ov := range []string{ovA, ovB} {
+		res, perr := svc.Focus(ctx, proto.FocusParams{AgentRef: proto.AgentRef{Agent: "main/claude"}, Client: proto.ClientInfo{TTY: ttys[i], Overview: ov}})
+		if perr != nil || !res.Switched {
+			t.Fatalf("focus %d: %v %+v", i, perr, res)
+		}
+	}
+	for _, tty := range ttys {
+		if sess := srv.ClientSessionOf(ctx, tty); !strings.HasPrefix(sess, "eg-") {
+			t.Fatalf("client %s not in a private session: %q", tty, sess)
+		}
+		if w, _ := srv.DisplayClient(ctx, tty, "#{window_name}"); w != "claude" {
+			t.Fatalf("client %s sees %q", tty, w)
+		}
+	}
+	// Back: each returns to its own overview window.
+	for i, tty := range ttys {
+		res, perr := svc.Back(ctx, tty)
+		if perr != nil || res.Action != "switched" {
+			t.Fatalf("back %s: %v %+v", tty, perr, res)
+		}
+		want := []string{"overview-a", "overview-b"}[i]
+		if w, _ := srv.DisplayClient(ctx, tty, "#{window_name}"); w != want {
+			t.Fatalf("client %d returned to %q, want %q", i, w, want)
+		}
+	}
+	// main's own current window never moved.
+	if mainCur, _ := srv.Display(ctx, "main:", "#{window_name}"); mainCur != "overview-a" {
+		t.Fatalf("main's current window moved to %q", mainCur)
+	}
+	// Leave: clients go home, private sessions vanish.
+	for _, tty := range ttys {
+		if perr := svc.Leave(ctx, tty); perr != nil {
+			t.Fatal(perr)
+		}
+		if sess := srv.ClientSessionOf(ctx, tty); sess != "main" {
+			t.Fatalf("after leave client on %q", sess)
+		}
+	}
+	out, _ = (tmux.ExecRunner{}).Run(ctx, srv.Argv("list-sessions", "-F", "#{session_name}"))
+	if strings.Contains(out, "eg-") {
+		t.Fatalf("private sessions left behind: %s", out)
+	}
+}

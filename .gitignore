@@ -1,3 +1,4 @@
 .env
 *.rendered.yaml
 __pycache__/
+/eg

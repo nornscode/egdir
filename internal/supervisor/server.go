@@ -1,0 +1,289 @@
+package supervisor
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/nornscode/egdir/internal/proto"
+)
+
+// Daemon runs one supervisor behind a Unix socket. A lock file makes two
+// starts resolve to one daemon: the loser exits, the winner removes any stale
+// socket left by a crash. The socket is owner-only.
+type Daemon struct {
+	svc      *Service
+	socket   string
+	lockPath string
+	lock     *os.File
+}
+
+// ErrAlreadyRunning means another daemon holds the lock.
+var ErrAlreadyRunning = errors.New("another eg daemon is running")
+
+func NewDaemon(svc *Service, socket string) *Daemon {
+	return &Daemon{svc: svc, socket: socket, lockPath: socket + ".lock"}
+}
+
+// Serve takes the lock, listens, starts the service, and blocks until ctx ends.
+func (d *Daemon) Serve(ctx context.Context) error {
+	if len(d.socket) > 100 {
+		return fmt.Errorf("socket path %q is longer than Unix sockets allow; set [paths] socket to a shorter path", d.socket)
+	}
+	if err := os.MkdirAll(filepath.Dir(d.socket), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(d.lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return ErrAlreadyRunning
+	}
+	d.lock = f
+	defer func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }()
+	// Holding the lock, any existing socket file is stale.
+	_ = os.Remove(d.socket)
+	old := syscall.Umask(0o077)
+	ln, err := net.Listen("unix", d.socket)
+	syscall.Umask(old)
+	if err != nil {
+		return err
+	}
+	_ = os.Chmod(d.socket, 0o600)
+	defer ln.Close()
+	defer os.Remove(d.socket)
+	if err := d.svc.Start(ctx); err != nil {
+		return err
+	}
+	d.svc.log.Printf("listening on %s", d.socket)
+	go func() {
+		<-ctx.Done()
+		ln.Close()
+	}()
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		go d.serveConn(ctx, conn)
+	}
+}
+
+type connWriter struct {
+	mu  sync.Mutex
+	enc *json.Encoder
+}
+
+func (w *connWriter) send(v any) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.enc.Encode(v)
+}
+
+func (d *Daemon) serveConn(ctx context.Context, conn net.Conn) {
+	defer conn.Close()
+	w := &connWriter{enc: json.NewEncoder(conn)}
+	var sub *Sub
+	defer func() {
+		if sub != nil {
+			d.svc.hub.Unsubscribe(sub)
+		}
+	}()
+	sc := bufio.NewScanner(conn)
+	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		var req proto.Request
+		if err := json.Unmarshal(sc.Bytes(), &req); err != nil {
+			_ = w.send(proto.Response{V: proto.Version, Error: &proto.Error{Code: proto.ErrBadRequest, Message: "not a JSON request line"}})
+			continue
+		}
+		if req.V != proto.Version {
+			_ = w.send(proto.Response{V: proto.Version, ID: req.ID, Error: &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("protocol v%d; this daemon speaks v%d", req.V, proto.Version)}})
+			continue
+		}
+		if req.Method == "events.subscribe" {
+			var p proto.SubscribeParams
+			_ = json.Unmarshal(req.Params, &p)
+			if sub != nil {
+				d.svc.hub.Unsubscribe(sub)
+			}
+			var replay []proto.Event
+			var resync bool
+			sub, replay, resync = d.svc.hub.Subscribe(p.Since)
+			reply(w, req.ID, proto.SubscribeResult{Seq: d.svc.hub.Seq(), Resync: resync}, nil)
+			for _, ev := range replay {
+				_ = w.send(proto.Push{V: proto.Version, Event: ptr(ev)})
+			}
+			go pump(ctx, w, sub)
+			continue
+		}
+		result, perr := d.dispatch(ctx, req)
+		reply(w, req.ID, result, perr)
+	}
+}
+
+func reply(w *connWriter, id string, result any, perr *proto.Error) {
+	resp := proto.Response{V: proto.Version, ID: id}
+	if perr != nil {
+		resp.Error = perr
+	} else {
+		raw, err := json.Marshal(result)
+		if err != nil {
+			resp.Error = &proto.Error{Code: proto.ErrInternal, Message: err.Error()}
+		} else {
+			resp.Result = raw
+		}
+	}
+	_ = w.send(resp)
+}
+
+// pump forwards a subscription to the connection. When the hub had to drop
+// events for this subscriber, a resync push tells the client to reload.
+func pump(ctx context.Context, w *connWriter, sub *Sub) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ev, ok := <-sub.C:
+			if !ok {
+				return
+			}
+			if sub.NeedsResync() {
+				if err := w.send(proto.Push{V: proto.Version, Event: &proto.Event{Type: "resync", At: time.Now()}}); err != nil {
+					return
+				}
+			}
+			if err := w.send(proto.Push{V: proto.Version, Event: &ev}); err != nil {
+				return
+			}
+		}
+	}
+}
+
+func decode[T any](raw json.RawMessage) (T, *proto.Error) {
+	var v T
+	if len(raw) == 0 {
+		return v, nil
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return v, &proto.Error{Code: proto.ErrBadRequest, Message: "params: " + err.Error()}
+	}
+	return v, nil
+}
+
+func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.Error) {
+	s := d.svc
+	switch req.Method {
+	case "ping":
+		return map[string]any{"pid": os.Getpid(), "host": s.host, "seq": s.hub.Seq()}, nil
+	case "state":
+		return s.State(), nil
+	case "agent.get":
+		p, perr := decode[proto.AgentRef](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.Agent(p.Agent)
+	case "agent.history":
+		p, perr := decode[struct {
+			proto.AgentRef
+			Limit int `json:"limit"`
+		}](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		if p.Limit <= 0 {
+			p.Limit = 50
+		}
+		evs, perr := s.History(ctx, p.Agent, p.Limit)
+		return evs, perr
+	case "agent.focus":
+		p, perr := decode[proto.FocusParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.Focus(ctx, p)
+	case "focus.release":
+		p, perr := decode[proto.ReleaseParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return map[string]bool{"ok": true}, s.Release(ctx, p.Session)
+	case "client.back":
+		p, perr := decode[proto.BackParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.Back(ctx, p.TTY)
+	case "client.leave":
+		p, perr := decode[proto.BackParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return map[string]bool{"ok": true}, s.Leave(ctx, p.TTY)
+	case "agent.interrupt":
+		p, perr := decode[proto.AgentRef](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return map[string]bool{"ok": true}, s.Interrupt(ctx, p.Agent)
+	case "agent.send":
+		p, perr := decode[proto.SendParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return map[string]bool{"ok": true}, s.Send(ctx, p)
+	case "agent.peek":
+		p, perr := decode[proto.PeekParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		text, perr := s.Peek(ctx, p)
+		return proto.PeekResult{Text: text}, perr
+	case "agent.ack":
+		p, perr := decode[proto.AgentRef](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.Ack(ctx, p.Agent)
+	case "agent.launch":
+		p, perr := decode[proto.LaunchParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.Launch(ctx, p)
+	case "workspace.create":
+		p, perr := decode[proto.CreateWorkspaceParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.CreateWorkspace(ctx, p)
+	case "event.report":
+		p, perr := decode[proto.ReportParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return map[string]bool{"ok": true}, s.Report(ctx, p)
+	case "reconcile":
+		s.Reconcile(ctx)
+		s.pollHookFiles(ctx)
+		return s.State(), nil
+	}
+	return nil, &proto.Error{Code: proto.ErrBadRequest, Message: "unknown method " + req.Method}
+}
+
+var _ = io.EOF

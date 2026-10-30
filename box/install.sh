@@ -39,6 +39,12 @@ fi
 # The CLI, live from the checkout, with its man page and the agent guide
 ln -sfn "$ROOT/box/egdir" ~/.local/bin/egdir
 install -m 755 "$ROOT/box/egdir-notify" ~/.local/bin/egdir-notify
+# eg, the agent harness (supervisor, CLI, TUI). Built from this checkout when Go is here.
+if command -v go >/dev/null 2>&1; then
+  (cd "$ROOT" && go build -o ~/.local/bin/eg ./cmd/eg) || echo "warning: eg did not build" >&2
+else
+  echo "note: go is not installed; eg (the TUI) was not built" >&2
+fi
 command -v help2man >/dev/null && help2man --no-info --name 'one cloud dev box for agents' \
   --output ~/.local/share/man/man1/egdir.1 egdir || true
 

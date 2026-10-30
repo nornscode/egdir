@@ -68,6 +68,26 @@ def state_of(event, hook, previous):
     return STATES.get(event, previous)
 
 
+def push_eg(sock_path, body):
+    """Hand the event to the eg supervisor if it is listening. Half a second at most,
+    and silence on any failure: the file above is the record, this is the fast path."""
+    if not sock_path.exists():
+        return
+    try:
+        params = {"window": body["window"], "event": body["event"], "state": body["state"], "at": body["at"],
+                  "session_id": body.get("session_id"), "message": body.get("message"), "cwd": body.get("cwd"),
+                  "notification_type": body.get("notification_type")}
+        if os.environ.get("EGDIR_WORKSPACE"):
+            params["workspace"] = os.environ["EGDIR_WORKSPACE"]
+        line = json.dumps({"v": 1, "id": "hook", "method": "event.report", "params": params}) + "\n"
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(0.5)
+            s.connect(str(sock_path))
+            s.sendall(line.encode())
+    except (OSError, KeyError, ValueError):
+        pass
+
+
 def main():
     try:
         hook = json.loads(sys.stdin.read() or "{}")
@@ -89,6 +109,7 @@ def main():
     if window:
         events.mkdir(parents=True, exist_ok=True)
         (events / f"{window}.json").write_text(json.dumps(body) + "\n")
+    push_eg(events.parent / "eg.sock", body)
     settings = {**env_file(), **os.environ}
     url = settings.get("EGDIR_NOTIFY_URL")
     if url and event in FORWARD:

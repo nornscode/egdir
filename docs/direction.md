@@ -30,9 +30,10 @@ drive egdir, and so can an agent.
 
 ## Pillars
 
-1. **Keyboard.** One prefix key opens the picker and one opens the command
-   palette. Every operation has a key and a CLI form, and the palette
-   lists them all. Normal keys pass through to the real session.
+1. **Keyboard.** `eg` is the overview: j/k, Enter into an agent's real
+   pane, `prefix g` back, `n` to the next agent that needs you. Every
+   operation has a key, a palette entry, and a CLI form. Normal keys pass
+   through to the real session. See eg.md.
 2. **Command palette.** Press `prefix C-p`, type a few letters of any
    action on any workspace or window, and press Enter to run it. The
    actions are attach, tunnel, read, message, logs, start, stop, create,

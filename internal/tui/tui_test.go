@@ -1,0 +1,159 @@
+package tui
+
+import (
+	"testing"
+	"time"
+
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/nornscode/egdir/internal/config"
+	"github.com/nornscode/egdir/internal/model"
+	"github.com/nornscode/egdir/internal/proto"
+)
+
+func newModel() *Model {
+	cfg := config.Default()
+	m := &Model{cfg: cfg, keys: bindings(cfg.Keys), width: 120, height: 30, input: textinput.New()}
+	m.input.Prompt = "> "
+	m.state = proto.State{
+		Workspaces: []model.Workspace{{ID: "main", Name: "main", Kind: "main"}, {ID: "ws1", Name: "norns-dev", Kind: "managed", State: "ready"}},
+		Agents: []proto.AgentView{
+			{Agent: model.Agent{ID: "a1", WorkspaceID: "main", Name: "claude", Lifecycle: model.LifecycleLive}, Workspace: "main", Activity: model.ActivityWorking},
+			{Agent: model.Agent{ID: "a2", WorkspaceID: "main", Name: "egdir", Lifecycle: model.LifecycleLive}, Workspace: "main", Activity: model.ActivityIdle},
+			{Agent: model.Agent{ID: "a3", WorkspaceID: "ws1", Name: "norns", Lifecycle: model.LifecycleLive}, Workspace: "norns-dev", Activity: model.ActivityWaiting, Attention: model.AttentionWaiting},
+		},
+	}
+	m.rebuild()
+	return m
+}
+
+func press(m *Model, k string) {
+	msg := tea.KeyPressMsg{Text: k}
+	if len(k) == 1 {
+		msg.Code = rune(k[0])
+	} else {
+		switch k {
+		case "enter":
+			msg = tea.KeyPressMsg{Code: tea.KeyEnter}
+		case "esc":
+			msg = tea.KeyPressMsg{Code: tea.KeyEscape}
+		case "down":
+			msg = tea.KeyPressMsg{Code: tea.KeyDown}
+		case "ctrl+p":
+			msg = tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl}
+		}
+	}
+	m.Update(msg)
+}
+
+func TestKeysDispatchToActions(t *testing.T) {
+	m := newModel()
+	if m.selected() == nil || m.selected().Name != "claude" {
+		t.Fatalf("initial selection %+v", m.selected())
+	}
+	press(m, "j")
+	if m.selected().Name != "egdir" {
+		t.Fatalf("j moved to %s", m.selected().Name)
+	}
+	press(m, "j") // skips the workspace header row
+	if m.selected().Name != "norns" {
+		t.Fatalf("j over header moved to %s", m.selected().Name)
+	}
+	press(m, "k")
+	press(m, "k")
+	press(m, "n") // next attention wraps to norns
+	if m.selected().Name != "norns" {
+		t.Fatalf("n moved to %s", m.selected().Name)
+	}
+	press(m, "g")
+	press(m, "g") // chord
+	if m.selected().Name != "claude" {
+		t.Fatalf("g g moved to %s", m.selected().Name)
+	}
+}
+
+func TestModesAndPalette(t *testing.T) {
+	m := newModel()
+	press(m, ":")
+	if m.mode != modePalette || len(m.palette) != len(m.actions()) {
+		t.Fatalf("palette: mode %v items %d", m.mode, len(m.palette))
+	}
+	for _, r := range "interr" {
+		press(m, string(r))
+	}
+	if len(m.palette) == 0 || m.palette[0].ID != "agent.interrupt" {
+		t.Fatalf("palette ranking: %+v", m.palette)
+	}
+	press(m, "esc")
+	if m.mode != modeNav {
+		t.Fatal("esc did not close the palette")
+	}
+	press(m, "?")
+	if m.mode != modeHelp {
+		t.Fatal("help did not open")
+	}
+	press(m, "esc")
+	press(m, "/")
+	for _, r := range "norns" {
+		press(m, string(r))
+	}
+	if len(m.rows) != 2 || m.rows[1].agent.Name != "norns" {
+		t.Fatalf("filter rows: %+v", m.rows)
+	}
+	press(m, "esc")
+	if m.filter != "" || len(m.rows) != 5 {
+		t.Fatalf("esc should clear the filter: %q %d", m.filter, len(m.rows))
+	}
+}
+
+func TestUnavailableActionExplains(t *testing.T) {
+	m := newModel()
+	m.state.Agents[0].Lifecycle = model.LifecycleGone
+	m.rebuild()
+	press(m, "x") // interrupt a gone agent
+	if m.flash == "" || !contains(m.flash, "gone") {
+		t.Fatalf("flash %q", m.flash)
+	}
+}
+
+func TestSelectionSurvivesEvents(t *testing.T) {
+	m := newModel()
+	press(m, "j") // egdir
+	ev := proto.Event{Seq: 9, Type: "agent.changed", Agent: &proto.AgentView{Agent: model.Agent{ID: "a0", WorkspaceID: "main", Name: "aaa", Lifecycle: model.LifecycleLive}, Workspace: "main", Activity: model.ActivityWorking}}
+	m.applyEvent(ev)
+	if m.selected().ID != "a2" {
+		t.Fatalf("selection jumped to %s", m.selected().Name)
+	}
+	m.applyEvent(proto.Event{Seq: 10, Type: "agent.changed", Agent: &proto.AgentView{Agent: model.Agent{ID: "a2", WorkspaceID: "main", Name: "egdir", Lifecycle: model.LifecycleLive}, Workspace: "main", Activity: model.ActivityWaiting, Attention: model.AttentionWaiting}})
+	if m.selected().Activity != model.ActivityWaiting || m.state.Seq != 10 {
+		t.Fatalf("event not applied in place: %+v seq %d", m.selected(), m.state.Seq)
+	}
+	m.applyEvent(proto.Event{Seq: 11, Type: "agent.removed", Agent: &proto.AgentView{Agent: model.Agent{ID: "a2"}}})
+	if m.selected() == nil || m.selected().ID == "a2" {
+		t.Fatal("removed agent still selected")
+	}
+	_ = time.Now
+}
+
+func TestViewRendersEveryMode(t *testing.T) {
+	m := newModel()
+	for _, k := range []string{"", "?", "esc", ":", "esc", "/", "esc", "m"} {
+		if k != "" {
+			press(m, k)
+		}
+		if v := m.View(); v.Content == "" {
+			t.Fatalf("empty view after %q", k)
+		}
+	}
+}
+
+func contains(s, sub string) bool { return len(s) >= len(sub) && (s == sub || indexOf(s, sub) >= 0) }
+func indexOf(s, sub string) int {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
+}

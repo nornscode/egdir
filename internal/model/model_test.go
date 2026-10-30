@@ -1,0 +1,91 @@
+package model
+
+import (
+	"testing"
+	"time"
+)
+
+var t0 = time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
+
+func agent(act Activity, event string, at time.Time, lc Lifecycle) Agent {
+	return Agent{Lifecycle: lc, Observation: Observation{Activity: act, Source: SourceHook, At: at, Event: event}}
+}
+
+func TestDescribeAttention(t *testing.T) {
+	cases := []struct {
+		name string
+		a    Agent
+		want Attention
+	}{
+		{"waiting asks", agent(ActivityWaiting, "Notification", t0, LifecycleLive), AttentionWaiting},
+		{"working is quiet", agent(ActivityWorking, "UserPromptSubmit", t0, LifecycleLive), AttentionNone},
+		{"stop completes", agent(ActivityIdle, "Stop", t0, LifecycleLive), AttentionCompleted},
+		{"session start is just idle", agent(ActivityIdle, "SessionStart", t0, LifecycleLive), AttentionNone},
+		{"shell after working is failure", agent(ActivityWorking, "UserPromptSubmit", t0, LifecycleExited), AttentionFailed},
+		{"shell after idle is exited", agent(ActivityIdle, "Stop", t0, LifecycleExited), AttentionExited},
+		{"gone is nothing", agent(ActivityWaiting, "Notification", t0, LifecycleGone), AttentionNone},
+		{"a shell window that never ran an agent is nothing", Agent{Lifecycle: LifecycleExited}, AttentionNone},
+	}
+	for _, c := range cases {
+		if got := Describe(c.a, t0.Add(time.Second), 10*time.Minute).Attention; got != c.want {
+			t.Errorf("%s: attention %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestAckClearsAttentionUntilNextObservation(t *testing.T) {
+	a := agent(ActivityWaiting, "Notification", t0, LifecycleLive)
+	a.AckAt = t0
+	if got := Describe(a, t0, 0).Attention; got != AttentionNone {
+		t.Fatalf("acked agent still %q", got)
+	}
+	if !a.Apply(Observation{Activity: ActivityWaiting, Source: SourceHook, At: t0.Add(time.Minute)}) {
+		t.Fatal("newer observation not applied")
+	}
+	if got := Describe(a, t0.Add(time.Minute), 0).Attention; got != AttentionWaiting {
+		t.Fatalf("new ask after ack should need attention, got %q", got)
+	}
+}
+
+func TestStaleWorking(t *testing.T) {
+	a := agent(ActivityWorking, "UserPromptSubmit", t0, LifecycleLive)
+	if Describe(a, t0.Add(5*time.Minute), 10*time.Minute).Stale {
+		t.Fatal("fresh working marked stale")
+	}
+	s := Describe(a, t0.Add(15*time.Minute), 10*time.Minute)
+	if !s.Stale || s.Activity != ActivityWorking {
+		t.Fatalf("old working should be stale working, got %+v", s)
+	}
+}
+
+func TestLateAndDuplicateObservations(t *testing.T) {
+	a := agent(ActivityIdle, "Stop", t0, LifecycleLive)
+	if a.Apply(Observation{Activity: ActivityWorking, Source: SourceHook, At: t0.Add(-time.Minute)}) {
+		t.Fatal("late observation moved the agent backwards")
+	}
+	if a.Apply(Observation{Activity: ActivityFailed, Source: SourceTmux, At: t0}) {
+		t.Fatal("inference at the same instant beat the hook")
+	}
+	if !a.Apply(Observation{Activity: ActivityIdle, Source: SourceHook, At: t0}) {
+		t.Fatal("same-time hook report should re-apply (idempotent duplicate)")
+	}
+}
+
+func TestInferredIsVisible(t *testing.T) {
+	a := Agent{Lifecycle: LifecycleLive, Observation: Observation{Activity: ActivityIdle, Source: SourceTmux, At: t0}}
+	if !Describe(a, t0, 0).Inferred {
+		t.Fatal("tmux-sourced state should read as inferred")
+	}
+}
+
+func TestHookActivity(t *testing.T) {
+	if HookActivity("Notification", "idle_prompt", ActivityWorking) != ActivityIdle {
+		t.Fatal("idle_prompt")
+	}
+	if HookActivity("Notification", "something_new", ActivityWorking) != ActivityWorking {
+		t.Fatal("unknown notification should keep previous")
+	}
+	if HookActivity("PostToolUse", "", ActivityWorking) != ActivityWorking {
+		t.Fatal("other events keep previous")
+	}
+}

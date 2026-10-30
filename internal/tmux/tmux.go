@@ -1,0 +1,336 @@
+// Package tmux drives a tmux server through its CLI. A Server is the local
+// one, or one inside a container reached through a command prefix such as
+// "docker exec -i NAME". Nothing here changes server-wide options or bindings.
+package tmux
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Runner executes a tmux command line. It is an interface so tests can fake it.
+type Runner interface {
+	Run(ctx context.Context, argv []string) (string, error)
+}
+
+// ExecRunner runs commands for real.
+type ExecRunner struct{}
+
+func (ExecRunner) Run(ctx context.Context, argv []string) (string, error) {
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	out, err := cmd.Output()
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
+			return "", fmt.Errorf("%s: %s", strings.Join(argv, " "), strings.TrimSpace(string(ee.Stderr)))
+		}
+		return "", fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
+	}
+	return string(out), nil
+}
+
+// Server is one tmux server.
+type Server struct {
+	Prefix     []string // e.g. docker exec -i CONTAINER; empty for the local server
+	SocketName string   // tmux -L NAME, for isolated test servers
+	Runner     Runner
+}
+
+// Argv is the command line for a tmux invocation on this server.
+func (s Server) Argv(args ...string) []string {
+	argv := append([]string{}, s.Prefix...)
+	argv = append(argv, "tmux")
+	if s.SocketName != "" {
+		argv = append(argv, "-L", s.SocketName)
+	}
+	return append(argv, args...)
+}
+
+func (s Server) run(ctx context.Context, args ...string) (string, error) {
+	r := s.Runner
+	if r == nil {
+		r = ExecRunner{}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return r.Run(ctx, s.Argv(args...))
+}
+
+// Pane is one tmux pane, with its window.
+type Pane struct {
+	Session    string
+	WindowID   string // "@3": stable while the server lives
+	WindowName string
+	PaneID     string // "%7"
+	WindowIdx  int
+	PaneIndex  int
+	Dead       bool   // the pane's command exited and remain-on-exit kept the pane
+	Command    string // pane_current_command
+	Path       string
+	PID        int
+	Activity   time.Time // window_activity
+}
+
+// sep separates fields in list formats. Tabs and control characters come out
+// mangled from some container locales, so this is printable and unlikely.
+const sep = "|||"
+
+const paneFormat = "#{session_name}" + sep + "#{window_id}" + sep + "#{window_name}" + sep + "#{pane_id}" + sep +
+	"#{pane_index}" + sep + "#{pane_current_command}" + sep + "#{pane_current_path}" + sep + "#{pane_pid}" + sep + "#{window_activity}" + sep + "#{window_index}" + sep + "#{pane_dead}"
+
+// Panes lists every pane of one session. A missing session is not an error:
+// it returns no panes and ok=false.
+func (s Server) Panes(ctx context.Context, session string) (panes []Pane, ok bool, err error) {
+	out, err := s.run(ctx, "list-panes", "-s", "-t", session, "-F", paneFormat)
+	if err != nil {
+		if strings.Contains(err.Error(), "can't find session") || strings.Contains(err.Error(), "no server running") ||
+			strings.Contains(err.Error(), "No such file") {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	return ParsePanes(out), true, nil
+}
+
+// ParsePanes parses list-panes output in paneFormat.
+func ParsePanes(out string) []Pane {
+	var panes []Pane
+	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		f := strings.Split(line, sep)
+		if len(f) != 11 {
+			continue
+		}
+		idx, _ := strconv.Atoi(f[4])
+		pid, _ := strconv.Atoi(f[7])
+		act, _ := strconv.ParseInt(f[8], 10, 64)
+		widx, _ := strconv.Atoi(f[9])
+		p := Pane{Session: f[0], WindowID: f[1], WindowName: f[2], PaneID: f[3], PaneIndex: idx, Command: f[5], Path: f[6], PID: pid, WindowIdx: widx, Dead: f[10] == "1"}
+		if act > 0 {
+			p.Activity = time.Unix(act, 0)
+		}
+		panes = append(panes, p)
+	}
+	return panes
+}
+
+// FirstPanes keeps pane 0 (the lowest index) of each window, in window order.
+// By egdir's convention that pane runs the agent.
+func FirstPanes(panes []Pane) []Pane {
+	var out []Pane
+	seen := map[string]int{}
+	for _, p := range panes {
+		if i, ok := seen[p.WindowID]; ok {
+			if p.PaneIndex < out[i].PaneIndex {
+				out[i] = p
+			}
+			continue
+		}
+		seen[p.WindowID] = len(out)
+		out = append(out, p)
+	}
+	return out
+}
+
+// HasSession reports whether the session exists.
+func (s Server) HasSession(ctx context.Context, session string) bool {
+	_, err := s.run(ctx, "has-session", "-t", "="+session)
+	return err == nil
+}
+
+// NewWindow opens a window running shellCommand in dir and returns its id.
+// shellCommand runs under the user's shell; build it with Quote so arguments
+// stay arguments.
+func (s Server) NewWindow(ctx context.Context, session, name, dir, shellCommand string, env map[string]string) (string, error) {
+	args := []string{"new-window", "-d", "-P", "-F", "#{window_id}", "-t", session + ":", "-n", name}
+	if dir != "" {
+		args = append(args, "-c", dir)
+	}
+	for _, k := range sortedKeys(env) {
+		args = append(args, "-e", k+"="+env[k])
+	}
+	if shellCommand != "" {
+		args = append(args, shellCommand)
+	}
+	out, err := s.run(ctx, args...)
+	return strings.TrimSpace(out), err
+}
+
+// KeepOnExit makes a window keep its pane after the command exits, so an
+// agent that dies leaves its last screen and a dead pane, not a vanished
+// window. RespawnPane restarts it in place.
+func (s Server) KeepOnExit(ctx context.Context, window string) error {
+	_, err := s.run(ctx, "set-option", "-w", "-t", window, "remain-on-exit", "on")
+	return err
+}
+
+// RespawnPane runs shellCommand in a pane whose command has exited.
+func (s Server) RespawnPane(ctx context.Context, pane, dir, shellCommand string, env map[string]string) error {
+	args := []string{"respawn-pane", "-k", "-t", pane}
+	if dir != "" {
+		args = append(args, "-c", dir)
+	}
+	for _, k := range sortedKeys(env) {
+		args = append(args, "-e", k+"="+env[k])
+	}
+	if shellCommand != "" {
+		args = append(args, shellCommand)
+	}
+	_, err := s.run(ctx, args...)
+	return err
+}
+
+// NewSession creates a detached session whose first window runs shellCommand.
+func (s Server) NewSession(ctx context.Context, session, window, dir, shellCommand string) (string, error) {
+	args := []string{"new-session", "-d", "-P", "-F", "#{window_id}", "-s", session, "-n", window}
+	if dir != "" {
+		args = append(args, "-c", dir)
+	}
+	if shellCommand != "" {
+		args = append(args, shellCommand)
+	}
+	out, err := s.run(ctx, args...)
+	return strings.TrimSpace(out), err
+}
+
+// NewGroupedSession makes a session that shares target's windows but has its
+// own current window, so one viewer can look at a window without moving
+// anyone else's. Grouped sessions are cheap and die with kill-session.
+func (s Server) NewGroupedSession(ctx context.Context, name, target string) error {
+	_, err := s.run(ctx, "new-session", "-d", "-s", name, "-t", target)
+	return err
+}
+
+// SelectWindow makes target the current window of its session.
+func (s Server) SelectWindow(ctx context.Context, target string) error {
+	_, err := s.run(ctx, "select-window", "-t", target)
+	return err
+}
+
+// KillSession ends a session; its attached clients detach.
+func (s Server) KillSession(ctx context.Context, session string) error {
+	_, err := s.run(ctx, "kill-session", "-t", "="+session)
+	return err
+}
+
+// SendText types text into a pane and presses Enter. -l keeps it literal.
+func (s Server) SendText(ctx context.Context, target, text string) error {
+	if _, err := s.run(ctx, "send-keys", "-t", target, "-l", "--", text); err != nil {
+		return err
+	}
+	_, err := s.run(ctx, "send-keys", "-t", target, "Enter")
+	return err
+}
+
+// SendKeys sends named keys (Escape, C-c) to a pane.
+func (s Server) SendKeys(ctx context.Context, target string, keys ...string) error {
+	_, err := s.run(ctx, append([]string{"send-keys", "-t", target}, keys...)...)
+	return err
+}
+
+// Capture returns the last lines of a pane as text.
+func (s Server) Capture(ctx context.Context, target string, lines int) (string, error) {
+	out, err := s.run(ctx, "capture-pane", "-p", "-J", "-t", target, "-S", fmt.Sprintf("-%d", lines))
+	if err != nil {
+		return "", err
+	}
+	// capture-pane pads to the pane height; trim trailing blank lines so a preview is the real tail.
+	return strings.TrimRight(out, " \n") + "\n", nil
+}
+
+// SwitchClient moves the client at tty to target (a window id or session:window).
+func (s Server) SwitchClient(ctx context.Context, tty, target string) error {
+	_, err := s.run(ctx, "switch-client", "-c", tty, "-t", target)
+	return err
+}
+
+// DetachClient detaches the client at tty.
+func (s Server) DetachClient(ctx context.Context, tty string) error {
+	_, err := s.run(ctx, "detach-client", "-t", tty)
+	return err
+}
+
+// ClientSession is the session a client is attached to, or "" when unknown.
+func (s Server) ClientSession(ctx context.Context, tty string) string {
+	out, err := s.run(ctx, "display-message", "-p", "-c", tty, "#{client_session}")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// Display evaluates a format for a target.
+func (s Server) Display(ctx context.Context, target, format string) (string, error) {
+	args := []string{"display-message", "-p"}
+	if target != "" {
+		args = append(args, "-t", target)
+	}
+	out, err := s.run(ctx, append(args, format)...)
+	return strings.TrimSpace(out), err
+}
+
+// DisplayClient evaluates a format for the client at tty.
+func (s Server) DisplayClient(ctx context.Context, tty, format string) (string, error) {
+	out, err := s.run(ctx, "display-message", "-p", "-c", tty, format)
+	return strings.TrimSpace(out), err
+}
+
+// Message shows a line in the status bar of the client at tty.
+func (s Server) Message(ctx context.Context, tty, text string) {
+	_, _ = s.run(ctx, "display-message", "-c", tty, text)
+}
+
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// Quote renders argv as one POSIX shell command with every argument
+// single-quoted. tmux hands new-window's command to a shell, so this is how
+// an executable and its arguments survive untouched.
+func Quote(argv []string) string {
+	parts := make([]string, len(argv))
+	for i, a := range argv {
+		parts[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+	}
+	return strings.Join(parts, " ")
+}
+
+// Exec makes the shell tmux starts replace itself with the command, so the
+// pane's current command is the agent itself and not a wrapper shell. tmux
+// reports the pane's foreground process group leader; a command run as a
+// child of a non-interactive shell would show as "sh" or "bash".
+func Exec(command string) string {
+	return "exec " + command
+}
+
+// ClientSessionOf is the session the client at tty is attached to, found by
+// listing clients, which is reliable where display-message -c is not.
+func (s Server) ClientSessionOf(ctx context.Context, tty string) string {
+	out, err := s.run(ctx, "list-clients", "-F", "#{client_tty}"+sep+"#{client_session}")
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Split(line, sep)
+		if len(f) == 2 && f[0] == tty {
+			return f[1]
+		}
+	}
+	return ""
+}
+
+// SwitchClientLast moves the client to its last session.
+func (s Server) SwitchClientLast(ctx context.Context, tty string) error {
+	_, err := s.run(ctx, "switch-client", "-c", tty, "-l")
+	return err
+}

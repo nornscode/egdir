@@ -76,3 +76,7 @@ The box runs Claude Code with permissions bypassed, so assume anything on it can
 ## Restore
 
 Transcripts live in `~/.claude/projects` on the disk; back that directory up with the rest of the home directory. A new machine is `bin/egdir-setup`, clone the projects, restore that directory, `egdir resume`.
+
+## eg: the TUI
+
+`eg` is the keyboard overview of every agent on the box, with an attention queue and one key into any agent's real tmux pane. `go build -o ~/.local/bin/eg ./cmd/eg`, then `eg`. See [docs/eg.md](docs/eg.md).

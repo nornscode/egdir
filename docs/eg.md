@@ -1,0 +1,154 @@
+# eg: the agent harness
+
+`eg` is one Go binary with three faces: a supervisor that watches tmux, a
+CLI, and a keyboard TUI. It manages coding agents as external programs
+running in tmux windows. It does not run their model loops, and it does not
+own their processes: close the TUI, kill the supervisor, lose your SSH
+session, and every agent keeps running where tmux put it.
+
+## What it does
+
+- Lists every agent on the box: each window of tmux session `main` and each
+  window inside every managed workspace container.
+- Shows each agent's state from its own hooks (working, waiting, idle, done)
+  and its process health from tmux (live, exited, gone), kept separate.
+- Keeps an attention queue: agents that asked something, failed, or finished
+  a turn since you last looked.
+- Hands your tmux client to an agent's real pane and brings it back with one
+  key, per client.
+- Launches and resumes agents from TOML profiles, interrupts them, types into
+  them.
+- Remembers identities, observations, and events in SQLite, and reconciles
+  them against tmux on every start.
+
+## Build, install, run
+
+```
+go build -o ~/.local/bin/eg ./cmd/eg     # Go 1.27; pure Go, cross-compiles
+eg                                       # the TUI; starts the supervisor if needed
+eg ls                                    # the same picture, as text
+eg help                                  # every command
+```
+
+On a box, `egdir apply` builds it when Go is installed. The supervisor starts
+on demand from any `eg` command and stays up (`eg daemon` runs it in the
+foreground). Two starts race to one lock file; the loser exits. The socket is
+owner-only under `~/.local/state/egdir/`.
+
+Configuration lives in `~/.config/egdir/eg.toml` (`$EG_CONFIG` overrides).
+`examples/eg.toml` lists every key with its default. Errors name the key and
+the fix.
+
+## The keyboard
+
+Navigate mode is the overview. The footer shows the common keys; `?` shows
+all of them; `:` or `ctrl+p` opens the palette, where every action is listed
+by name with its keys, and an action that does not apply says why.
+
+| key            | action                                                   |
+|----------------|----------------------------------------------------------|
+| `j` `k`        | move (headers are skipped); `g g` `G` top and bottom      |
+| `enter`        | focus: hand this client to the agent's pane               |
+| `tab`          | focus the agent you focused last                          |
+| `n`            | jump to the next agent that needs you                     |
+| `A`            | show only agents that need you                            |
+| `/`            | filter by workspace, agent, state, directory              |
+| `m`            | type a line into the agent                                |
+| `x`            | interrupt: send the profile's interrupt key to that pane  |
+| `a`            | acknowledge: clear its attention until it reports again   |
+| `c` `R` `C`    | launch, resume, new project                               |
+| `p` `r`        | toggle the preview pane, refresh from tmux now            |
+| `q`            | quit; agents keep running                                 |
+
+Interact mode is the agent's real terminal: tmux shows you its pane and
+every key goes to it. `prefix g` comes back to the overview. That binding
+lives in the egdir block of `tmux.conf` and runs `eg back '#{client_tty}'`;
+when eg is not running it falls back to tmux's last window.
+
+## How the handoff works
+
+tmux has one current window per session, so two clients attached to one
+session always look at the same window. eg therefore never moves a shared
+session. On focus from inside tmux it creates a private session for your
+client, grouped with `main` (same windows, its own current window), selects
+the agent's window there, and switches only your client into it. `eg back`
+looks your client up by tty, selects your overview window in your private
+session, and switches you to it. Two people in the same agent each return
+to their own overview; `main` itself never changes. When the TUI exits it
+puts your client back in its original session and removes the private one.
+
+A managed workspace runs its own tmux inside a container. For those, your
+private session gets one window running `docker exec -it CONTAINER tmux
+attach -t work:WINDOW`. The host tmux consumes its own prefix first, so
+`prefix g` still returns you; the container's prefix needs `prefix prefix`.
+From an ordinary terminal (no `$TMUX`) eg runs that `docker exec` in your
+terminal directly and binds `g` to detach inside the container's tmux.
+
+From an ordinary terminal with a local agent, eg creates the grouped
+session, execs `tmux attach` to it in your terminal, and `prefix g` (or
+`prefix d`) brings you back; the session is removed when you return.
+
+## State and attention
+
+Activity comes from the agent. `egdir-notify`, the Claude Code hook, writes
+`events/<window>.json` and now also pushes the same event to the supervisor's
+socket, with a half-second limit and silence on failure, so the hook never
+slows Claude. The supervisor reads the files too, inside containers as well,
+and drops duplicates by (workspace, window, time, event). A late event is
+kept as history but never moves an agent backwards.
+
+Process health comes from tmux: `live` when pane 0 runs something other than
+a shell, `exited` when it is a dead pane or a shell prompt, `gone` when the
+window is not there. A missing window means the session disappeared, not
+that work succeeded; eg shows `gone` and `unknown`.
+
+`eg launch` starts the profile with `exec` and `remain-on-exit`, so tmux
+reports the agent's own command and a crash leaves its last screen in a dead
+pane. `eg resume` restarts it in that pane. (A command started behind a
+wrapper shell, as `egdir new` does today, shows up as `bash`.)
+
+Each observation records its source and time. The TUI and `eg ls` mark
+`working?` when a working report is older than `stale_after` (an API error
+ends a turn without a Stop hook) and `state~` when the state is inferred from
+tmux rather than reported. Attention means `waiting` (a question or
+permission is open), `failed` (the process left mid-turn), `completed` (a
+Stop since you last acknowledged), or `exited`. Focusing or `a` acknowledges
+it; a new report raises it again.
+
+## Protocol
+
+Version 1, newline-delimited JSON over the Unix socket. A request is
+`{"v":1,"id":"7","method":"agent.focus","params":{...}}`; the response has
+the same id and either `result` or `error: {code, message}`. Codes are
+`bad_request`, `not_found`, `unavailable`, `tmux`, `internal`.
+`events.subscribe {since}` turns the connection into a stream of
+`{"v":1,"event":{"seq":n,"type":"agent.changed",...}}` lines; sequence
+numbers step by one, and a `resync` event (or a `since` older than the
+server's ring) means "call `state` again". A slow client gets a `resync`
+marker, never a stalled supervisor. Methods: `state`, `agent.get`,
+`agent.history`, `agent.launch`, `agent.focus`, `focus.release`,
+`client.back`, `client.leave`, `agent.interrupt`, `agent.send`,
+`agent.peek`, `agent.ack`, `workspace.create`, `event.report`, `reconcile`,
+`ping`. Agents are addressed by id, `workspace/name`, or a unique name.
+
+## Tests
+
+```
+go test ./...                                   # unit + tmux integration (private -L servers)
+python3 -m unittest discover -s tests           # the existing egdir tests, hook included
+```
+
+The integration tests start private tmux servers named `eg-test-*`, launch
+real processes, interrupt them, restart the supervisor over the same
+database, and attach two real clients through `tests/ptyclient.py` to prove
+each returns to its own overview. They never touch session `main` on the
+default server.
+
+## Limits
+
+- Launching inside a managed workspace is wired but has not been run against
+  a container; `egdir workspace claude NAME` remains the tested path.
+- Screen matching as a state fallback is not implemented; an agent with no
+  hooks shows `unknown` with its process health.
+- Reports arriving in the same second with the same event name collapse into
+  one.

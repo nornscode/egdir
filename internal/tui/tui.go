@@ -1,0 +1,1002 @@
+// Package tui is the overview: every agent on the box, who needs you, and a
+// keystroke into any of their real terminals. It keeps presentation state
+// only; the supervisor owns the facts and streams changes to it.
+package tui
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"sort"
+	"strings"
+	"time"
+
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/nornscode/egdir/internal/client"
+	"github.com/nornscode/egdir/internal/config"
+	"github.com/nornscode/egdir/internal/model"
+	"github.com/nornscode/egdir/internal/proto"
+)
+
+type mode int
+
+const (
+	modeNav mode = iota
+	modeFilter
+	modePalette
+	modePrompt
+	modeHelp
+)
+
+type promptKind int
+
+const (
+	promptSend promptKind = iota
+	promptLaunch
+	promptNew
+)
+
+// row is one line of the list: a workspace header or an agent.
+type row struct {
+	header string
+	agent  *proto.AgentView
+}
+
+type Model struct {
+	cfg    config.Config
+	c      *client.Client
+	client proto.ClientInfo // the tmux client we run in, if any
+	keys   map[string]string
+
+	width, height int
+	state         proto.State
+	rows          []row
+	cursor        int
+	selectedID    string
+	lastFocused   string
+	attentionOnly bool
+	showPreview   bool
+	filter        string
+	preview       string
+	previewFor    string
+	flash         string
+	flashAt       time.Time
+	mode          mode
+	pendingKey    string
+
+	input      textinput.Model
+	prompt     promptKind
+	paletteIdx int
+	palette    []Action
+}
+
+// Messages.
+type (
+	stateMsg   proto.State
+	eventMsg   proto.Event
+	previewMsg struct {
+		id, text string
+	}
+	flashMsg   string
+	errMsg     struct{ err error }
+	tickMsg    time.Time
+	execMsg    proto.FocusResult
+	execDone   struct{ session string }
+	disconnect struct{}
+)
+
+func Run(cfg config.Config, c *client.Client) error {
+	ti := textinput.New()
+	ti.Prompt = "> "
+	ti.SetStyles(textinput.DefaultDarkStyles())
+	m := &Model{cfg: cfg, c: c, client: tmuxClient(cfg), keys: bindings(cfg.Keys), input: ti, showPreview: true}
+	_, err := tea.NewProgram(m).Run()
+	if m.client.TTY != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = c.Call(ctx, "client.leave", proto.BackParams{TTY: m.client.TTY}, nil)
+		cancel()
+	}
+	return err
+}
+
+// tmuxClient identifies the tmux client we run in: its tty and our window.
+func tmuxClient(cfg config.Config) proto.ClientInfo {
+	if os.Getenv("TMUX") == "" {
+		return proto.ClientInfo{}
+	}
+	args := []string{}
+	if cfg.Tmux.SocketName != "" {
+		args = append(args, "-L", cfg.Tmux.SocketName)
+	}
+	out, err := exec.Command("tmux", append(args, "display-message", "-p", "-t", os.Getenv("TMUX_PANE"), "#{client_tty}|||#{window_id}")...).Output()
+	if err != nil {
+		return proto.ClientInfo{}
+	}
+	f := strings.Split(strings.TrimSpace(string(out)), "|||")
+	if len(f) != 2 {
+		return proto.ClientInfo{}
+	}
+	return proto.ClientInfo{TTY: f[0], Overview: f[1]}
+}
+
+func (m *Model) Init() tea.Cmd {
+	return tea.Batch(m.reload(false), m.listen(), tick())
+}
+
+func tick() tea.Cmd { return tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) }) }
+
+// reload fetches the whole state (and subscribes on first load).
+func (m *Model) reload(force bool) tea.Cmd {
+	c := m.c
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		var st proto.State
+		method := "state"
+		if force {
+			method = "reconcile"
+		}
+		if err := c.Call(ctx, method, nil, &st); err != nil {
+			return errMsg{err}
+		}
+		if _, err := c.Subscribe(ctx, st.Seq); err != nil {
+			return errMsg{err}
+		}
+		return stateMsg(st)
+	}
+}
+
+// listen waits for one event from the supervisor.
+func (m *Model) listen() tea.Cmd {
+	c := m.c
+	return func() tea.Msg {
+		select {
+		case ev := <-c.Events:
+			return eventMsg(ev)
+		case <-c.Done():
+			return disconnect{}
+		}
+	}
+}
+
+func (m *Model) fetchPreview() tea.Cmd {
+	a := m.selected()
+	if a == nil || !m.showPreview || a.Lifecycle == model.LifecycleGone || a.Lifecycle == model.LifecycleUnknown {
+		return nil
+	}
+	c, id, lines := m.c, a.ID, m.height-6
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var res proto.PeekResult
+		if err := c.Call(ctx, "agent.peek", proto.PeekParams{AgentRef: proto.AgentRef{Agent: id}, Lines: lines}, &res); err != nil {
+			return previewMsg{id, "(" + err.Error() + ")"}
+		}
+		return previewMsg{id, res.Text}
+	}
+}
+
+// call runs a supervisor method off the UI thread and flashes the outcome.
+func (m *Model) call(method string, params any, out any, okf string) tea.Cmd {
+	c := m.c
+	name := ""
+	if a := m.selected(); a != nil {
+		name = a.Name
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		if err := c.Call(ctx, method, params, out); err != nil {
+			return errMsg{err}
+		}
+		if strings.Contains(okf, "%s") {
+			return flashMsg(fmt.Sprintf(okf, name))
+		}
+		return flashMsg(okf)
+	}
+}
+
+func (m *Model) selectedRef() proto.AgentRef {
+	if a := m.selected(); a != nil {
+		return proto.AgentRef{Agent: a.ID}
+	}
+	return proto.AgentRef{}
+}
+
+// focus hands this client to the selected agent.
+func (m *Model) focus() tea.Cmd {
+	a := m.selected()
+	if a == nil {
+		return nil
+	}
+	m.lastFocused = a.ID
+	c, id, ci := m.c, a.ID, m.client
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		var res proto.FocusResult
+		if err := c.Call(ctx, "agent.focus", proto.FocusParams{AgentRef: proto.AgentRef{Agent: id}, Client: ci}, &res); err != nil {
+			return errMsg{err}
+		}
+		if res.Switched {
+			return flashMsg("in " + res.Target + "; prefix+" + m.cfg.Tmux.ReturnKey + " comes back")
+		}
+		return execMsg(res)
+	}
+}
+
+func (m *Model) quit() tea.Cmd { return tea.Quit }
+
+func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+		m.input.SetWidth(max(10, m.width-6))
+		return m, nil
+	case stateMsg:
+		m.state = proto.State(msg)
+		m.rebuild()
+		return m, m.fetchPreview()
+	case eventMsg:
+		m.applyEvent(proto.Event(msg))
+		if msg.Type == "resync" {
+			return m, tea.Batch(m.reload(false), m.listen())
+		}
+		return m, m.listen()
+	case disconnect:
+		m.flash = "supervisor connection lost: " + fmt.Sprint(m.c.Err())
+		m.flashAt = time.Now()
+		return m, nil
+	case previewMsg:
+		if a := m.selected(); a != nil && a.ID == msg.id {
+			m.preview, m.previewFor = msg.text, msg.id
+		}
+		return m, nil
+	case flashMsg:
+		m.flash, m.flashAt = string(msg), time.Now()
+		return m, nil
+	case errMsg:
+		m.flash, m.flashAt = "error: "+msg.err.Error(), time.Now()
+		return m, nil
+	case tickMsg:
+		var cmd tea.Cmd
+		if time.Time(msg).Unix()%2 == 0 {
+			cmd = m.fetchPreview()
+		}
+		return m, tea.Batch(tick(), cmd)
+	case execMsg:
+		res := proto.FocusResult(msg)
+		if len(res.Argv) == 0 {
+			return m, nil
+		}
+		cmd := exec.Command(res.Argv[0], res.Argv[1:]...)
+		return m, tea.ExecProcess(cmd, func(err error) tea.Msg { return execDone{res.Session} })
+	case execDone:
+		if msg.session != "" {
+			c := m.c
+			return m, func() tea.Msg {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_ = c.Call(ctx, "focus.release", proto.ReleaseParams{Session: msg.session}, nil)
+				return flashMsg("back")
+			}
+		}
+		return m, nil
+	case tea.KeyPressMsg:
+		return m.key(msg)
+	}
+	return m, nil
+}
+
+func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	k := msg.String()
+	switch m.mode {
+	case modeHelp:
+		if k == "esc" || k == "q" || k == "?" {
+			m.mode = modeNav
+		}
+		return m, nil
+	case modeFilter:
+		switch k {
+		case "esc":
+			m.filter, m.mode = "", modeNav
+			m.rebuild()
+			return m, nil
+		case "enter":
+			m.mode = modeNav
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.input, cmd = m.input.Update(msg)
+		m.filter = m.input.Value()
+		m.rebuild()
+		return m, cmd
+	case modePalette:
+		switch k {
+		case "esc":
+			m.mode = modeNav
+			return m, nil
+		case "down", "ctrl+n", "tab":
+			if m.paletteIdx < len(m.palette)-1 {
+				m.paletteIdx++
+			}
+			return m, nil
+		case "up", "ctrl+p", "shift+tab":
+			if m.paletteIdx > 0 {
+				m.paletteIdx--
+			}
+			return m, nil
+		case "enter":
+			if m.paletteIdx < len(m.palette) {
+				a := m.palette[m.paletteIdx]
+				m.mode = modeNav
+				if ok, why := a.Enabled(m); !ok {
+					m.flash, m.flashAt = a.Title+": "+why, time.Now()
+					return m, nil
+				}
+				return m, a.Run(m)
+			}
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.input, cmd = m.input.Update(msg)
+		m.palette = m.paletteItems(m.input.Value())
+		m.paletteIdx = 0
+		return m, cmd
+	case modePrompt:
+		switch k {
+		case "esc":
+			m.mode = modeNav
+			return m, nil
+		case "enter":
+			m.mode = modeNav
+			return m, m.submitPrompt(m.input.Value())
+		}
+		var cmd tea.Cmd
+		m.input, cmd = m.input.Update(msg)
+		return m, cmd
+	}
+	// Navigate mode. Two-key chords ("g g") wait for their second key.
+	if m.pendingKey != "" {
+		k = m.pendingKey + " " + k
+		m.pendingKey = ""
+	} else {
+		for bound := range m.keys {
+			if strings.HasPrefix(bound, k+" ") {
+				m.pendingKey = k
+				return m, nil
+			}
+		}
+	}
+	id, ok := m.keys[k]
+	if !ok {
+		if strings.HasPrefix(k, "alt+") {
+			// Escape then a key, faster than the terminal distinguishes: treat as the key.
+			return m.key(tea.KeyPressMsg{Code: msg.Code, Text: strings.TrimPrefix(k, "alt+")})
+		}
+		return m, nil
+	}
+	for _, a := range m.actions() {
+		if a.ID == id {
+			if ok, why := a.Enabled(m); !ok {
+				m.flash, m.flashAt = a.Title+": "+why, time.Now()
+				return m, nil
+			}
+			return m, a.Run(m)
+		}
+	}
+	return m, nil
+}
+
+func (m *Model) openFilter() tea.Cmd {
+	m.mode = modeFilter
+	m.input.Prompt = "/ "
+	m.input.Placeholder = "filter by workspace, agent, state"
+	m.input.SetValue(m.filter)
+	return m.input.Focus()
+}
+
+func (m *Model) openPalette() tea.Cmd {
+	m.mode = modePalette
+	m.input.Prompt = "> "
+	m.input.Placeholder = "action"
+	m.input.SetValue("")
+	m.palette = m.paletteItems("")
+	m.paletteIdx = 0
+	return m.input.Focus()
+}
+
+func (m *Model) openPrompt(kind promptKind) tea.Cmd {
+	m.mode, m.prompt = modePrompt, kind
+	m.input.SetValue("")
+	switch kind {
+	case promptSend:
+		m.input.Prompt = "send to " + m.selected().Name + ": "
+		m.input.Placeholder = "one line, Enter sends"
+	case promptLaunch:
+		m.input.Prompt = "launch: "
+		m.input.Placeholder = "name [profile] [dir]    e.g. norns claude"
+	case promptNew:
+		m.input.Prompt = "new project: "
+		m.input.Placeholder = "name [git-url]"
+	}
+	return m.input.Focus()
+}
+
+func (m *Model) submitPrompt(text string) tea.Cmd {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil
+	}
+	f := strings.Fields(text)
+	switch m.prompt {
+	case promptSend:
+		return m.call("agent.send", proto.SendParams{AgentRef: m.selectedRef(), Text: text}, nil, "sent to %s")
+	case promptLaunch:
+		p := proto.LaunchParams{Name: f[0]}
+		if len(f) > 1 {
+			p.Profile = f[1]
+		}
+		if len(f) > 2 {
+			p.Dir = f[2]
+		}
+		if a := m.selected(); a != nil {
+			p.Workspace = a.WorkspaceID
+		}
+		return m.call("agent.launch", p, nil, "launched "+p.Name)
+	case promptNew:
+		p := proto.CreateWorkspaceParams{Name: f[0]}
+		if len(f) > 1 {
+			p.GitURL = f[1]
+		}
+		return m.call("workspace.create", p, nil, "created "+p.Name)
+	}
+	return nil
+}
+
+// applyEvent folds one change into the state without losing the selection.
+func (m *Model) applyEvent(ev proto.Event) {
+	switch ev.Type {
+	case "agent.changed":
+		if ev.Agent == nil {
+			return
+		}
+		replaced := false
+		for i := range m.state.Agents {
+			if m.state.Agents[i].ID == ev.Agent.ID {
+				m.state.Agents[i] = *ev.Agent
+				replaced = true
+			}
+		}
+		if !replaced {
+			m.state.Agents = append(m.state.Agents, *ev.Agent)
+		}
+	case "agent.removed":
+		if ev.Agent == nil {
+			return
+		}
+		out := m.state.Agents[:0]
+		for _, a := range m.state.Agents {
+			if a.ID != ev.Agent.ID {
+				out = append(out, a)
+			}
+		}
+		m.state.Agents = out
+	case "workspace.changed":
+		if ev.Workspace == nil {
+			return
+		}
+		found := false
+		for i := range m.state.Workspaces {
+			if m.state.Workspaces[i].ID == ev.Workspace.ID {
+				m.state.Workspaces[i], found = *ev.Workspace, true
+			}
+		}
+		if !found {
+			m.state.Workspaces = append(m.state.Workspaces, *ev.Workspace)
+		}
+	case "workspace.removed":
+		if ev.Workspace == nil {
+			return
+		}
+		out := m.state.Workspaces[:0]
+		for _, w := range m.state.Workspaces {
+			if w.ID != ev.Workspace.ID {
+				out = append(out, w)
+			}
+		}
+		m.state.Workspaces = out
+	}
+	if ev.Seq > m.state.Seq {
+		m.state.Seq = ev.Seq
+	}
+	m.rebuild()
+}
+
+// rebuild recomputes rows from state, keeping the selected agent selected.
+func (m *Model) rebuild() {
+	ws := append([]model.Workspace{}, m.state.Workspaces...)
+	sort.SliceStable(ws, func(i, j int) bool {
+		if (ws[i].Kind == "main") != (ws[j].Kind == "main") {
+			return ws[i].Kind == "main"
+		}
+		return ws[i].Name < ws[j].Name
+	})
+	q := strings.ToLower(strings.TrimSpace(m.filter))
+	var rows []row
+	for _, w := range ws {
+		var agents []*proto.AgentView
+		for i := range m.state.Agents {
+			a := &m.state.Agents[i]
+			if a.WorkspaceID != w.ID {
+				continue
+			}
+			if m.attentionOnly && a.Attention == model.AttentionNone {
+				continue
+			}
+			if q != "" && !matches(q, w.Name+" "+a.Name+" "+string(a.Activity)+" "+string(a.Attention)+" "+a.Dir) {
+				continue
+			}
+			agents = append(agents, a)
+		}
+		sort.SliceStable(agents, func(i, j int) bool {
+			gi, gj := agents[i].Lifecycle == model.LifecycleGone, agents[j].Lifecycle == model.LifecycleGone
+			if gi != gj {
+				return gj
+			}
+			return agents[i].Name < agents[j].Name
+		})
+		if len(agents) == 0 && (q != "" || m.attentionOnly) {
+			continue
+		}
+		head := w.Name
+		if w.Kind == "managed" {
+			head += "  " + w.State
+		}
+		rows = append(rows, row{header: head})
+		for _, a := range agents {
+			rows = append(rows, row{agent: a})
+		}
+	}
+	m.rows = rows
+	// Keep the selection on the same agent; else the nearest agent row.
+	if m.selectedID != "" {
+		for i, r := range rows {
+			if r.agent != nil && r.agent.ID == m.selectedID {
+				m.cursor = i
+				return
+			}
+		}
+	}
+	m.cursor = min(m.cursor, len(rows)-1)
+	m.snap(1)
+	if a := m.selected(); a != nil {
+		m.selectedID = a.ID
+	}
+}
+
+func matches(q, hay string) bool {
+	hay = strings.ToLower(hay)
+	for _, w := range strings.Fields(q) {
+		if !strings.Contains(hay, w) {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *Model) selected() *proto.AgentView {
+	if m.cursor >= 0 && m.cursor < len(m.rows) {
+		return m.rows[m.cursor].agent
+	}
+	return nil
+}
+
+// snap moves the cursor off header rows in direction dir.
+func (m *Model) snap(dir int) {
+	for m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].agent == nil {
+		m.cursor += dir
+	}
+	if m.cursor >= len(m.rows) {
+		m.cursor = len(m.rows) - 1
+		for m.cursor >= 0 && m.rows[m.cursor].agent == nil {
+			m.cursor--
+		}
+	}
+	if m.cursor < 0 {
+		m.cursor = 0
+		for m.cursor < len(m.rows) && m.rows[m.cursor].agent == nil {
+			m.cursor++
+		}
+	}
+}
+
+func (m *Model) move(delta int) {
+	if len(m.rows) == 0 {
+		return
+	}
+	dir := 1
+	if delta < 0 {
+		dir = -1
+	}
+	m.cursor += delta
+	m.cursor = max(0, min(len(m.rows)-1, m.cursor))
+	m.snap(dir)
+	m.afterMove()
+}
+
+func (m *Model) moveTo(i int) {
+	if len(m.rows) == 0 {
+		return
+	}
+	m.cursor = max(0, min(len(m.rows)-1, i))
+	if i <= 0 {
+		m.snap(1)
+	} else {
+		m.snap(-1)
+	}
+	m.afterMove()
+}
+
+func (m *Model) afterMove() {
+	if a := m.selected(); a != nil {
+		m.selectedID = a.ID
+		if a.ID != m.previewFor {
+			m.preview = ""
+		}
+	}
+}
+
+func (m *Model) selectID(id string) {
+	for i, r := range m.rows {
+		if r.agent != nil && r.agent.ID == id {
+			m.cursor = i
+			m.afterMove()
+			return
+		}
+	}
+}
+
+func (m *Model) attentionCount() int {
+	n := 0
+	for _, a := range m.state.Agents {
+		if a.Attention != model.AttentionNone {
+			n++
+		}
+	}
+	return n
+}
+
+// nextAttention moves to the next agent after the cursor that needs a person,
+// wrapping around.
+func (m *Model) nextAttention() {
+	n := len(m.rows)
+	for step := 1; step <= n; step++ {
+		i := (m.cursor + step) % n
+		if a := m.rows[i].agent; a != nil && a.Attention != model.AttentionNone {
+			m.cursor = i
+			m.afterMove()
+			return
+		}
+	}
+}
+
+func (m *Model) listHeight() int { return max(1, m.height-4) }
+
+// Rendering.
+
+var (
+	dim      = lipgloss.NewStyle().Faint(true)
+	bold     = lipgloss.NewStyle().Bold(true)
+	headerSt = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("4"))
+	cursorSt = lipgloss.NewStyle().Reverse(true)
+	attnSt   = lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true)
+	errSt    = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
+	colors   = map[model.Activity]lipgloss.Style{
+		model.ActivityWorking: lipgloss.NewStyle().Foreground(lipgloss.Color("6")),
+		model.ActivityWaiting: lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true),
+		model.ActivityIdle:    lipgloss.NewStyle().Foreground(lipgloss.Color("2")),
+		model.ActivityDone:    lipgloss.NewStyle().Faint(true),
+		model.ActivityFailed:  lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Bold(true),
+		model.ActivityUnknown: lipgloss.NewStyle().Faint(true),
+	}
+	glyphs = map[model.Activity]string{
+		model.ActivityWorking: "●", model.ActivityWaiting: "◆", model.ActivityIdle: "○",
+		model.ActivityDone: "·", model.ActivityFailed: "✕", model.ActivityUnknown: "·",
+	}
+)
+
+func (m *Model) View() tea.View {
+	v := tea.NewView("")
+	v.AltScreen = true
+	if m.width == 0 {
+		v.SetContent("loading")
+		return v
+	}
+	var body string
+	switch m.mode {
+	case modeHelp:
+		body = m.viewHelp()
+	case modePalette:
+		body = m.viewPalette()
+	default:
+		body = m.viewMain()
+	}
+	content := lipgloss.JoinVertical(lipgloss.Left, m.viewHeader(), body, m.viewFooter())
+	v.SetContent(content)
+	if m.mode == modeFilter || m.mode == modePrompt || m.mode == modePalette {
+		if cur := m.input.Cursor(); cur != nil {
+			if m.mode == modePalette {
+				cur.Y = 2
+			} else {
+				cur.Y = m.height - 1
+			}
+			v.Cursor = cur
+		}
+	}
+	return v
+}
+
+func (m *Model) viewHeader() string {
+	n := m.attentionCount()
+	left := bold.Render(" eg ") + dim.Render(m.state.Host) + fmt.Sprintf("  %d agents", len(m.state.Agents))
+	if n > 0 {
+		left += "  " + attnSt.Render(fmt.Sprintf("%d need you", n))
+	}
+	if m.attentionOnly {
+		left += dim.Render("  [attention only]")
+	}
+	if m.filter != "" {
+		left += dim.Render("  /" + m.filter)
+	}
+	right := dim.Render(time.Now().Format("15:04:05") + " ")
+	gap := m.width - ansi.StringWidth(left) - ansi.StringWidth(right)
+	if gap < 1 {
+		gap = 1
+	}
+	return left + strings.Repeat(" ", gap) + right
+}
+
+func (m *Model) viewMain() string {
+	h := m.listHeight()
+	listW := m.width
+	showPreview := m.showPreview && m.width >= 100
+	if showPreview {
+		listW = min(60, m.width/2)
+	}
+	list := m.viewList(listW, h)
+	if !showPreview {
+		return list
+	}
+	right := m.viewDetail(m.width-listW-1, h)
+	return lipgloss.JoinHorizontal(lipgloss.Top, list, dim.Render(strings.Repeat("│\n", h-1)+"│"), right)
+}
+
+func (m *Model) viewList(w, h int) string {
+	lines := make([]string, 0, h)
+	if len(m.rows) == 0 {
+		msg := "no agents yet"
+		if m.filter != "" || m.attentionOnly {
+			msg = "nothing matches"
+		}
+		lines = append(lines, dim.Render("  "+msg))
+	}
+	// Scroll so the cursor stays visible.
+	start := 0
+	if m.cursor >= h {
+		start = m.cursor - h + 1
+	}
+	for i := start; i < len(m.rows) && len(lines) < h; i++ {
+		r := m.rows[i]
+		if r.agent == nil {
+			lines = append(lines, headerSt.Render(ansi.Truncate(" "+r.header, w, "…")))
+			continue
+		}
+		lines = append(lines, m.renderAgent(r.agent, w, i == m.cursor))
+	}
+	for len(lines) < h {
+		lines = append(lines, "")
+	}
+	for i, l := range lines {
+		lines[i] = ansi.Truncate(l, w, "") + strings.Repeat(" ", max(0, w-ansi.StringWidth(l)))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m *Model) renderAgent(a *proto.AgentView, w int, selected bool) string {
+	st := colors[a.Activity]
+	glyph := glyphs[a.Activity]
+	state := string(a.Activity)
+	if a.Lifecycle != model.LifecycleLive {
+		state, glyph, st = string(a.Lifecycle), "·", dim
+		if a.Activity == model.ActivityFailed {
+			state, glyph, st = "failed", "✕", colors[model.ActivityFailed]
+		}
+	}
+	if a.Stale {
+		state += "?"
+	}
+	if a.Inferred && a.Lifecycle == model.LifecycleLive && a.Activity != model.ActivityUnknown {
+		state += "~"
+	}
+	age := ""
+	if !a.Observation.At.IsZero() {
+		age = model.FormatAge(time.Since(a.Observation.At))
+	}
+	mark := " "
+	if a.Attention != model.AttentionNone {
+		mark = "!"
+	}
+	nameW := max(8, w-24)
+	name := ansi.Truncate(a.Name, nameW, "…")
+	name += strings.Repeat(" ", nameW-ansi.StringWidth(name))
+	stateCol := fmt.Sprintf("%-9s", state)
+	ageCol := fmt.Sprintf("%4s", age)
+	if selected {
+		plain := " " + mark + " " + glyph + " " + name + " " + stateCol + " " + ageCol
+		return cursorSt.Render(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
+	}
+	if mark == "!" {
+		mark = attnSt.Render(mark)
+	}
+	return " " + mark + " " + st.Render(glyph) + " " + name + " " + st.Render(stateCol) + " " + dim.Render(ageCol)
+}
+
+func (m *Model) viewDetail(w, h int) string {
+	a := m.selected()
+	if a == nil {
+		return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, dim.Render("select an agent"))
+	}
+	var b strings.Builder
+	title := bold.Render(" "+a.Workspace+"/"+a.Name) + dim.Render("  "+a.Target)
+	b.WriteString(ansi.Truncate(title, w, "…") + "\n")
+	st := colors[a.Activity]
+	line := " " + st.Render(string(a.Activity))
+	if a.Stale {
+		line += errSt.Render(" stale")
+	}
+	src := string(a.Observation.Source)
+	if src == "" {
+		src = "never reported"
+	} else {
+		src = "from " + src
+	}
+	if a.Inferred && a.Observation.Source != "" {
+		src += " (inferred)"
+	}
+	if !a.Observation.At.IsZero() {
+		src += ", " + model.FormatAge(time.Since(a.Observation.At)) + " ago"
+	}
+	if a.Observation.Event != "" {
+		src += ", " + a.Observation.Event
+	}
+	line += dim.Render("  " + src)
+	b.WriteString(ansi.Truncate(line, w, "…") + "\n")
+	lc := " " + string(a.Lifecycle)
+	if a.Command != "" {
+		lc += dim.Render("  running " + a.Command)
+	}
+	if a.Dead {
+		lc += dim.Render("  (pane kept after exit)")
+	}
+	b.WriteString(ansi.Truncate(lc, w, "…") + "\n")
+	if a.Attention != model.AttentionNone {
+		b.WriteString(ansi.Truncate(" "+attnSt.Render("needs you: "+string(a.Attention)), w, "…") + "\n")
+	}
+	if a.Observation.Message != "" {
+		b.WriteString(ansi.Truncate(" "+a.Observation.Message, w, "…") + "\n")
+	}
+	b.WriteString(ansi.Truncate(dim.Render(" "+a.Dir), w, "…") + "\n")
+	used := strings.Count(b.String(), "\n")
+	if m.showPreview && h-used > 2 {
+		b.WriteString(dim.Render(" "+strings.Repeat("─", max(0, w-2))) + "\n")
+		used++
+		avail := h - used
+		text := m.preview
+		if m.previewFor != a.ID {
+			text = dim.Render("…")
+		}
+		lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+		if len(lines) > avail {
+			lines = lines[len(lines)-avail:]
+		}
+		for _, l := range lines {
+			b.WriteString(ansi.Truncate(" "+l, w, "") + "\n")
+		}
+	}
+	out := strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
+	for len(out) < h {
+		out = append(out, "")
+	}
+	if len(out) > h {
+		out = out[:h]
+	}
+	for i, l := range out {
+		out[i] = l + strings.Repeat(" ", max(0, w-ansi.StringWidth(l)))
+	}
+	return strings.Join(out, "\n")
+}
+
+func (m *Model) viewPalette() string {
+	h := m.listHeight()
+	var b strings.Builder
+	b.WriteString(" " + m.input.View() + "\n")
+	b.WriteString(dim.Render(" "+strings.Repeat("─", max(0, m.width-2))) + "\n")
+	shown := 0
+	for i, a := range m.palette {
+		if shown >= h-2 {
+			break
+		}
+		ok, why := a.Enabled(m)
+		keys := m.keysFor(a.ID)
+		line := fmt.Sprintf(" %-44s %-14s %s", ansi.Truncate(a.Title, 44, "…"), dim.Render(keys), dim.Render(a.ID))
+		if !ok {
+			line = dim.Render(fmt.Sprintf(" %-44s %-14s %s", ansi.Truncate(a.Title, 44, "…"), keys, "("+why+")"))
+		}
+		if i == m.paletteIdx {
+			plain := ansi.Strip(line)
+			line = cursorSt.Render(plain + strings.Repeat(" ", max(0, m.width-ansi.StringWidth(plain))))
+		}
+		b.WriteString(ansi.Truncate(line, m.width, "…") + "\n")
+		shown++
+	}
+	for shown < h-2 {
+		b.WriteString("\n")
+		shown++
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func (m *Model) viewHelp() string {
+	ids := make([]string, 0, len(m.cfg.Keys))
+	titles := map[string]string{}
+	for _, a := range m.actions() {
+		titles[a.ID] = a.Title
+		ids = append(ids, a.ID)
+	}
+	var b strings.Builder
+	b.WriteString(bold.Render(" keys") + dim.Render("  (edit [keys] in "+config.Path()+")") + "\n\n")
+	for _, id := range ids {
+		b.WriteString(fmt.Sprintf(" %-16s %-44s %s\n", m.keysFor(id), titles[id], dim.Render(id)))
+	}
+	b.WriteString("\n" + bold.Render(" inside an agent") + "\n")
+	b.WriteString(" prefix+" + m.cfg.Tmux.ReturnKey + "          back to this overview (runs `eg back`)\n")
+	b.WriteString(dim.Render(" the agent's own keys work as usual; eg is not in the way") + "\n\n")
+	b.WriteString(bold.Render(" states") + "\n")
+	b.WriteString(" " + colors[model.ActivityWorking].Render("● working") + "  " + colors[model.ActivityWaiting].Render("◆ waiting") + "  " +
+		colors[model.ActivityIdle].Render("○ idle") + "  " + colors[model.ActivityFailed].Render("✕ failed") + "  " + dim.Render("· done/exited/gone") + "\n")
+	b.WriteString(dim.Render(" ? = reported long ago (not refreshed)   ~ = inferred from tmux, not reported by the agent   ! = needs you") + "\n")
+	lines := strings.Split(b.String(), "\n")
+	for len(lines) < m.listHeight() {
+		lines = append(lines, "")
+	}
+	return strings.Join(lines[:m.listHeight()], "\n")
+}
+
+func (m *Model) viewFooter() string {
+	switch m.mode {
+	case modeFilter, modePrompt:
+		return " " + m.input.View()
+	case modePalette:
+		return dim.Render(" enter runs, esc closes")
+	case modeHelp:
+		return dim.Render(" esc closes help")
+	}
+	if m.flash != "" && time.Since(m.flashAt) < 6*time.Second {
+		if strings.HasPrefix(m.flash, "error") {
+			return " " + errSt.Render(ansi.Truncate(m.flash, m.width-2, "…"))
+		}
+		return " " + ansi.Truncate(m.flash, m.width-2, "…")
+	}
+	hint := func(id, label string) string {
+		return bold.Render(m.cfg.KeyFor(id)) + dim.Render(" "+label)
+	}
+	parts := []string{hint("nav.down", "move"), hint("agent.focus", "focus"), hint("agent.next_attention", "next!"), hint("agent.last", "last"),
+		hint("agent.send", "send"), hint("agent.interrupt", "interrupt"), hint("agent.ack", "ack"), hint("palette.open", "palette"), hint("help.toggle", "help"), hint("app.quit", "quit")}
+	return ansi.Truncate(" "+strings.Join(parts, "  "), m.width, "…")
+}

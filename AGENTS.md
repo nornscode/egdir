@@ -33,6 +33,16 @@ egdir llms                         this page
 
 Everything the CLI does is plain tmux underneath; `tmux list-windows -t main`, `capture-pane`, and `send-keys` work the same. Use the CLI when it exists for the job, so the conventions hold.
 
+## eg
+
+`eg` is the Go harness over the same tmux: `eg ls` lists every agent with
+its reported state and process health, `eg attention` the ones that need a
+person, `eg focus AGENT` hands the client to a pane, `eg launch`, `eg
+resume`, `eg interrupt`, `eg send`, `eg peek`, `eg event`. `eg` alone is the
+TUI; `prefix g` returns from an agent to it. It starts its supervisor on
+demand; `egdir status`, the hooks, and plain tmux keep working without it.
+See `docs/eg.md`.
+
 ## Workspace runtime
 
 `bin/egdir-remote --host user@host` (or `EGDIR_HOST`) controls the separately
