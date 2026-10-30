@@ -132,6 +132,12 @@ slows Claude. The supervisor reads the files too, inside containers as well,
 and drops duplicates by (workspace, window, time, event). A late event is
 kept as history but never moves an agent backwards.
 
+A hook inside a container has no route to Fulla, so the supervisor forwards
+those workspaces' `waiting` reports to `EGDIR_NOTIFY_URL` itself, with the
+hook's own body shape and the window named `workspace:window`, once per
+event. The URL and secret come from `~/.config/egdir/env`. Main's windows
+are not forwarded twice; their hook already does it.
+
 Process health comes from tmux: `live` when pane 0 runs something other than
 a shell, `exited` when it is a dead pane or a shell prompt, `gone` when the
 window is not there. A missing window means the session disappeared, not

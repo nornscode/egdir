@@ -108,5 +108,14 @@ if [ -n "${NORNS_API_KEY:-}" ] && gh auth status >/dev/null 2>&1; then
      --tmux-sessions main --shell)
 fi
 
+# fulla-host PATH: the shell tool runs egdir, eg, and gh from ~/.local/bin, which a user
+# service does not have on PATH. Add the line once; restart only fulla-host when it changes.
+unit=~/.config/systemd/user/fulla-host.service
+if [ -e "$unit" ] && ! grep -q '^Environment=PATH=' "$unit"; then
+  sed -i 's|^\[Service\]$|[Service]\nEnvironment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin|' "$unit"
+  systemctl --user daemon-reload
+  systemctl --user try-restart fulla-host.service
+fi
+
 gh auth status >/dev/null 2>&1 || echo "gh is not logged in: run 'gh auth login' here, then 'egdir apply' to add fulla-host"
 echo "egdir $(egdir --version | cut -d' ' -f2) ready. Try: egdir doctor; egdir llms"

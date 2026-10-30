@@ -42,6 +42,7 @@ type Service struct {
 	skipCmd     string // pane command that is this program (the TUI's own window)
 	sockOnce    sync.Once
 	sockPath    string
+	forward     *Forwarder // posts managed workspaces\' waiting events to Fulla; nil when not configured
 }
 
 func New(cfg config.Config, st *store.Store, logger *log.Logger) *Service {
@@ -50,12 +51,14 @@ func New(cfg config.Config, st *store.Store, logger *log.Logger) *Service {
 	if logger == nil {
 		logger = log.New(os.Stderr, "", log.LstdFlags)
 	}
-	return &Service{
+	s := &Service{
 		cfg: cfg, store: st, host: host, exe: exe, hub: NewHub(), log: logger,
 		local:      tmux.Server{SocketName: cfg.Tmux.SocketName},
 		workspaces: map[string]*model.Workspace{}, agents: map[string]*model.Agent{}, unreachable: map[string]bool{},
 		now: time.Now, skipCmd: filepath.Base(exe),
 	}
+	s.forward = NewForwarderFromEnv(logger.Printf)
+	return s
 }
 
 // socketPath is the local tmux server's socket, learned once.

@@ -80,6 +80,6 @@ The box configures itself through its own repo. Edit under `~/.egdir`, run `egdi
 
 ## From outside the box
 
-Fulla reaches egdir through `fulla-host`, a Norns worker on the box. Her tools are `egdir_tmux_list`, `egdir_tmux_read`, `egdir_tmux_send`, `egdir_tmux_new`, `egdir_tmux_rename`, and with the shell on, `egdir_exec` and the file tools. `egdir_exec egdir status` is the quickest picture. Hook events (a session stopped, Claude asked something) arrive at Fulla as `POST /egdir/hook` with the window name, session id, and message.
+Fulla reaches egdir through `fulla-host`, a Norns worker on the box. Her tools are `egdir_tmux_list`, `egdir_tmux_read`, `egdir_tmux_send`, `egdir_tmux_new`, `egdir_tmux_rename`, and with the shell on, `egdir_exec` and the file tools. `egdir_exec egdir status` is the quickest picture. Hook events (a session stopped, Claude asked something) arrive at Fulla as `POST /egdir/hook` with the window name, session id, and message; for agents inside workspace containers the `eg` supervisor forwards the `waiting` ones, named `workspace:window`.
 
 People attach with mosh and `tmux new -A -s main`. Ports on the box reach a laptop through `ssh -L`; nothing on the box is public except ssh.
