@@ -67,7 +67,13 @@ bind-key g run-shell "~/.local/bin/eg back"   # ~/.tmux.conf on the laptop
 ```
 
 On the laptop `eg back` releases the viewer session it last handed out,
-which ends the ssh and returns you to the TUI. When the box moves to the
+which ends the ssh and returns you to the TUI.
+
+The shared ssh master is opened with a pty (so both ends send without
+delay) and kept open; keepalives drop it within a minute of the box going
+away, and `eg` checks it before use and replaces a stale one on its own. If
+one ever wedges, `ssh -O exit -o ControlPath=~/.ssh/egdir-%r@%h:%p HOST`
+clears it by hand. When the box moves to the
 cloud, only `[remote] host` changes. Workspace ports still come back with
 `bin/egdir-remote tunnel NAME`.
 

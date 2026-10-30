@@ -62,6 +62,14 @@ func (t Target) Connect(ctx context.Context) error {
 	if alive(t.Socket()) {
 		return nil
 	}
+	// A master left behind by a box reboot, a long sleep, or a host change answers
+	// nothing: exit it and start over rather than hang on it.
+	if err := t.control(ctx, "check"); err != nil {
+		_ = t.control(ctx, "exit")
+		if home, herr := os.UserHomeDir(); herr == nil {
+			_ = os.Remove(filepath.Join(home, ".ssh", "egdir-"+t.Host+":22"))
+		}
+	}
 	// Starting the daemon on demand is what any eg command does; readlink gives the absolute socket path.
 	out, err := t.Run(ctx, "sh", "-lc", "eg ls >/dev/null && readlink -f ~/.local/state/egdir/eg.sock")
 	if err != nil {
@@ -97,6 +105,14 @@ func (t Target) Connect(ctx context.Context) error {
 		time.Sleep(100 * time.Millisecond)
 	}
 	return fmt.Errorf("forwarded socket %s did not come up", t.Socket())
+}
+
+// control sends a ControlMaster command (check, exit) to the shared master.
+func (t Target) control(ctx context.Context, op string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ssh", "-o", "ControlPath=~/.ssh/egdir-%r@%h:%p", "-O", op, t.Host)
+	return cmd.Run()
 }
 
 // alive reports whether something answers on the socket.
