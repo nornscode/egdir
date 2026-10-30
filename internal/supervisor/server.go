@@ -254,6 +254,18 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 		}
 		text, perr := s.Peek(ctx, p)
 		return proto.PeekResult{Text: text}, perr
+	case "agent.reset":
+		p, perr := decode[proto.AgentRef](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.Reset(ctx, p.Agent)
+	case "agent.forget":
+		p, perr := decode[proto.AgentRef](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return map[string]bool{"ok": true}, s.Forget(ctx, p.Agent)
 	case "agent.ack":
 		p, perr := decode[proto.AgentRef](req.Params)
 		if perr != nil {

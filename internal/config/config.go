@@ -73,7 +73,7 @@ func (d *Duration) UnmarshalText(b []byte) error {
 var Actions = []string{
 	"nav.down", "nav.up", "nav.top", "nav.bottom", "nav.page_down", "nav.page_up",
 	"agent.focus", "agent.last", "agent.next_attention", "agent.interrupt", "agent.ack", "agent.send",
-	"agent.launch", "agent.resume", "workspace.create",
+	"agent.launch", "agent.resume", "agent.forget", "workspace.create",
 	"view.filter", "view.attention", "view.refresh", "view.preview",
 	"palette.open", "help.toggle", "app.quit",
 }
@@ -84,7 +84,7 @@ func DefaultKeys() map[string][]string {
 		"nav.page_down": {"ctrl+d", "pgdown"}, "nav.page_up": {"ctrl+u", "pgup"},
 		"agent.focus": {"enter", "l"}, "agent.last": {"tab", "'"}, "agent.next_attention": {"n"},
 		"agent.interrupt": {"x"}, "agent.ack": {"a"}, "agent.send": {"m"},
-		"agent.launch": {"c"}, "agent.resume": {"R"}, "workspace.create": {"C"},
+		"agent.launch": {"c"}, "agent.resume": {"R"}, "agent.forget": {"D"}, "workspace.create": {"C"},
 		"view.filter": {"/"}, "view.attention": {"A"}, "view.refresh": {"r"}, "view.preview": {"p"},
 		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"},
 	}

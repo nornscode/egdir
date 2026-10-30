@@ -125,6 +125,9 @@ func TestLifecycleEndToEnd(t *testing.T) {
 	if perr := svc.Interrupt(ctx, launched.ID); perr != nil {
 		t.Fatal(perr)
 	}
+	if l, _ := svc.Agent(launched.ID); l.Observation.Activity != model.ActivityInterrupted || l.Observation.Source != model.SourceEg {
+		t.Fatalf("interrupt should be recorded as eg's own observation: %+v", l.Observation)
+	}
 	time.Sleep(400 * time.Millisecond)
 	svc.Reconcile(ctx)
 	l, _ := svc.Agent(launched.ID)
@@ -180,6 +183,15 @@ func TestLifecycleEndToEnd(t *testing.T) {
 	svc2.Reconcile(ctx)
 	if g, _ := svc2.Agent(launched.ID); g.Lifecycle != model.LifecycleGone || g.Activity != model.ActivityUnknown {
 		t.Fatalf("after kill-window: %+v", g)
+	}
+	if perr := svc2.Forget(ctx, id); perr == nil || perr.Code != proto.ErrUnavailable {
+		t.Fatalf("forgetting a live agent must be refused: %v", perr)
+	}
+	if perr := svc2.Forget(ctx, launched.ID); perr != nil {
+		t.Fatal(perr)
+	}
+	if _, perr := svc2.Agent(launched.ID); perr == nil {
+		t.Fatal("forgotten agent still resolves")
 	}
 }
 

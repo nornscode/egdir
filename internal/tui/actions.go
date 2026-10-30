@@ -94,6 +94,16 @@ func (m *Model) actions() []Action {
 			return m.call("agent.launch", map[string]any{"workspace": a.WorkspaceID, "name": a.Name, "resume": true, "profile": a.Profile}, nil, "%s resumed")
 		}},
 		{"workspace.create", "New project: directory + agent", always, func(m *Model) tea.Cmd { return m.openPrompt(promptNew) }},
+		{"agent.forget", "Forget a gone agent's record", func(m *Model) (bool, string) {
+			a := m.selected()
+			if a == nil {
+				return false, "no agent selected"
+			}
+			if a.Lifecycle != model.LifecycleGone {
+				return false, a.Name + " is " + string(a.Lifecycle) + ", not gone"
+			}
+			return true, ""
+		}, func(m *Model) tea.Cmd { return m.call("agent.forget", m.selectedRef(), nil, "%s forgotten") }},
 		{"view.filter", "Filter agents", always, func(m *Model) tea.Cmd { return m.openFilter() }},
 		{"view.attention", "Toggle attention-only view", always, func(m *Model) tea.Cmd {
 			m.attentionOnly = !m.attentionOnly

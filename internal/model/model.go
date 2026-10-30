@@ -32,6 +32,10 @@ const (
 	ActivityIdle    Activity = "idle"    // ready for a prompt
 	ActivityDone    Activity = "done"    // the session ended normally
 	ActivityFailed  Activity = "failed"  // the process died or the agent reported an error
+	// Interrupted is set by eg itself when it sends the interrupt key: Claude Code fires no
+	// Stop hook after a cancelled permission prompt, so the last report would otherwise
+	// keep saying "waiting". The next hook report replaces it.
+	ActivityInterrupted Activity = "interrupted"
 )
 
 // Source says where an observation came from, in order of trust.
@@ -40,6 +44,7 @@ type Source string
 const (
 	SourceHook Source = "hook" // the agent's own lifecycle hook
 	SourceTmux Source = "tmux" // inferred from the pane (process gone, window gone)
+	SourceEg   Source = "eg"   // something eg did to the agent (interrupt, launch, reset)
 	SourceNone Source = ""
 )
 
@@ -206,7 +211,7 @@ func HookActivity(event, notificationType string, previous Activity) Activity {
 // ParseActivity accepts the state words the hook writes.
 func ParseActivity(s string) (Activity, error) {
 	switch Activity(s) {
-	case ActivityWorking, ActivityWaiting, ActivityIdle, ActivityDone, ActivityFailed, ActivityUnknown:
+	case ActivityWorking, ActivityWaiting, ActivityIdle, ActivityDone, ActivityFailed, ActivityUnknown, ActivityInterrupted:
 		return Activity(s), nil
 	}
 	return "", fmt.Errorf("unknown activity %q (want working, waiting, idle, done, failed)", s)

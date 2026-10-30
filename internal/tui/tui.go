@@ -698,16 +698,17 @@ var (
 	attnSt   = lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true)
 	errSt    = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
 	colors   = map[model.Activity]lipgloss.Style{
-		model.ActivityWorking: lipgloss.NewStyle().Foreground(lipgloss.Color("6")),
-		model.ActivityWaiting: lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true),
-		model.ActivityIdle:    lipgloss.NewStyle().Foreground(lipgloss.Color("2")),
-		model.ActivityDone:    lipgloss.NewStyle().Faint(true),
-		model.ActivityFailed:  lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Bold(true),
-		model.ActivityUnknown: lipgloss.NewStyle().Faint(true),
+		model.ActivityWorking:     lipgloss.NewStyle().Foreground(lipgloss.Color("6")),
+		model.ActivityWaiting:     lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true),
+		model.ActivityIdle:        lipgloss.NewStyle().Foreground(lipgloss.Color("2")),
+		model.ActivityDone:        lipgloss.NewStyle().Faint(true),
+		model.ActivityFailed:      lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Bold(true),
+		model.ActivityUnknown:     lipgloss.NewStyle().Faint(true),
+		model.ActivityInterrupted: lipgloss.NewStyle().Foreground(lipgloss.Color("5")),
 	}
 	glyphs = map[model.Activity]string{
 		model.ActivityWorking: "●", model.ActivityWaiting: "◆", model.ActivityIdle: "○",
-		model.ActivityDone: "·", model.ActivityFailed: "✕", model.ActivityUnknown: "·",
+		model.ActivityDone: "·", model.ActivityFailed: "✕", model.ActivityUnknown: "·", model.ActivityInterrupted: "◌",
 	}
 )
 

@@ -132,10 +132,18 @@ it; a new report raises it again.
 nothing else: no signal to the shell, the window, or the container. For
 Claude Code the key is Escape, checked on the box on 2026-10-30: during a
 turn it stops the turn ("Interrupted · What should Claude do instead?"); at
-a permission prompt it cancels that tool call and ends the turn without
-running it; at an idle prompt it does nothing; at the first-run theme picker
-it does nothing. Profiles for agents that stop on Ctrl-C set
-`interrupt = ["C-c"]`.
+a permission prompt it cancels that tool call and the prompt is gone (a
+later "1" is a new message, not an answer); at an idle prompt it does
+nothing; at the first-run theme picker it does nothing. Claude Code fires no
+Stop hook after a cancelled permission prompt, so eg records its own
+observation, `interrupted` with source `eg`, acknowledges the attention, and
+lets the agent's next hook report replace it. Profiles for agents that stop
+on Ctrl-C set `interrupt = ["C-c"]`.
+
+`eg forget AGENT` drops the record of an agent whose window is gone; live
+agents cannot be forgotten. `eg reset AGENT` discards an agent's recorded
+state when an operator knows it is wrong; it shows `unknown` (source `eg`)
+until the agent's next report.
 
 ## Stale clients
 

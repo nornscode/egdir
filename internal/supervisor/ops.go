@@ -136,8 +136,55 @@ func (s *Service) Interrupt(ctx context.Context, ref string) *proto.Error {
 		return &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 	}
 	now := s.now()
-	s.record(ctx, store.EventRecord{AgentID: a.ID, WorkspaceID: wsID, Window: name, Kind: "interrupt", Source: "eg", At: now, ReceivedAt: now,
+	s.record(ctx, store.EventRecord{AgentID: a.ID, WorkspaceID: wsID, Window: name, Kind: "interrupt", Source: model.SourceEg, At: now, ReceivedAt: now,
 		Message: strings.Join(keys, " ")})
+	// The person acted, so the old ask no longer needs them; what the agent does next, it will report.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cur, ok := s.agents[a.ID]; ok {
+		cur.AckAt = now
+		cur.Apply(model.Observation{Activity: model.ActivityInterrupted, Source: model.SourceEg, At: now, Event: "interrupt"})
+		s.save(ctx, cur)
+	}
+	return nil
+}
+
+// Reset discards what is known about an agent's activity: it shows unknown
+// until the agent's next hook report. For when an operator knows the recorded
+// state is wrong (a hook that misattributed its window, a lost event).
+func (s *Service) Reset(ctx context.Context, ref string) (proto.AgentView, *proto.Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, perr := s.resolve(ref)
+	if perr != nil {
+		return proto.AgentView{}, perr
+	}
+	now := s.now()
+	a.Observation = model.Observation{Activity: model.ActivityUnknown, Source: model.SourceEg, At: now, Event: "reset"}
+	a.AckAt = now
+	s.record(ctx, store.EventRecord{AgentID: a.ID, WorkspaceID: a.WorkspaceID, Window: a.Name, Kind: "reset", Source: model.SourceEg, At: now, ReceivedAt: now,
+		Message: "state discarded by an operator"})
+	s.save(ctx, a)
+	return s.view(a), nil
+}
+
+// Forget drops the record of an agent whose window is gone. Live agents are
+// never forgotten; the next reconcile would only find them again.
+func (s *Service) Forget(ctx context.Context, ref string) *proto.Error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, perr := s.resolve(ref)
+	if perr != nil {
+		return perr
+	}
+	if a.Lifecycle != model.LifecycleGone {
+		return &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("%s is %s, not gone; only gone agents can be forgotten", a.Name, a.Lifecycle)}
+	}
+	delete(s.agents, a.ID)
+	if err := s.store.DeleteAgent(ctx, a.ID); err != nil {
+		return &proto.Error{Code: proto.ErrInternal, Message: err.Error()}
+	}
+	s.hub.Publish(proto.Event{Type: "agent.removed", At: s.now(), Agent: ptr(s.view(a))})
 	return nil
 }
 
@@ -313,7 +360,7 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 	}
 	a.AckAt = now
 	a.Apply(model.Observation{Activity: model.ActivityUnknown, Source: model.SourceTmux, At: now, Event: "launch"})
-	s.record(ctx, store.EventRecord{AgentID: a.ID, WorkspaceID: w.ID, Window: a.Name, Kind: "launch", Source: "eg", At: now, ReceivedAt: now,
+	s.record(ctx, store.EventRecord{AgentID: a.ID, WorkspaceID: w.ID, Window: a.Name, Kind: "launch", Source: model.SourceEg, At: now, ReceivedAt: now,
 		Message: strings.Join(argv, " ")})
 	s.save(ctx, a)
 	return s.view(a), nil

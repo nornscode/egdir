@@ -14,6 +14,8 @@
 //	eg send AGENT TEXT...   type a line into the agent
 //	eg peek AGENT [LINES]   the agent's screen
 //	eg ack AGENT            clear the agent's attention
+//	eg forget AGENT         drop the record of an agent whose window is gone
+//	eg reset AGENT          discard its recorded state (shows unknown until it reports)
 //	eg event WINDOW EVENT [--state S] [--message M] [--workspace W]
 //	                        report a lifecycle event (what egdir-notify does)
 //	eg config               print the effective configuration
@@ -101,6 +103,10 @@ func run(args []string) error {
 		return simple(ctx, c, "agent.interrupt", args, "interrupt AGENT")
 	case "ack":
 		return simple(ctx, c, "agent.ack", args, "ack AGENT")
+	case "forget":
+		return simple(ctx, c, "agent.forget", args, "forget AGENT")
+	case "reset":
+		return simple(ctx, c, "agent.reset", args, "reset AGENT")
 	case "send":
 		if len(args) < 2 {
 			return fmt.Errorf("usage: eg send AGENT TEXT...")
@@ -416,6 +422,8 @@ const usage = `eg: egdir's agent harness
   eg send AGENT TEXT...   type a line into the agent
   eg peek AGENT [LINES]   the agent's screen
   eg ack AGENT            clear the agent's attention
+  eg forget AGENT         drop the record of an agent whose window is gone
+  eg reset AGENT          discard its recorded state (shows unknown until it reports)
   eg event WINDOW EVENT [--state S] [--message M] [--workspace W]
   eg config               the effective configuration
 
