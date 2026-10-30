@@ -70,9 +70,9 @@ func TestKeysDispatchToActions(t *testing.T) {
 		t.Fatalf("n moved to %s", m.selected().Name)
 	}
 	press(m, "g")
-	press(m, "g") // chord
-	if m.selected().Name != "claude" {
-		t.Fatalf("g g moved to %s", m.selected().Name)
+	press(m, "g") // chord: the top row is the pinned "needs you" entry
+	if m.selected().Name != "norns" || m.cursor != 1 {
+		t.Fatalf("g g moved to %s at row %d", m.selected().Name, m.cursor)
 	}
 }
 
@@ -105,15 +105,17 @@ func TestModesAndPalette(t *testing.T) {
 		t.Fatalf("filter rows: %+v", m.rows)
 	}
 	press(m, "esc")
-	if m.filter != "" || len(m.rows) != 5 {
-		t.Fatalf("esc should clear the filter: %q %d", m.filter, len(m.rows))
+	if m.filter != "" || len(m.rows) < 5 || m.rows[0].header != "needs you" {
+		t.Fatalf("esc should clear the filter and restore the pinned group: %q %d", m.filter, len(m.rows))
 	}
 }
 
 func TestUnavailableActionExplains(t *testing.T) {
 	m := newModel()
 	m.state.Agents[0].Lifecycle = model.LifecycleGone
+	m.showGone = true
 	m.rebuild()
+	m.selectID("a1")
 	press(m, "x") // interrupt a gone agent
 	if m.flash == "" || !contains(m.flash, "gone") {
 		t.Fatalf("flash %q", m.flash)
@@ -180,7 +182,7 @@ func TestInteractModeKeysGoToTheAgentAndLeaveKeyReturns(t *testing.T) {
 		t.Fatalf("keys sent: %+v", sent)
 	}
 	// Clicking another row switches where keys go.
-	m.click(tea.Mouse{X: 2, Y: 3, Button: tea.MouseLeft})
+	m.click(tea.Mouse{X: 2, Y: 5, Button: tea.MouseLeft}) // row 4: egdir, below the pinned group and the main header
 	press(m, "x")
 	if last := sent[len(sent)-1]; last.Agent == before || last.Text != "x" {
 		t.Fatalf("after clicking another row keys still went to %s: %+v", before, last)
@@ -197,6 +199,7 @@ func TestInteractModeKeysGoToTheAgentAndLeaveKeyReturns(t *testing.T) {
 func TestInteractNeedsLiveAgent(t *testing.T) {
 	m := newModel()
 	m.state.Agents[0].Lifecycle = model.LifecycleGone
+	m.showGone = true
 	m.rebuild()
 	m.selectID("a1")
 	press(m, "i")
@@ -231,5 +234,53 @@ func TestDeltaFramesPatchTheScreen(t *testing.T) {
 	}
 	if !m.applyFrame(proto.ScreenResult{Agent: "a1", Delta: map[int]string{0: "x"}, Rows: 5}) || m.screen.Lines[0] != "one" {
 		t.Fatal("a delta with no base must be refused and ask for a full frame")
+	}
+}
+
+func TestServersAndTunnelsAreRowsAndGoneIsHidden(t *testing.T) {
+	m := newModel()
+	m.state.Extras = map[string]proto.Extras{"ws1": {
+		Services: []proto.Service{{Port: 4000, Proc: "python3", PID: 35, HostPort: 32778}},
+		Tunnels:  []proto.Tunnel{{PID: 9, Command: "ssh -N -L 4000:localhost:32778 box", Ports: []int{4000, 32778}}},
+	}}
+	m.state.Agents[1].Lifecycle = model.LifecycleGone
+	m.rebuild()
+	var servers, tunnels, notes int
+	for _, r := range m.rows {
+		if r.item != nil && r.item.kind == "server" {
+			servers++
+		}
+		if r.item != nil && r.item.kind == "tunnel" {
+			tunnels++
+		}
+		if r.note != "" {
+			notes++
+		}
+		if r.agent != nil && r.agent.ID == "a2" {
+			t.Fatal("a gone window must be hidden by default")
+		}
+	}
+	if servers != 1 || tunnels != 1 || notes != 1 {
+		t.Fatalf("servers %d tunnels %d notes %d", servers, tunnels, notes)
+	}
+	press(m, ".")
+	found := false
+	for _, r := range m.rows {
+		if r.agent != nil && r.agent.ID == "a2" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal(". should show gone windows")
+	}
+	// A server row is selectable and has its own detail view.
+	for i, r := range m.rows {
+		if r.item != nil && r.item.kind == "server" {
+			m.cursor = i
+			m.afterMove()
+		}
+	}
+	if m.selected() != nil || m.selectedItem() == nil || !contains(m.viewDetail(80, 10), "server on :4000") {
+		t.Fatal("server item detail")
 	}
 }

@@ -34,9 +34,10 @@ type Paths struct {
 }
 
 type Supervisor struct {
-	Poll       Duration `toml:"poll"`        // how often tmux is read
-	StaleAfter Duration `toml:"stale_after"` // a working claim older than this is shown as stale
-	Containers Duration `toml:"containers"`  // how often managed containers are read (slower: docker exec)
+	Poll            Duration `toml:"poll"`              // how often tmux is read
+	StaleAfter      Duration `toml:"stale_after"`       // a working claim older than this is shown as stale
+	Containers      Duration `toml:"containers"`        // how often managed containers are read (slower: docker exec)
+	ForgetGoneAfter Duration `toml:"forget_gone_after"` // drop the record of a window gone this long; 0 keeps forever
 }
 
 type Tmux struct {
@@ -80,7 +81,7 @@ var Actions = []string{
 	"nav.down", "nav.up", "nav.top", "nav.bottom", "nav.page_down", "nav.page_up",
 	"agent.focus", "agent.interact", "agent.fit", "agent.last", "agent.next_attention", "agent.interrupt", "agent.ack", "agent.send",
 	"agent.launch", "agent.resume", "agent.forget", "workspace.create",
-	"view.filter", "view.attention", "view.refresh", "view.preview", "view.list_narrower", "view.list_wider",
+	"view.filter", "view.attention", "view.gone", "view.refresh", "view.preview", "view.list_narrower", "view.list_wider",
 	"palette.open", "help.toggle", "app.quit",
 }
 
@@ -91,7 +92,7 @@ func DefaultKeys() map[string][]string {
 		"agent.interact": {"enter", "i"}, "agent.focus": {"f"}, "agent.last": {"tab", "'"}, "agent.next_attention": {"n"},
 		"agent.interrupt": {"x"}, "agent.ack": {"a"}, "agent.send": {"m"},
 		"agent.launch": {"c"}, "agent.resume": {"R"}, "agent.forget": {"D"}, "workspace.create": {"C"},
-		"view.filter": {"/"}, "view.attention": {"A"}, "view.refresh": {"r"}, "view.preview": {"p"},
+		"view.filter": {"/"}, "view.attention": {"A"}, "view.gone": {"."}, "view.refresh": {"r"}, "view.preview": {"p"},
 		"view.list_narrower": {"<", "H"}, "view.list_wider": {">", "L"},
 		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"},
 	}
@@ -106,7 +107,7 @@ func Default() Config {
 			Events: filepath.Join(state, "events"), Workspaces: filepath.Join(state, "workspaces"),
 			Projects: filepath.Join(home, "projects"), Log: filepath.Join(state, "eg.log"),
 		},
-		Supervisor: Supervisor{Poll: Duration{2 * time.Second}, StaleAfter: Duration{10 * time.Minute}, Containers: Duration{6 * time.Second}},
+		Supervisor: Supervisor{Poll: Duration{2 * time.Second}, StaleAfter: Duration{10 * time.Minute}, Containers: Duration{6 * time.Second}, ForgetGoneAfter: Duration{7 * 24 * time.Hour}},
 		Tmux:       Tmux{MainSession: "main", ReturnKey: "g"},
 		Keys:       DefaultKeys(),
 		Profiles: map[string]Profile{
@@ -196,6 +197,9 @@ func merge(cfg *Config, f Config, meta toml.MetaData) {
 	}
 	if set("supervisor", "containers") {
 		cfg.Supervisor.Containers = f.Supervisor.Containers
+	}
+	if set("supervisor", "forget_gone_after") {
+		cfg.Supervisor.ForgetGoneAfter = f.Supervisor.ForgetGoneAfter
 	}
 	if set("tmux", "main_session") {
 		cfg.Tmux.MainSession = f.Tmux.MainSession

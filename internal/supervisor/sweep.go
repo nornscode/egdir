@@ -4,6 +4,9 @@ import (
 	"context"
 	"time"
 
+	"github.com/nornscode/egdir/internal/model"
+	"github.com/nornscode/egdir/internal/proto"
+
 	"github.com/nornscode/egdir/internal/tmux"
 )
 
@@ -37,6 +40,19 @@ func (s *Service) sweep(ctx context.Context) {
 	for _, sess := range s.local.PrivateSessions(ctx, "eg-", sweepGrace, s.now()) {
 		_ = s.local.KillSession(ctx, sess)
 		s.log.Printf("removed unattended private session %s", sess)
+	}
+	// Windows that have been gone for a long time stop being worth a row.
+	if after := s.cfg.Supervisor.ForgetGoneAfter.Duration; after > 0 {
+		s.mu.Lock()
+		for id, a := range s.agents {
+			if a.Lifecycle == model.LifecycleGone && s.now().Sub(a.UpdatedAt) > after {
+				delete(s.agents, id)
+				_ = s.store.DeleteAgent(ctx, id)
+				s.hub.Publish(proto.Event{Type: "agent.removed", At: s.now(), Agent: ptr(s.view(a))})
+				s.log.Printf("forgot %s, gone for %s", a.Name, model.FormatAge(after))
+			}
+		}
+		s.mu.Unlock()
 	}
 }
 

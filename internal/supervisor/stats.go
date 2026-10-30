@@ -123,6 +123,26 @@ func treeStats(rows map[int]procRow, pid int) *proto.ProcStats {
 	return ps
 }
 
+// treePIDs is the set of pids in the tree rooted at pid.
+func treePIDs(rows map[int]procRow, pid int) map[int]bool {
+	children := map[int][]int{}
+	for p, r := range rows {
+		children[r.ppid] = append(children[r.ppid], p)
+	}
+	set := map[int]bool{}
+	stack := []int{pid}
+	for len(stack) > 0 {
+		p := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if set[p] {
+			continue
+		}
+		set[p] = true
+		stack = append(stack, children[p]...)
+	}
+	return set
+}
+
 // gitStats reads the branch and the number of changed tracked files of a checkout.
 func gitStats(ctx context.Context, dir string) *proto.GitStats {
 	if dir == "" {

@@ -67,6 +67,7 @@ type Event struct {
 	Screen     *ScreenResult             `json:"screen,omitempty"`     // type "screen": a frame for the agent this connection watches
 	Machine    *Machine                  `json:"machine,omitempty"`    // type "machine": the box's stats
 	Containers map[string]ContainerStats `json:"containers,omitempty"` // with type "machine"
+	Extras     map[string]Extras         `json:"extras,omitempty"`     // with type "machine"
 }
 
 // AgentView is an Agent plus its derived Status, so clients do not redo the
@@ -82,6 +83,7 @@ type AgentView struct {
 	Target    string          `json:"target"` // the tmux target a person would attach to
 	Proc      *ProcStats      `json:"proc,omitempty"`
 	Git       *GitStats       `json:"git,omitempty"`
+	Serving   []int           `json:"serving,omitempty"` // ports listened on by its process tree
 }
 
 // Machine is what the box itself is doing.
@@ -107,8 +109,33 @@ type ProcStats struct {
 
 // GitStats is the state of the agent's checkout.
 type GitStats struct {
-	Branch  string `json:"branch"`
-	Changed int    `json:"changed"` // tracked files modified
+	Branch   string `json:"branch"`
+	Changed  int    `json:"changed"`            // tracked files modified
+	Worktree string `json:"worktree,omitempty"` // the main checkout this directory is a linked worktree of
+}
+
+// Service is a listening TCP port in a workspace, with its process and, for
+// a container, the host port docker maps it to.
+type Service struct {
+	Port     int    `json:"port"`
+	Bind     string `json:"bind,omitempty"`
+	Proc     string `json:"proc,omitempty"`
+	PID      int    `json:"pid,omitempty"`
+	HostPort int    `json:"host_port,omitempty"`
+}
+
+// Tunnel is a process that forwards ports: ssh -L/-R/-D, ngrok, cloudflared.
+type Tunnel struct {
+	PID     int    `json:"pid"`
+	Command string `json:"command"`
+	Ports   []int  `json:"ports,omitempty"`
+	Where   string `json:"where,omitempty"` // "" for the box; "laptop" for ones the TUI found locally
+}
+
+// Extras is what a workspace runs besides agents.
+type Extras struct {
+	Services []Service `json:"services,omitempty"`
+	Tunnels  []Tunnel  `json:"tunnels,omitempty"`
 }
 
 // ContainerStats is docker stats for a workspace container.
@@ -123,6 +150,7 @@ type State struct {
 	Host       string                    `json:"host"`
 	Machine    *Machine                  `json:"machine,omitempty"`
 	Containers map[string]ContainerStats `json:"containers,omitempty"` // by container name
+	Extras     map[string]Extras         `json:"extras,omitempty"`
 	At         time.Time                 `json:"at"`
 	Seq        uint64                    `json:"seq"`
 	Workspaces []model.Workspace         `json:"workspaces"`

@@ -127,6 +127,11 @@ func (m *Model) actions() []Action {
 			m.rebuild()
 			return nil
 		}},
+		{"view.gone", "Show or hide windows that are gone", always, func(m *Model) tea.Cmd {
+			m.showGone = !m.showGone
+			m.rebuild()
+			return nil
+		}},
 		{"view.refresh", "Refresh from tmux now", always, func(m *Model) tea.Cmd { return m.reload(true) }},
 		{"view.list_narrower", "Narrow the list (drag the divider with the mouse, too)", always, func(m *Model) tea.Cmd { return m.setListWidth(m.listWidth() - 4) }},
 		{"view.list_wider", "Widen the list", always, func(m *Model) tea.Cmd { return m.setListWidth(m.listWidth() + 4) }},

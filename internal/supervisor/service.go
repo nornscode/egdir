@@ -48,6 +48,7 @@ type Service struct {
 	procs      map[int]procRow
 	panePIDs   map[string]int             // agent id -> pane pid
 	git        map[string]*proto.GitStats // agent id -> checkout state
+	extras     map[string]proto.Extras    // workspace id -> servers and tunnels
 	forward    *Forwarder                 // posts managed workspaces\' waiting events to Fulla; nil when not configured
 }
 
@@ -156,7 +157,7 @@ func (s *Service) server(w *model.Workspace) tmux.Server {
 func (s *Service) State() proto.State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := proto.State{Host: s.host, At: s.now(), Seq: s.hub.Seq(), Containers: s.containers}
+	st := proto.State{Host: s.host, At: s.now(), Seq: s.hub.Seq(), Containers: s.containers, Extras: s.extras}
 	if s.machine.OS != "" {
 		mc := s.machine
 		st.Machine = &mc
@@ -206,8 +207,23 @@ func (s *Service) view(a *model.Agent) proto.AgentView {
 			v.Activity, v.Inferred = model.ActivityUnknown, true
 		}
 	}
-	if pid := s.panePIDs[a.ID]; pid > 0 && a.Lifecycle == model.LifecycleLive {
-		v.Proc = treeStats(s.procs, pid)
+	pid := s.panePIDs[a.ID]
+	if w := s.workspaces[a.WorkspaceID]; w != nil && pid > 0 && a.Lifecycle == model.LifecycleLive {
+		if w.Kind == "main" {
+			v.Proc = treeStats(s.procs, pid)
+		}
+		// Ports this window serves: listeners owned by its process tree (main) or by its pane process (container).
+		tree := map[int]bool{pid: true}
+		if w.Kind == "main" {
+			for p := range treePIDs(s.procs, pid) {
+				tree[p] = true
+			}
+		}
+		for _, svc := range s.extras[w.ID].Services {
+			if svc.PID > 0 && tree[svc.PID] {
+				v.Serving = append(v.Serving, svc.Port)
+			}
+		}
 	}
 	v.Git = s.git[a.ID]
 	return v
@@ -220,7 +236,7 @@ func (s *Service) pollMachine(ctx context.Context) {
 	procs := readProcs(ctx)
 	s.mu.Lock()
 	s.machine, s.procs = m, procs
-	ev := proto.Event{Type: "machine", At: s.now(), Machine: &m, Containers: s.containers}
+	ev := proto.Event{Type: "machine", At: s.now(), Machine: &m, Containers: s.containers, Extras: s.extras}
 	s.mu.Unlock()
 	s.hub.Publish(ev)
 }
@@ -240,15 +256,72 @@ func (s *Service) pollSlowStats(ctx context.Context) {
 	git := map[string]*proto.GitStats{}
 	for _, j := range jobs {
 		if g := gitStats(ctx, j.dir); g != nil {
+			g.Worktree = worktreeOf(ctx, j.dir)
 			git[j.id] = g
 		}
 	}
+	extras := s.gatherExtras(ctx)
 	s.mu.Lock()
 	if cs != nil {
 		s.containers = cs
 	}
 	s.git = git
+	s.extras = extras
 	s.mu.Unlock()
+}
+
+// gatherExtras finds servers and tunnels and attributes them to workspaces:
+// a container's listeners to its workspace, the box's own to main, and a
+// tunnel to whichever workspace's host port it mentions, else main.
+func (s *Service) gatherExtras(ctx context.Context) map[string]proto.Extras {
+	s.mu.Lock()
+	type ws struct{ id, container string }
+	var managed []ws
+	for _, w := range s.workspaces {
+		if w.Kind == "managed" && w.State == "ready" && !s.unreachable[w.ID] {
+			managed = append(managed, ws{w.ID, w.Container})
+		}
+	}
+	s.mu.Unlock()
+	out := map[string]proto.Extras{}
+	hostPortOwner := map[int]string{}
+	for _, w := range managed {
+		svcs := containerListeners(ctx, w.container)
+		ports := dockerPorts(ctx, w.container)
+		for i := range svcs {
+			if hp, ok := ports[svcs[i].Port]; ok {
+				svcs[i].HostPort = hp
+				hostPortOwner[hp] = w.id
+			}
+		}
+		out[w.id] = proto.Extras{Services: svcs}
+	}
+	var mainSvcs []proto.Service
+	for _, svc := range hostListeners(ctx) {
+		if svc.Proc == "sshd" || svc.Proc == "docker-proxy" || hostPortOwner[svc.Port] != "" {
+			continue // ssh itself and docker's mapped ports are shown with their workspaces
+		}
+		mainSvcs = append(mainSvcs, svc)
+	}
+	mainExtras := proto.Extras{Services: mainSvcs}
+	for _, t := range tunnelProcesses(ctx) {
+		owner := "main"
+		for _, p := range t.Ports {
+			if id, ok := hostPortOwner[p]; ok {
+				owner = id
+				break
+			}
+		}
+		if owner == "main" {
+			mainExtras.Tunnels = append(mainExtras.Tunnels, t)
+		} else {
+			e := out[owner]
+			e.Tunnels = append(e.Tunnels, t)
+			out[owner] = e
+		}
+	}
+	out["main"] = mainExtras
+	return out
 }
 
 func (s *Service) publishAgent(a *model.Agent) {

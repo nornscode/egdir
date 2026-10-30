@@ -48,11 +48,25 @@ const (
 	promptNew
 )
 
-// row is one line of the list: a workspace header or an agent.
+// row is one line of the list: a workspace header, an agent (any window),
+// a server or tunnel, or a note such as "2 gone".
 type row struct {
 	header string
 	agent  *proto.AgentView
+	item   *item
+	note   string
 }
+
+// item is a selectable non-window entry: a listening server or a tunnel.
+type item struct {
+	kind    string // "server" or "tunnel"
+	ws      string // workspace id
+	wsName  string
+	service proto.Service
+	tunnel  proto.Tunnel
+}
+
+func (r row) selectable() bool { return r.agent != nil || r.item != nil }
 
 type Model struct {
 	cfg    config.Config
@@ -68,6 +82,7 @@ type Model struct {
 	selectedID    string
 	lastFocused   string
 	attentionOnly bool
+	showGone      bool
 	showPreview   bool
 	filter        string
 	flash         string
@@ -388,6 +403,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if msg.Containers != nil {
 				m.state.Containers = msg.Containers
 			}
+			if msg.Extras != nil && !extrasEqual(m.state.Extras, msg.Extras) {
+				m.state.Extras = msg.Extras
+				m.rebuild()
+			}
 			return m, m.listen()
 		}
 		if msg.Type == "screen" && msg.Screen != nil {
@@ -690,6 +709,12 @@ func (m *Model) rewatch() tea.Cmd {
 	return m.watch()
 }
 
+func extrasEqual(a, b map[string]proto.Extras) bool {
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	return string(x) == string(y)
+}
+
 // fmtBytes renders bytes as G, M, or K with one decimal where it matters.
 func fmtBytes(n uint64) string {
 	switch {
@@ -728,7 +753,7 @@ func (m *Model) click(mo tea.Mouse) (tea.Model, tea.Cmd) {
 	listW := m.listWidth()
 	if mo.X < listW {
 		row := mo.Y - 1 + m.scroll()
-		if row >= 0 && row < len(m.rows) && m.rows[row].agent != nil {
+		if row >= 0 && row < len(m.rows) && m.rows[row].selectable() {
 			m.cursor = row
 			m.afterMove()
 			return m, m.watch()
@@ -822,8 +847,25 @@ func (m *Model) rebuild() {
 	})
 	q := strings.ToLower(strings.TrimSpace(m.filter))
 	var rows []row
+	// Who needs you, oldest ask first: pinned above everything.
+	if !m.attentionOnly && q == "" {
+		var need []*proto.AgentView
+		for i := range m.state.Agents {
+			if a := &m.state.Agents[i]; a.Attention != model.AttentionNone {
+				need = append(need, a)
+			}
+		}
+		sort.SliceStable(need, func(i, j int) bool { return need[i].Observation.At.Before(need[j].Observation.At) })
+		if len(need) > 0 {
+			rows = append(rows, row{header: "needs you"})
+			for _, a := range need {
+				rows = append(rows, row{agent: a})
+			}
+		}
+	}
 	for _, w := range ws {
 		var agents []*proto.AgentView
+		gone := 0
 		for i := range m.state.Agents {
 			a := &m.state.Agents[i]
 			if a.WorkspaceID != w.ID {
@@ -835,6 +877,10 @@ func (m *Model) rebuild() {
 			if q != "" && !matches(q, w.Name+" "+a.Name+" "+string(a.Activity)+" "+string(a.Attention)+" "+a.Dir) {
 				continue
 			}
+			if a.Lifecycle == model.LifecycleGone && !m.showGone && a.Attention == model.AttentionNone && q == "" {
+				gone++
+				continue
+			}
 			agents = append(agents, a)
 		}
 		sort.SliceStable(agents, func(i, j int) bool {
@@ -844,7 +890,8 @@ func (m *Model) rebuild() {
 			}
 			return agents[i].Name < agents[j].Name
 		})
-		if len(agents) == 0 && (q != "" || m.attentionOnly) {
+		extras := m.state.Extras[w.ID]
+		if len(agents) == 0 && gone == 0 && (q != "" || m.attentionOnly) {
 			continue
 		}
 		head := w.Name
@@ -857,6 +904,19 @@ func (m *Model) rebuild() {
 		rows = append(rows, row{header: head})
 		for _, a := range agents {
 			rows = append(rows, row{agent: a})
+		}
+		if q == "" && !m.attentionOnly {
+			for _, svc := range extras.Services {
+				svc := svc
+				rows = append(rows, row{item: &item{kind: "server", ws: w.ID, wsName: w.Name, service: svc}})
+			}
+			for _, tn := range extras.Tunnels {
+				tn := tn
+				rows = append(rows, row{item: &item{kind: "tunnel", ws: w.ID, wsName: w.Name, tunnel: tn}})
+			}
+			if gone > 0 {
+				rows = append(rows, row{note: fmt.Sprintf("%d gone  (%s shows)", gone, m.cfg.KeyFor("view.gone"))})
+			}
 		}
 	}
 	m.rows = rows
@@ -910,20 +970,27 @@ func (m *Model) selected() *proto.AgentView {
 	return nil
 }
 
+func (m *Model) selectedItem() *item {
+	if m.cursor >= 0 && m.cursor < len(m.rows) {
+		return m.rows[m.cursor].item
+	}
+	return nil
+}
+
 // snap moves the cursor off header rows in direction dir.
 func (m *Model) snap(dir int) {
-	for m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].agent == nil {
+	for m.cursor >= 0 && m.cursor < len(m.rows) && !m.rows[m.cursor].selectable() {
 		m.cursor += dir
 	}
 	if m.cursor >= len(m.rows) {
 		m.cursor = len(m.rows) - 1
-		for m.cursor >= 0 && m.rows[m.cursor].agent == nil {
+		for m.cursor >= 0 && !m.rows[m.cursor].selectable() {
 			m.cursor--
 		}
 	}
 	if m.cursor < 0 {
 		m.cursor = 0
-		for m.cursor < len(m.rows) && m.rows[m.cursor].agent == nil {
+		for m.cursor < len(m.rows) && !m.rows[m.cursor].selectable() {
 			m.cursor++
 		}
 	}
@@ -962,6 +1029,8 @@ func (m *Model) afterMove() {
 		if a.ID != m.screenFor {
 			m.screen = proto.ScreenResult{}
 		}
+	} else if m.selectedItem() != nil {
+		m.selectedID = ""
 	}
 }
 
@@ -1178,11 +1247,20 @@ func (m *Model) viewList(w, h int) string {
 	}
 	for i := start; i < len(m.rows) && len(lines) < h; i++ {
 		r := m.rows[i]
-		if r.agent == nil {
-			lines = append(lines, headerSt.Render(ansi.Truncate(" "+r.header, w, "…")))
-			continue
+		switch {
+		case r.agent != nil:
+			lines = append(lines, m.renderAgent(r.agent, w, i == m.cursor))
+		case r.item != nil:
+			lines = append(lines, m.renderItem(r.item, w, i == m.cursor))
+		case r.note != "":
+			lines = append(lines, dim.Render(ansi.Truncate("     · "+r.note, w, "…")))
+		default:
+			st := headerSt
+			if r.header == "needs you" {
+				st = attnSt
+			}
+			lines = append(lines, st.Render(ansi.Truncate(" "+r.header, w, "…")))
 		}
-		lines = append(lines, m.renderAgent(r.agent, w, i == m.cursor))
 	}
 	for len(lines) < h {
 		lines = append(lines, "")
@@ -1223,6 +1301,9 @@ func (m *Model) renderAgent(a *proto.AgentView, w int, selected bool) string {
 	if state == string(model.ActivityInterrupted) {
 		state = "halted" // the list is narrow; the detail block says "interrupted"
 	}
+	if a.Lifecycle == model.LifecycleLive && len(a.Serving) > 0 && (a.Activity == model.ActivityUnknown || a.Observation.Source != model.SourceHook) {
+		state, glyph, st = fmt.Sprintf(":%d", a.Serving[0]), "⇄", headerSt // a server: what it listens on
+	}
 	// Columns: " ! g name… state age" with the name taking what is left.
 	const stateW, ageW = 8, 3
 	nameW := max(6, w-5-1-stateW-1-ageW)
@@ -1240,7 +1321,74 @@ func (m *Model) renderAgent(a *proto.AgentView, w int, selected bool) string {
 	return " " + mark + " " + st.Render(glyph) + " " + name + " " + st.Render(stateCol) + " " + dim.Render(ageCol)
 }
 
+// renderItem draws a server or tunnel row.
+func (m *Model) renderItem(it *item, w int, selected bool) string {
+	var plain string
+	switch it.kind {
+	case "server":
+		svc := it.service
+		label := fmt.Sprintf(":%d", svc.Port)
+		if svc.HostPort > 0 {
+			label += fmt.Sprintf("→%d", svc.HostPort)
+		}
+		proc := svc.Proc
+		if proc == "" {
+			proc = "?"
+		}
+		plain = fmt.Sprintf("   ⇄ %-14s %s", ansi.Truncate(proc, 14, "…"), label)
+	case "tunnel":
+		plain = "   ⇅ " + ansi.Truncate(strings.TrimPrefix(it.tunnel.Command, "ssh "), w-6, "…")
+	}
+	plain = ansi.Truncate(plain, w, "…")
+	if selected {
+		return cursorSt.Render(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
+	}
+	return dim.Render(plain)
+}
+
+// viewItem is the detail pane for a server or tunnel.
+func (m *Model) viewItem(it *item, w, h int) string {
+	var b strings.Builder
+	switch it.kind {
+	case "server":
+		svc := it.service
+		b.WriteString(bold.Render(fmt.Sprintf(" %s  server on :%d", it.wsName, svc.Port)) + "\n")
+		if svc.Proc != "" {
+			b.WriteString(fmt.Sprintf(" process   %s (pid %d)\n", svc.Proc, svc.PID))
+		}
+		if svc.Bind != "" {
+			b.WriteString(dim.Render(" bound to  "+svc.Bind) + "\n")
+		}
+		if svc.HostPort > 0 {
+			b.WriteString(fmt.Sprintf(" on box    127.0.0.1:%d (docker maps it)\n", svc.HostPort))
+			b.WriteString(dim.Render(fmt.Sprintf(" from here ssh -N -L %d:localhost:%d BOX, or bin/egdir-remote tunnel %s", svc.Port, svc.HostPort, it.wsName)) + "\n")
+		} else if it.ws == "main" {
+			b.WriteString(dim.Render(fmt.Sprintf(" from here ssh -N -L %d:localhost:%d BOX", svc.Port, svc.Port)) + "\n")
+		}
+	case "tunnel":
+		tn := it.tunnel
+		b.WriteString(bold.Render(" "+it.wsName+"  tunnel") + "\n")
+		b.WriteString(" command   " + tn.Command + "\n")
+		b.WriteString(fmt.Sprintf(" pid       %d\n", tn.PID))
+		if len(tn.Ports) > 0 {
+			b.WriteString(fmt.Sprintf(" ports     %v\n", tn.Ports))
+		}
+	}
+	b.WriteString("\n" + dim.Render(" observed, not managed: eg lists what is listening and what forwards; it does not start or stop these yet"))
+	out := strings.Split(b.String(), "\n")
+	for len(out) < h {
+		out = append(out, "")
+	}
+	for i, l := range out[:h] {
+		out[i] = ansi.Truncate(l, w, "…") + strings.Repeat(" ", max(0, w-ansi.StringWidth(ansi.Truncate(l, w, "…"))))
+	}
+	return strings.Join(out[:h], "\n")
+}
+
 func (m *Model) viewDetail(w, h int) string {
+	if it := m.selectedItem(); it != nil {
+		return m.viewItem(it, w, h)
+	}
 	a := m.selected()
 	if a == nil {
 		return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, dim.Render("select an agent"))
@@ -1293,12 +1441,22 @@ func (m *Model) viewDetail(w, h int) string {
 	if a.Proc != nil {
 		b.WriteString(ansi.Truncate(dim.Render(fmt.Sprintf(" process   pid %d · %.1f%% cpu · %s · %d procs · up %s", a.Proc.PID, a.Proc.CPU, fmtBytes(a.Proc.RSS), a.Proc.Count, model.FormatAge(a.Proc.Up))), w, "…") + "\n")
 	}
+	if len(a.Serving) > 0 {
+		ports := make([]string, len(a.Serving))
+		for i, p := range a.Serving {
+			ports[i] = fmt.Sprintf(":%d", p)
+		}
+		b.WriteString(ansi.Truncate(" serving   "+strings.Join(ports, " "), w, "…") + "\n")
+	}
 	if a.Git != nil {
 		g := " git       " + a.Git.Branch
 		if a.Git.Changed > 0 {
 			g += fmt.Sprintf(" · %d changed", a.Git.Changed)
 		} else {
 			g += " · clean"
+		}
+		if a.Git.Worktree != "" {
+			g += " · worktree of " + filepath.Base(a.Git.Worktree)
 		}
 		b.WriteString(ansi.Truncate(dim.Render(g), w, "…") + "\n")
 	}

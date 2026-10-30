@@ -13,6 +13,7 @@ log        = "~/.local/state/egdir/eg.log"
 poll        = "2s"   # how often the local tmux is read
 containers  = "6s"   # how often managed containers are read (docker exec is slower)
 stale_after = "10m"  # a "working" report older than this shows as working? (stale)
+forget_gone_after = "168h"  # a window gone this long is dropped from the list; "0s" keeps it forever
 
 [tmux]
 main_session = "main"
@@ -51,6 +52,7 @@ host = ""   # e.g. "amackera@10.0.0.143" or an ssh config Host
 "workspace.create"     = ["C"]
 "view.filter"          = ["/"]
 "view.attention"       = ["A"]
+"view.gone"            = ["."]           # show windows that are gone (hidden by default, counted per workspace)
 "view.refresh"         = ["r"]
 "view.preview"         = ["p"]
 "view.list_narrower"   = ["<", "H"]       # or drag the divider with the mouse; the width is remembered
