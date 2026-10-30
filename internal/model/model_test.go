@@ -68,6 +68,10 @@ func TestLateAndDuplicateObservations(t *testing.T) {
 	if a.Apply(Observation{Activity: ActivityFailed, Source: SourceTmux, At: t0}) {
 		t.Fatal("inference at the same instant beat the hook")
 	}
+	b := Agent{Observation: Observation{Activity: ActivityUnknown, Source: SourceTmux, At: t0}}
+	if !b.Apply(Observation{Activity: ActivityIdle, Source: SourceHook, At: t0.Add(-time.Hour)}) {
+		t.Fatal("an older hook report must still replace a tmux inference")
+	}
 	if !a.Apply(Observation{Activity: ActivityIdle, Source: SourceHook, At: t0}) {
 		t.Fatal("same-time hook report should re-apply (idempotent duplicate)")
 	}
@@ -89,5 +93,21 @@ func TestHookActivity(t *testing.T) {
 	}
 	if HookActivity("PostToolUse", "", ActivityWorking) != ActivityWorking {
 		t.Fatal("other events keep previous")
+	}
+}
+
+func TestAlertNeedsAttentionUntilAcked(t *testing.T) {
+	a := Agent{Lifecycle: LifecycleLive, Observation: Observation{Activity: ActivityUnknown, Source: SourceTmux, At: t0},
+		Alert: &Alert{Line: "Traceback (most recent call last):", At: t0.Add(time.Minute)}}
+	if got := Describe(a, t0.Add(2*time.Minute), 0).Attention; got != AttentionError {
+		t.Fatalf("alert should need attention, got %q", got)
+	}
+	a.AckAt = t0.Add(2 * time.Minute)
+	if got := Describe(a, t0.Add(3*time.Minute), 0).Attention; got != AttentionNone {
+		t.Fatalf("acked alert still %q", got)
+	}
+	a.Alert = &Alert{Line: "panic: boom", At: t0.Add(4 * time.Minute)}
+	if got := Describe(a, t0.Add(5*time.Minute), 0).Attention; got != AttentionError {
+		t.Fatalf("a newer alert should need attention again, got %q", got)
 	}
 }

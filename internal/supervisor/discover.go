@@ -191,6 +191,10 @@ func (s *Service) reconcileWorkspace(ctx context.Context, w *model.Workspace, se
 			s.record(ctx, store.EventRecord{AgentID: a.ID, WorkspaceID: w.ID, Window: a.Name, Kind: "pane.exited", Source: model.SourceTmux,
 				At: now, ReceivedAt: now, Message: map[bool]string{true: "pane 0's command exited", false: "pane 0 returned to a shell"}[p.Dead]})
 		}
+		if created && lifecycle == model.LifecycleLive {
+			// Seen running: from now on its exit is something to show.
+			a.Apply(model.Observation{Activity: model.ActivityUnknown, Source: model.SourceTmux, At: now, Event: "pane.seen"})
+		}
 		if a.Lifecycle != model.LifecycleLive && lifecycle == model.LifecycleLive && !created {
 			s.record(ctx, store.EventRecord{AgentID: a.ID, WorkspaceID: w.ID, Window: a.Name, Kind: "pane.started", Source: model.SourceTmux,
 				At: now, ReceivedAt: now, Message: p.Command})

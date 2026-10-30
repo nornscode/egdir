@@ -9,9 +9,9 @@ func TestParseSS(t *testing.T) {
 LISTEN 0      0        0.0.0.0:4000  0.0.0.0:*    users:(("python3",pid=123,fd=3))
 LISTEN 0      0              *:22    *:*
 `
-	s := parseSS(out)
-	if len(s) != 3 || s[0].Port != 37381 || s[0].Proc != "docker-proxy" || s[1].Proc != "python3" || s[1].PID != 123 || s[2].Port != 22 || s[2].Proc != "" {
-		t.Fatalf("%+v", s)
+	s := parseSS(out + "LISTEN 0 0 [::]:4000 [::]:* users:((\"python3\",pid=123,fd=4))\n")
+	if len(s) != 2 || s[0].Port != 37381 || s[0].Proc != "docker-proxy" || s[1].Proc != "python3" || s[1].PID != 123 {
+		t.Fatalf("ssh dropped, v6 duplicate folded: %+v", s)
 	}
 }
 

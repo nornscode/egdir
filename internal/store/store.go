@@ -58,6 +58,7 @@ func Open(path string) (*Store, error) {
 	}
 	// Columns added after the first release; adding twice is the only error expected.
 	_, _ = db.Exec(`ALTER TABLE agents ADD COLUMN server_id TEXT`)
+	_, _ = db.Exec(`ALTER TABLE agents ADD COLUMN alert TEXT`)
 	_ = os.Chmod(path, 0o600)
 	return &Store{db: db}, nil
 }
@@ -118,17 +119,23 @@ func (s *Store) DeleteWorkspace(ctx context.Context, id string) error {
 // Agents
 
 const agentCols = `id,workspace_id,name,profile,window_id,pane_id,dir,command,external_session,lifecycle,last_activity_at,
-	activity,source,observed_at,event,message,ack_at,created_at,updated_at,server_id`
+	activity,source,observed_at,event,message,ack_at,created_at,updated_at,server_id,alert`
 
 func scanAgent(sc interface{ Scan(...any) error }) (model.Agent, error) {
 	var a model.Agent
-	var profile, win, pane, dir, cmd, ext, act, src, ev, msg, srv sql.NullString
+	var profile, win, pane, dir, cmd, ext, act, src, ev, msg, srv, alert sql.NullString
 	var lastAct, obs, ack sql.NullInt64
 	var created, updated int64
 	err := sc.Scan(&a.ID, &a.WorkspaceID, &a.Name, &profile, &win, &pane, &dir, &cmd, &ext, &a.Lifecycle, &lastAct,
-		&act, &src, &obs, &ev, &msg, &ack, &created, &updated, &srv)
+		&act, &src, &obs, &ev, &msg, &ack, &created, &updated, &srv, &alert)
 	if err != nil {
 		return a, err
+	}
+	if alert.Valid && alert.String != "" {
+		var al model.Alert
+		if json.Unmarshal([]byte(alert.String), &al) == nil && al.Line != "" {
+			a.Alert = &al
+		}
 	}
 	a.Profile, a.WindowID, a.PaneID, a.Dir, a.Command, a.ExternalSession, a.ServerID = profile.String, win.String, pane.String, dir.String, cmd.String, ext.String, srv.String
 	a.LastActivityAt = fromUnix(lastAct)
@@ -138,15 +145,21 @@ func scanAgent(sc interface{ Scan(...any) error }) (model.Agent, error) {
 }
 
 func (s *Store) PutAgent(ctx context.Context, a model.Agent) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO agents(`+agentCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	var alert any
+	if a.Alert != nil {
+		if b, err := json.Marshal(a.Alert); err == nil {
+			alert = string(b)
+		}
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO agents(`+agentCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET workspace_id=excluded.workspace_id, name=excluded.name, profile=excluded.profile,
 		window_id=excluded.window_id, pane_id=excluded.pane_id, dir=excluded.dir, command=excluded.command,
 		external_session=excluded.external_session, lifecycle=excluded.lifecycle, last_activity_at=excluded.last_activity_at,
 		activity=excluded.activity, source=excluded.source, observed_at=excluded.observed_at, event=excluded.event,
-		message=excluded.message, ack_at=excluded.ack_at, updated_at=excluded.updated_at, server_id=excluded.server_id`,
+		message=excluded.message, ack_at=excluded.ack_at, updated_at=excluded.updated_at, server_id=excluded.server_id, alert=excluded.alert`,
 		a.ID, a.WorkspaceID, a.Name, a.Profile, a.WindowID, a.PaneID, a.Dir, a.Command, a.ExternalSession, string(a.Lifecycle),
 		unix(a.LastActivityAt), string(a.Observation.Activity), string(a.Observation.Source), unix(a.Observation.At),
-		a.Observation.Event, a.Observation.Message, unix(a.AckAt), a.CreatedAt.Unix(), a.UpdatedAt.Unix(), a.ServerID)
+		a.Observation.Event, a.Observation.Message, unix(a.AckAt), a.CreatedAt.Unix(), a.UpdatedAt.Unix(), a.ServerID, alert)
 	return err
 }
 

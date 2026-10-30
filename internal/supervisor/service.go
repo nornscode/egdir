@@ -125,10 +125,12 @@ func (s *Service) loop(ctx context.Context) {
 			s.pollHookFiles(ctx)
 			s.sweep(ctx)
 			s.pollMachine(ctx)
+			s.pollAlerts(ctx, false)
 		case <-slow.C:
 			s.reconcileManaged(ctx)
 			s.sweepContainers(ctx)
 			s.pollSlowStats(ctx)
+			s.pollAlerts(ctx, true)
 		}
 	}
 }
@@ -286,20 +288,28 @@ func (s *Service) gatherExtras(ctx context.Context) map[string]proto.Extras {
 	out := map[string]proto.Extras{}
 	hostPortOwner := map[int]string{}
 	for _, w := range managed {
-		svcs := containerListeners(ctx, w.container)
 		ports := dockerPorts(ctx, w.container)
-		for i := range svcs {
-			if hp, ok := ports[svcs[i].Port]; ok {
-				svcs[i].HostPort = hp
+		var svcs []proto.Service
+		for _, svc := range containerListeners(ctx, w.container) {
+			if hp, ok := ports[svc.Port]; ok {
+				svc.HostPort = hp
 				hostPortOwner[hp] = w.id
+			} else if svc.Proc == "" && svc.Port >= 30000 {
+				continue // an unnamed high port nobody published: noise
 			}
+			svcs = append(svcs, svc)
 		}
 		out[w.id] = proto.Extras{Services: svcs}
 	}
 	var mainSvcs []proto.Service
+	published := allContainerPorts(ctx)
 	for _, svc := range hostListeners(ctx) {
-		if svc.Proc == "sshd" || svc.Proc == "docker-proxy" || hostPortOwner[svc.Port] != "" {
-			continue // ssh itself and docker's mapped ports are shown with their workspaces
+		if svc.Proc == "sshd" || hostPortOwner[svc.Port] != "" {
+			continue // ssh itself, and a workspace's mapped port is shown with that workspace
+		}
+		if owner, ok := published[svc.Port]; ok {
+			svc.Proc = owner // a port docker publishes for some other container (a project's own services)
+			svc.PID = 0
 		}
 		mainSvcs = append(mainSvcs, svc)
 	}

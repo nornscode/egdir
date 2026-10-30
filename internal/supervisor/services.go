@@ -32,6 +32,7 @@ var ssUsers = regexp.MustCompile(`users:\(\("([^"]+)",pid=(\d+)`)
 
 func parseSS(out string) []proto.Service {
 	var svcs []proto.Service
+	seen := map[int]bool{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
 		if len(f) < 4 || f[0] != "LISTEN" {
@@ -43,9 +44,10 @@ func parseSS(out string) []proto.Service {
 			continue
 		}
 		port, err := strconv.Atoi(addr[i+1:])
-		if err != nil {
-			continue
+		if err != nil || port == 22 || seen[port] {
+			continue // ssh is a given; a port bound on v4 and v6 is one server
 		}
+		seen[port] = true
 		s := proto.Service{Port: port, Bind: strings.Trim(addr[:i], "[]")}
 		if m := ssUsers.FindStringSubmatch(line); m != nil {
 			s.Proc = m[1]
@@ -114,6 +116,25 @@ func parseContainerListeners(out string) []proto.Service {
 		svcs = append(svcs, s)
 	}
 	return svcs
+}
+
+// allContainerPorts maps host ports to the container that publishes them,
+// for every running container: the name is what a port owned by
+// docker-proxy really is.
+func allContainerPorts(ctx context.Context) map[int]string {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "docker", "ps", "--format", "{{.Names}}").Output()
+	if err != nil {
+		return nil
+	}
+	owners := map[int]string{}
+	for _, name := range strings.Fields(string(out)) {
+		for _, hp := range dockerPorts(ctx, name) {
+			owners[hp] = name
+		}
+	}
+	return owners
 }
 
 // dockerPorts reads `docker port NAME`: "4000/tcp -> 127.0.0.1:32778".
