@@ -58,7 +58,9 @@ for command in ("create", "inspect", "attach", "start", "stop", "destroy", "port
     if command == "upload":
         p.add_argument("files", nargs="+", help="copied into ~/inbox inside the workspace")
     if command in ("tail", "send"):
-        p.add_argument("window", help="tmux window inside the workspace (see windows)")
+        p.add_argument("window", help="tmux window inside the workspace (see windows); NAME may be main for the box's own session")
+    if command == "attach":
+        p.add_argument("window", nargs="?", help="land on this window")
     if command == "tail":
         p.add_argument("lines", nargs="?", type=int, default=40)
     if command == "send":
@@ -68,7 +70,9 @@ for command in ("create", "inspect", "attach", "start", "stop", "destroy", "port
 args = parser.parse_args()
 if not args.host or args.host.startswith("-"):
     parser.error("set --host user@host or EGDIR_HOST")
-ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8"]
+# One SSH connection is reused for a minute, so a UI that polls pays the handshake once.
+ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ControlMaster=auto",
+       "-o", "ControlPath=~/.ssh/egdir-%r@%h:%p", "-o", "ControlPersist=60"]
 
 
 def main():
@@ -176,6 +180,8 @@ def body():
         command.append("--import-auth")
     elif args.command == "tail":
         command += [args.window, "--lines", str(args.lines)]
+    elif args.command == "attach" and args.window:
+        command.append(args.window)
     elif args.command == "send":
         command += [args.window, "--", " ".join(args.text)]
 

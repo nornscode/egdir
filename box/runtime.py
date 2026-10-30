@@ -394,6 +394,8 @@ def create(args):
 
 def reserve(args, source_dir):
     """Validate the recipe and sources, then write the record exclusively."""
+    if args.name == MAIN:
+        raise ValueError(f"'{MAIN}' names the box's own tmux session; pick another workspace name")
     ref = args.recipe
     if not ref and source_dir and (source_dir / "recipe.json").is_file():
         ref = str(source_dir / "recipe.json")
@@ -707,6 +709,29 @@ def snapshot():
                            for record in records()]}
 
 
+MAIN = "main"  # the box's own tmux session, addressable like a workspace for tail, send, windows, attach
+
+
+def host_main(args):
+    """tail, send, windows, and attach against the box's session `main` instead of a workspace."""
+    if args.command == "windows":
+        print(json.dumps(main_windows()))
+        return
+    present = [row["name"] for row in main_windows()]
+    if args.command == "attach":
+        target = f"{MAIN}:{args.window}" if getattr(args, "window", None) else MAIN
+        os.execvp("tmux", ["tmux", "attach", "-t", target])
+    if args.window not in present:
+        raise ValueError(f"no window '{args.window}' in {MAIN} (windows: {', '.join(present) or 'none'})")
+    target = f"{MAIN}:{args.window}"
+    if args.command == "tail":
+        text = output("tmux", "capture-pane", "-p", "-t", target, "-S", f"-{args.lines}")
+        print("\n".join(text.rstrip("\n").splitlines()[-args.lines:]))
+    elif args.command == "send":
+        run("tmux", "send-keys", "-t", target, "-l", "--", " ".join(args.text))
+        run("tmux", "send-keys", "-t", target, "Enter")
+
+
 def need_window(record, wname):
     if wname not in windows(record):
         raise ValueError(f"no window '{wname}' in {record['name']} (windows: {', '.join(windows(record)) or 'none; is it running?'})")
@@ -786,6 +811,8 @@ def main():
         p.add_argument("name", type=name)
         if command in ("tail", "send"):
             p.add_argument("window", help="tmux window inside the workspace (egdir runtime windows NAME)")
+        if command == "attach":
+            p.add_argument("window", nargs="?", help="land on this window")
         if command == "tail":
             p.add_argument("--lines", type=int, default=40)
         if command == "send":
@@ -826,6 +853,8 @@ def main():
         elif args.command == "list":
             rows = [status(record) for record in records()]
             print(json.dumps(rows, indent=2) if args.json else table(rows))
+        elif args.name == MAIN and args.command in ("tail", "send", "windows", "attach"):
+            host_main(args)
         else:
             record = load(args.name)
             if args.command == "inspect":
@@ -840,7 +869,8 @@ def main():
                     print(json.dumps({c: a.rsplit(":", 1)[-1] for c, a in ports.items() if a}))
             elif args.command == "attach":
                 ensure_session(record)
-                os.execvp("docker", ["docker", "exec", "-it", record["container"], "tmux", "attach", "-t", "work"])
+                target = "work:" + args.window if args.window else "work"
+                os.execvp("docker", ["docker", "exec", "-it", record["container"], "tmux", "attach", "-t", target])
             elif args.command == "stop":
                 stop(record)
             elif args.command == "start":
