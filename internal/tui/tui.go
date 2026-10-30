@@ -84,6 +84,7 @@ type Model struct {
 	inflight  bool // one screen fetch at a time; the next starts when it returns
 	listW     int  // width of the list column at last render
 
+	fitOnce  bool      // next screen fetch resizes the pane to the panel (agent.fit)
 	keyQueue []keyItem // keystrokes not yet sent, in order
 	sending  bool      // one sender at a time keeps them in order
 	redial   func() (*client.Client, error)
@@ -210,8 +211,10 @@ func (m *Model) fetchScreen() tea.Cmd {
 	m.inflight = true
 	c, id, gen := m.c, a.ID, m.screenGen
 	p := proto.ScreenParams{AgentRef: proto.AgentRef{Agent: id}}
-	if m.mode == modeInteract {
+	if m.fitOnce {
+		// Asked for explicitly: size the pane to this panel, once.
 		p.Width, p.Height = m.panelSize()
+		m.fitOnce = false
 	}
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -964,8 +967,8 @@ func (m *Model) View() tea.View {
 	v.SetContent(content)
 	if m.mode == modeInteract && m.screenFor != "" && m.screen.Height > 0 {
 		// The agent's own cursor, placed where tmux says it is, inside the panel.
-		x, y := m.listW+1+m.screen.CursorX, 2+m.screen.CursorY
-		if x < m.width && y < m.height-1 {
+		x, y := m.listW+1+m.screen.CursorX, 2+m.screen.CursorY-m.screenSkip(m.listHeight()-1)
+		if x < m.width && y >= 2 && y < m.height-1 {
 			v.Cursor = tea.NewCursor(x, y)
 		}
 	}
@@ -1027,6 +1030,15 @@ func (m *Model) viewMain() string {
 	return lipgloss.JoinHorizontal(lipgloss.Top, list, dim.Render(strings.Repeat("│\n", h-1)+"│"), right)
 }
 
+// screenSkip is how many top rows of the pane fall outside a panel of
+// height rows: the bottom is shown, since that is where prompts live.
+func (m *Model) screenSkip(rows int) int {
+	if n := len(m.screen.Lines); n > rows {
+		return n - rows
+	}
+	return 0
+}
+
 // viewInteract is the agent's pane as tmux renders it, one title line above.
 func (m *Model) viewInteract(w, h int) string {
 	a := m.selected()
@@ -1034,13 +1046,16 @@ func (m *Model) viewInteract(w, h int) string {
 		return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, dim.Render("select an agent"))
 	}
 	title := attnSt.Render(" typing into "+a.Workspace+"/"+a.Name) + dim.Render("  "+leaveKey+" returns to the list")
-	if m.screen.Clients > 0 {
-		title += dim.Render(fmt.Sprintf("  (%d other viewer, pane kept at %dx%d)", m.screen.Clients, m.screen.Width, m.screen.Height))
+	if pw, ph := m.panelSize(); m.screen.Width > 0 && (m.screen.Width > pw || m.screen.Height > ph) {
+		title += dim.Render(fmt.Sprintf("  pane is %dx%d, panel %dx%d: bottom shown; palette: fit", m.screen.Width, m.screen.Height, pw, ph))
 	}
 	lines := []string{ansi.Truncate(title, w, "…")}
 	rows := m.screen.Lines
 	if m.screenFor != a.ID {
 		rows = []string{dim.Render("…")}
+	}
+	if skip := m.screenSkip(h - 1); skip > 0 {
+		rows = rows[skip:]
 	}
 	for i := 0; i < h-1; i++ {
 		l := ""

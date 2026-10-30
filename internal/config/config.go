@@ -78,7 +78,7 @@ func (d *Duration) UnmarshalText(b []byte) error {
 // Actions every key binding must name. The TUI and palette dispatch on these.
 var Actions = []string{
 	"nav.down", "nav.up", "nav.top", "nav.bottom", "nav.page_down", "nav.page_up",
-	"agent.focus", "agent.interact", "agent.last", "agent.next_attention", "agent.interrupt", "agent.ack", "agent.send",
+	"agent.focus", "agent.interact", "agent.fit", "agent.last", "agent.next_attention", "agent.interrupt", "agent.ack", "agent.send",
 	"agent.launch", "agent.resume", "agent.forget", "workspace.create",
 	"view.filter", "view.attention", "view.refresh", "view.preview",
 	"palette.open", "help.toggle", "app.quit",
