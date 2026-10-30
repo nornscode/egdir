@@ -45,6 +45,9 @@ interrupt = ["C-c"]
 	if strings.Join(cfg.Keys["agent.focus"], ",") != "enter" || strings.Join(cfg.Keys["nav.down"], ",") != "j,down" {
 		t.Fatalf("keys: %v", cfg.Keys)
 	}
+	if strings.Join(cfg.Keys["agent.interact"], ",") != "i" {
+		t.Fatalf("enter should have left agent.interact's defaults: %v", cfg.Keys["agent.interact"])
+	}
 	if cfg.Profiles["claude"].Command[2] != "opus" || cfg.Profiles["aider"].Interrupt[0] != "C-c" || cfg.Profiles["codex"].Command[0] != "codex" {
 		t.Fatalf("profiles: %v", cfg.Profiles)
 	}
@@ -52,13 +55,13 @@ interrupt = ["C-c"]
 
 func TestErrorsNameTheFix(t *testing.T) {
 	cases := map[string]string{
-		"[keys]\n\"agent.fly\" = [\"f\"]":                      "no such action",
-		"[keys]\n\"agent.ack\" = [\"j\"]":                      "bound to both",
-		"[defaults]\nprofile = \"nope\"":                       "not in [profiles]",
-		"[profiles.x]\ncommand = [\"a\", \"b\"]\nshell = true": "shell = true needs",
-		"[supervisor]\npoll = \"10ms\"":                        "too fast",
-		"[supervisor]\npoll = \"soon\"":                        "not a duration",
-		"[paths]\nsock = \"x\"":                                "unknown key",
+		"[keys]\n\"agent.fly\" = [\"f\"]":                         "no such action",
+		"[keys]\n\"agent.ack\" = [\"j\"]\n\"nav.down\" = [\"j\"]": "bound to both",
+		"[defaults]\nprofile = \"nope\"":                          "not in [profiles]",
+		"[profiles.x]\ncommand = [\"a\", \"b\"]\nshell = true":    "shell = true needs",
+		"[supervisor]\npoll = \"10ms\"":                           "too fast",
+		"[supervisor]\npoll = \"soon\"":                           "not a duration",
+		"[paths]\nsock = \"x\"":                                   "unknown key",
 	}
 	for body, want := range cases {
 		_, err := LoadFile(write(t, body))

@@ -75,7 +75,7 @@ func (m *Model) actions() []Action {
 		{"agent.interact", "Interact: type into the agent (or shell) in the right pane", needsPane, (*Model).interactStart},
 		{"agent.fit", "Resize the agent's pane to this panel even while others view it", needsLive, func(m *Model) tea.Cmd {
 			m.fitOnce = true
-			return m.fetchScreen()
+			return m.watch()
 		}},
 		{"agent.last", "Focus last agent", func(m *Model) (bool, string) {
 			if m.lastFocused == "" {
@@ -130,7 +130,7 @@ func (m *Model) actions() []Action {
 		{"view.refresh", "Refresh from tmux now", always, func(m *Model) tea.Cmd { return m.reload(true) }},
 		{"view.preview", "Toggle preview pane", always, func(m *Model) tea.Cmd {
 			m.showPreview = !m.showPreview
-			return m.fetchScreen()
+			return m.watch()
 		}},
 		{"palette.open", "Command palette", always, func(m *Model) tea.Cmd { return m.openPalette() }},
 		{"help.toggle", "Help", always, func(m *Model) tea.Cmd {

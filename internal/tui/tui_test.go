@@ -163,15 +163,27 @@ func indexOf(s, sub string) int {
 
 func TestInteractModeKeysGoToTheAgentAndLeaveKeyReturns(t *testing.T) {
 	m := newModel()
+	var sent []proto.KeysParams
+	m.send = func(p proto.KeysParams) error { sent = append(sent, p); return nil }
 	press(m, "i")
 	if m.mode != modeInteract {
 		t.Fatalf("i should enter interact mode, got %v", m.mode)
 	}
-	// Navigation keys are not actions here; they belong to the agent.
+	// Navigation keys are not actions here; they belong to the agent, in order.
 	before := m.selected().ID
 	press(m, "j")
+	press(m, "enter")
 	if m.selected().ID != before {
 		t.Fatal("j moved the selection while interacting")
+	}
+	if len(sent) != 2 || sent[0].Agent != before || sent[0].Text != "j" || sent[1].Keys[0] != "Enter" {
+		t.Fatalf("keys sent: %+v", sent)
+	}
+	// Clicking another row switches where keys go.
+	m.click(tea.Mouse{X: 2, Y: 2, Button: tea.MouseLeft})
+	press(m, "x")
+	if last := sent[len(sent)-1]; last.Agent == before || last.Text != "x" {
+		t.Fatalf("after clicking another row keys still went to %s: %+v", before, last)
 	}
 	m.Update(tea.KeyPressMsg{Code: ']', Mod: tea.ModCtrl})
 	if m.mode != modeNav {

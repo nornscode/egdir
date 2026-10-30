@@ -154,6 +154,24 @@ func (c *Client) Call(ctx context.Context, method string, params any, out any) e
 	}
 }
 
+// Notify sends a request without waiting for its reply. Requests on one
+// connection are handled in order, so keystrokes sent this way stay in
+// sequence; the reply is dropped when it arrives.
+func (c *Client) Notify(method string, params any) error {
+	id := strconv.FormatUint(c.nextID.Add(1), 10)
+	var raw json.RawMessage
+	if params != nil {
+		b, err := json.Marshal(params)
+		if err != nil {
+			return err
+		}
+		raw = b
+	}
+	c.encMu.Lock()
+	defer c.encMu.Unlock()
+	return c.enc.Encode(proto.Request{V: proto.Version, ID: id, Method: method, Params: raw})
+}
+
 // Subscribe asks for events after since; they arrive on c.Events.
 func (c *Client) Subscribe(ctx context.Context, since uint64) (proto.SubscribeResult, error) {
 	var res proto.SubscribeResult

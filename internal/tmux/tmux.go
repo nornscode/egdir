@@ -393,13 +393,15 @@ type Screen struct {
 }
 
 // CaptureScreen returns the visible pane with its colors, and where the
-// cursor is. tmux is the terminal emulator; this is a snapshot of it.
+// cursor is. tmux is the terminal emulator; this is a snapshot of it, taken
+// with one tmux invocation (two commands) so a frame costs one process.
 func (s Server) CaptureScreen(ctx context.Context, target string) (Screen, error) {
-	info, err := s.run(ctx, "display-message", "-p", "-t", target,
-		"#{cursor_x}"+sep+"#{cursor_y}"+sep+"#{pane_width}"+sep+"#{pane_height}"+sep+"#{pane_in_mode}"+sep+"#{window_active_clients}")
+	const infoFormat = "#{cursor_x}" + sep + "#{cursor_y}" + sep + "#{pane_width}" + sep + "#{pane_height}" + sep + "#{pane_in_mode}" + sep + "#{window_active_clients}"
+	out, err := s.run(ctx, "display-message", "-p", "-t", target, infoFormat, ";", "capture-pane", "-e", "-p", "-t", target)
 	if err != nil {
 		return Screen{}, err
 	}
+	info, body, _ := strings.Cut(out, "\n")
 	f := strings.Split(strings.TrimSpace(info), sep)
 	if len(f) != 6 {
 		return Screen{}, fmt.Errorf("unexpected pane info %q", info)
@@ -411,11 +413,7 @@ func (s Server) CaptureScreen(ctx context.Context, target string) (Screen, error
 	sc.Height, _ = strconv.Atoi(f[3])
 	sc.InMode = f[4] == "1"
 	sc.Clients, _ = strconv.Atoi(f[5])
-	out, err := s.run(ctx, "capture-pane", "-e", "-p", "-t", target)
-	if err != nil {
-		return Screen{}, err
-	}
-	sc.Lines = strings.Split(strings.TrimRight(out, "\n"), "\n")
+	sc.Lines = strings.Split(strings.TrimRight(body, "\n"), "\n")
 	return sc, nil
 }
 

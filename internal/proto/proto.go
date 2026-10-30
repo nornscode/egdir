@@ -64,6 +64,7 @@ type Event struct {
 	At        time.Time        `json:"at"`
 	Agent     *AgentView       `json:"agent,omitempty"`
 	Workspace *model.Workspace `json:"workspace,omitempty"`
+	Screen    *ScreenResult    `json:"screen,omitempty"` // type "screen": a frame for the agent this connection watches
 }
 
 // AgentView is an Agent plus its derived Status, so clients do not redo the
@@ -171,6 +172,7 @@ type ScreenParams struct {
 }
 
 type ScreenResult struct {
+	Agent   string   `json:"agent,omitempty"`
 	Lines   []string `json:"lines"` // styled with SGR escapes
 	CursorX int      `json:"cursor_x"`
 	CursorY int      `json:"cursor_y"`
@@ -178,6 +180,14 @@ type ScreenResult struct {
 	Height  int      `json:"height"`
 	InMode  bool     `json:"in_mode"`
 	Clients int      `json:"clients"`
+}
+
+// WatchParams asks this connection for a stream of "screen" events for one
+// agent, sent only when the pane changed. An empty Agent stops watching.
+type WatchParams struct {
+	AgentRef
+	Width  int `json:"width,omitempty"`
+	Height int `json:"height,omitempty"`
 }
 
 // KeysParams forwards keystrokes: Text is typed literally, Keys are tmux

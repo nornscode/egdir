@@ -98,9 +98,13 @@ func (d *Daemon) serveConn(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
 	w := &connWriter{enc: json.NewEncoder(conn)}
 	var sub *Sub
+	var stopWatch func()
 	defer func() {
 		if sub != nil {
 			d.svc.hub.Unsubscribe(sub)
+		}
+		if stopWatch != nil {
+			stopWatch()
 		}
 	}()
 	sc := bufio.NewScanner(conn)
@@ -129,6 +133,29 @@ func (d *Daemon) serveConn(ctx context.Context, conn net.Conn) {
 				_ = w.send(proto.Push{V: proto.Version, Event: ptr(ev)})
 			}
 			go pump(ctx, w, sub)
+			continue
+		}
+		if req.Method == "screen.watch" {
+			p, perr := decode[proto.WatchParams](req.Params)
+			if perr != nil {
+				reply(w, req.ID, nil, perr)
+				continue
+			}
+			if stopWatch != nil {
+				stopWatch()
+				stopWatch = nil
+			}
+			if p.Agent != "" {
+				stop, perr := d.svc.watch(ctx, p, func(sc proto.ScreenResult) bool {
+					return w.send(proto.Push{V: proto.Version, Event: &proto.Event{Type: "screen", At: time.Now(), Screen: &sc}}) == nil
+				})
+				if perr != nil {
+					reply(w, req.ID, nil, perr)
+					continue
+				}
+				stopWatch = stop
+			}
+			reply(w, req.ID, map[string]bool{"ok": true}, nil)
 			continue
 		}
 		result, perr := d.dispatch(ctx, req)

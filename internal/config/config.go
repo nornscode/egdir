@@ -213,6 +213,22 @@ func merge(cfg *Config, f Config, meta toml.MetaData) {
 	}
 	for action, keys := range f.Keys {
 		cfg.Keys[action] = keys
+		// A key the file gives to this action is taken away from the defaults of every other.
+		for other, defaults := range cfg.Keys {
+			if other == action {
+				continue
+			}
+			if _, fromFile := f.Keys[other]; fromFile {
+				continue
+			}
+			kept := defaults[:0:0]
+			for _, k := range defaults {
+				if !contains(keys, k) {
+					kept = append(kept, k)
+				}
+			}
+			cfg.Keys[other] = kept
+		}
 	}
 	for name, p := range f.Profiles {
 		cfg.Profiles[name] = p
@@ -270,6 +286,15 @@ func (c Config) Validate() error {
 		return errors.New("[tmux] main_session cannot be empty")
 	}
 	return nil
+}
+
+func contains(xs []string, s string) bool {
+	for _, x := range xs {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }
 
 func (c Config) ProfileNames() []string {

@@ -78,34 +78,21 @@ type Model struct {
 	paletteIdx int
 	palette    []Action
 
-	screen    proto.ScreenResult // the selected agent's pane, rendered by tmux
+	screen    proto.ScreenResult // the selected agent's pane, pushed by the supervisor as it changes
 	screenFor string
-	screenGen int  // ignore screen fetches started before the selection changed
-	inflight  bool // one screen fetch at a time; the next starts when it returns
-	listW     int  // width of the list column at last render
+	watching  string // agent id the supervisor streams frames for on this connection
+	listW     int    // width of the list column at last render
 
-	fitOnce  bool      // next screen fetch resizes the pane to the panel (agent.fit)
-	keyQueue []keyItem // keystrokes not yet sent, in order
-	sending  bool      // one sender at a time keeps them in order
-	redial   func() (*client.Client, error)
+	fitOnce bool // next watch resizes the pane to the panel even with other viewers (agent.fit)
+	redial  func() (*client.Client, error)
+	send    func(proto.KeysParams) error // how keystrokes leave; tests swap it
 }
-
-// keyItem is one keystroke for the agent: literal text or a tmux key name.
-type keyItem struct{ text, key string }
 
 // Messages.
 type (
-	stateMsg  proto.State
-	eventMsg  proto.Event
-	screenMsg struct {
-		id  string
-		gen int
-		sc  proto.ScreenResult
-		err error
-	}
-	interactTick time.Time
-	keysSent     struct{ err error }
-	redialed     struct {
+	stateMsg proto.State
+	eventMsg proto.Event
+	redialed struct {
 		c   *client.Client
 		err error
 	}
@@ -128,6 +115,7 @@ func Run(cfg config.Config, c *client.Client, box *remote.Target, redial func() 
 	ti.Prompt = "> "
 	ti.SetStyles(textinput.DefaultDarkStyles())
 	m := &Model{cfg: cfg, c: c, box: box, keys: bindings(cfg.Keys), input: ti, showPreview: true, redial: redial}
+	m.send = func(p proto.KeysParams) error { return m.c.Notify("agent.keys", p) }
 	if box == nil {
 		m.client = tmuxClient(cfg)
 	}
@@ -163,6 +151,8 @@ func tmuxClient(cfg config.Config) proto.ClientInfo {
 func (m *Model) Init() tea.Cmd {
 	return tea.Batch(m.reload(false), m.listen(), tick())
 }
+
+// tick redraws once a second so ages in the list stay current.
 
 func tick() tea.Cmd { return tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) }) }
 
@@ -200,35 +190,42 @@ func (m *Model) listen() tea.Cmd {
 	}
 }
 
-// fetchScreen asks for the selected agent's rendered pane. In interact mode
-// the pane is sized to the panel (when no tmux client is looking at it) so
-// what you see is what the agent has.
-func (m *Model) fetchScreen() tea.Cmd {
+// watch tells the supervisor which agent to stream frames for: the selected
+// one, sized to the panel when nobody else is attached to its window. Frames
+// arrive as "screen" events only when the pane changed, so nothing is asked
+// for and nothing waits.
+func (m *Model) watch() tea.Cmd {
 	a := m.selected()
-	if a == nil || !hasPane(a) || (!m.showPreview && m.mode != modeInteract) || m.inflight {
+	want := ""
+	if a != nil && hasPane(a) && (m.showPreview || m.mode == modeInteract) {
+		want = a.ID
+	}
+	if want == m.watching && !m.fitOnce {
 		return nil
 	}
-	m.inflight = true
-	c, id, gen := m.c, a.ID, m.screenGen
-	// The pane is sized to the interact panel whenever nobody else is looking at its
-	// window; the same size in both modes, so it lays out once. "fit" forces it.
-	p := proto.ScreenParams{AgentRef: proto.AgentRef{Agent: id}, Force: m.fitOnce}
-	if m.width >= 100 {
+	m.watching = want
+	if a != nil && a.ID != m.screenFor {
+		m.screen = proto.ScreenResult{}
+	}
+	p := proto.WatchParams{AgentRef: proto.AgentRef{Agent: want}}
+	if m.width >= 100 && want != "" {
 		p.Width, p.Height = m.panelSize()
 	}
+	force := m.fitOnce
 	m.fitOnce = false
+	c := m.c
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		var res proto.ScreenResult
-		if err := c.Call(ctx, "agent.screen", p, &res); err != nil {
-			return screenMsg{id: id, gen: gen, err: err}
+		if force && p.Agent != "" {
+			_ = c.Call(ctx, "agent.screen", proto.ScreenParams{AgentRef: p.AgentRef, Width: p.Width, Height: p.Height, Force: true}, nil)
 		}
-		return screenMsg{id: id, gen: gen, sc: res}
+		if err := c.Call(ctx, "screen.watch", p, nil); err != nil {
+			return errMsg{err}
+		}
+		return nil
 	}
 }
-
-func (m *Model) fetchPreview() tea.Cmd { return m.fetchScreen() }
 
 // hasPane says whether there is a pane to show: live, at a shell, or dead but kept.
 func hasPane(a *proto.AgentView) bool {
@@ -259,51 +256,26 @@ func (m *Model) interactStart() tea.Cmd {
 	}
 	m.mode = modeInteract
 	m.lastFocused = a.ID
-	return tea.Batch(m.fetchScreen(), m.call("agent.ack", proto.AgentRef{Agent: a.ID}, nil, ""))
+	return tea.Batch(m.watch(), m.call("agent.ack", proto.AgentRef{Agent: a.ID}, nil, ""))
 }
 
-func interactTicker() tea.Cmd {
-	return tea.Tick(70*time.Millisecond, func(t time.Time) tea.Msg { return interactTick(t) })
-}
-
-// queueKey adds a keystroke and starts the sender if it is idle. Keys go
-// out one request at a time from a single goroutine, so they arrive in the
-// order they were typed; consecutive text is coalesced into one request.
-func (m *Model) queueKey(text, key string) tea.Cmd {
-	if n := len(m.keyQueue); n > 0 && key == "" && m.keyQueue[n-1].key == "" {
-		m.keyQueue[n-1].text += text
-	} else {
-		m.keyQueue = append(m.keyQueue, keyItem{text, key})
-	}
-	return m.flushKeys()
-}
-
-func (m *Model) flushKeys() tea.Cmd {
-	if m.sending || len(m.keyQueue) == 0 {
-		return nil
-	}
+// sendKey writes one keystroke to the agent without waiting for a reply.
+// It is a write to a local socket, done here so keys keep their order; the
+// echo comes back as the next pushed frame.
+func (m *Model) sendKey(text, key string) {
 	a := m.selected()
 	if a == nil {
-		m.keyQueue = nil
-		return nil
+		return
 	}
-	items := m.keyQueue
-	m.keyQueue = nil
-	m.sending = true
-	c, id := m.c, a.ID
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		for _, it := range items {
-			p := proto.KeysParams{AgentRef: proto.AgentRef{Agent: id}, Text: it.text}
-			if it.key != "" {
-				p.Keys = []string{it.key}
-			}
-			if err := c.Call(ctx, "agent.keys", p, nil); err != nil {
-				return keysSent{err}
-			}
-		}
-		return keysSent{}
+	p := proto.KeysParams{AgentRef: proto.AgentRef{Agent: a.ID}, Text: text}
+	if key != "" {
+		p.Keys = []string{key}
+	}
+	if m.send == nil {
+		return
+	}
+	if err := m.send(p); err != nil {
+		m.flash, m.flashAt = "error: "+err.Error(), time.Now()
 	}
 }
 
@@ -363,17 +335,24 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.input.SetWidth(max(10, m.width-6))
-		return m, nil
+		m.watching = "" // the panel changed shape; watch again at the new size
+		return m, m.watch()
 	case stateMsg:
 		m.state = proto.State(msg)
 		m.rebuild()
-		return m, m.fetchPreview()
+		return m, m.watch()
 	case eventMsg:
+		if msg.Type == "screen" && msg.Screen != nil {
+			if a := m.selected(); a != nil && a.ID == msg.Screen.Agent {
+				m.screen, m.screenFor = *msg.Screen, a.ID
+			}
+			return m, m.listen()
+		}
 		m.applyEvent(proto.Event(msg))
 		if msg.Type == "resync" {
 			return m, tea.Batch(m.reload(false), m.listen())
 		}
-		return m, m.listen()
+		return m, tea.Batch(m.listen(), m.watch())
 	case disconnect:
 		m.flash, m.flashAt = "supervisor connection lost; reconnecting", time.Now()
 		if m.redial == nil {
@@ -384,39 +363,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			c, err := redial()
 			return redialed{c, err}
 		}
-	case screenMsg:
-		m.inflight = false
-		if msg.gen == m.screenGen {
-			if a := m.selected(); a != nil && a.ID == msg.id {
-				if msg.err != nil {
-					m.screen, m.screenFor = proto.ScreenResult{Lines: []string{"(" + msg.err.Error() + ")"}}, msg.id
-				} else {
-					m.screen, m.screenFor = msg.sc, msg.id
-				}
-			}
-		}
-		if m.mode == modeInteract {
-			// The next frame starts when this one is in: ten a second on a LAN, fewer over a slow link.
-			return m, interactTicker()
-		}
-		return m, nil
-	case interactTick:
-		if m.mode != modeInteract {
-			return m, nil
-		}
-		return m, m.fetchScreen()
-	case keysSent:
-		m.sending = false
-		if msg.err != nil {
-			m.flash, m.flashAt = "error: "+msg.err.Error(), time.Now()
-		}
-		return m, tea.Batch(m.flushKeys(), m.fetchScreen())
 	case redialed:
 		if msg.err != nil {
 			m.flash, m.flashAt = "supervisor unreachable: "+msg.err.Error()+"; retrying", time.Now()
 			return m, tea.Tick(3*time.Second, func(time.Time) tea.Msg { return disconnect{} })
 		}
 		m.c = msg.c
+		m.send = func(p proto.KeysParams) error { return m.c.Notify("agent.keys", p) }
+		m.watching = ""
 		m.flash, m.flashAt = "reconnected", time.Now()
 		return m, tea.Batch(m.reload(false), m.listen())
 	case tea.MouseClickMsg:
@@ -430,11 +384,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.flash, m.flashAt = "error: "+msg.err.Error(), time.Now()
 		return m, nil
 	case tickMsg:
-		var cmd tea.Cmd
-		if time.Time(msg).Unix()%2 == 0 && m.mode != modeInteract {
-			cmd = m.fetchScreen()
-		}
-		return m, tea.Batch(tick(), cmd)
+		return m, tick()
 	case execMsg:
 		res := proto.FocusResult(msg)
 		if len(res.Argv) == 0 {
@@ -473,13 +423,12 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case modeInteract:
 		if k == leaveKey {
 			m.mode = modeNav
-			return m, m.fetchScreen()
-		}
-		text, key, ok := tmuxKey(msg)
-		if !ok {
 			return m, nil
 		}
-		return m, m.queueKey(text, key)
+		if text, key, ok := tmuxKey(msg); ok {
+			m.sendKey(text, key)
+		}
+		return m, nil
 	case modeHelp:
 		if k == "esc" || k == "q" || k == "?" {
 			m.mode = modeNav
@@ -499,7 +448,7 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.input, cmd = m.input.Update(msg)
 		m.filter = m.input.Value()
 		m.rebuild()
-		return m, cmd
+		return m, tea.Batch(cmd, m.watch())
 	case modePalette:
 		switch k {
 		case "esc":
@@ -523,7 +472,7 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 					m.flash, m.flashAt = a.Title+": "+why, time.Now()
 					return m, nil
 				}
-				return m, a.Run(m)
+				return m, tea.Batch(a.Run(m), m.watch())
 			}
 			return m, nil
 		}
@@ -571,7 +520,7 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m.flash, m.flashAt = a.Title+": "+why, time.Now()
 				return m, nil
 			}
-			return m, a.Run(m)
+			return m, tea.Batch(a.Run(m), m.watch())
 		}
 	}
 	return m, nil
@@ -651,19 +600,17 @@ func (m *Model) click(mo tea.Mouse) (tea.Model, tea.Cmd) {
 	if mo.Button != tea.MouseLeft {
 		return m, nil
 	}
-	if mo.X < m.listW {
+	listW := m.listWidth()
+	if mo.X < listW {
 		row := mo.Y - 1 + m.scroll()
 		if row >= 0 && row < len(m.rows) && m.rows[row].agent != nil {
 			m.cursor = row
 			m.afterMove()
-			if m.mode == modeInteract {
-				return m, m.fetchScreen()
-			}
-			return m, m.fetchScreen()
+			return m, m.watch()
 		}
 		return m, nil
 	}
-	if m.mode != modeInteract {
+	if m.mode != modeInteract && listW < m.width {
 		if a := m.selected(); a != nil && (a.Lifecycle == model.LifecycleLive || a.Lifecycle == model.LifecycleShell) {
 			return m, m.interactStart()
 		}
@@ -886,7 +833,6 @@ func (m *Model) afterMove() {
 		m.selectedID = a.ID
 		if a.ID != m.screenFor {
 			m.screen = proto.ScreenResult{}
-			m.screenGen++
 		}
 	}
 }
