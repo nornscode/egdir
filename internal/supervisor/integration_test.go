@@ -184,6 +184,27 @@ func TestLifecycleEndToEnd(t *testing.T) {
 	if g, _ := svc2.Agent(launched.ID); g.Lifecycle != model.LifecycleGone || g.Activity != model.ActivityUnknown {
 		t.Fatalf("after kill-window: %+v", g)
 	}
+	// A gone plain-shell window reopens as a shell, never as the default agent.
+	if _, err := srv.NewWindow(ctx, "main", "scratch", dir, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	svc2.Reconcile(ctx)
+	scratch, _ := svc2.Agent("main/scratch")
+	if scratch.Lifecycle != model.LifecycleShell {
+		t.Fatalf("scratch should be a shell, is %s (%s)", scratch.Lifecycle, scratch.Command)
+	}
+	if _, err := (tmux.ExecRunner{}).Run(ctx, srv.Argv("kill-window", "-t", scratch.WindowID)); err != nil {
+		t.Fatal(err)
+	}
+	svc2.Reconcile(ctx)
+	reopened, perr := svc2.Launch(ctx, proto.LaunchParams{Workspace: "main", Name: "scratch", Resume: true})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if reopened.Profile != "shell" || reopened.ID != scratch.ID {
+		t.Fatalf("reopened as %q (id %s vs %s)", reopened.Profile, reopened.ID, scratch.ID)
+	}
 	if perr := svc2.Forget(ctx, id); perr == nil || perr.Code != proto.ErrUnavailable {
 		t.Fatalf("forgetting a live agent must be refused: %v", perr)
 	}

@@ -1188,7 +1188,10 @@ func (m *Model) viewDetail(w, h int) string {
 		lc += dim.Render("  (pane kept after exit)")
 	}
 	if a.Lifecycle == model.LifecycleShell && a.Observation.At.IsZero() {
-		lc += dim.Render("  a terminal; i or click to use it")
+		lc += dim.Render("  a terminal; Enter or click to use it")
+	}
+	if a.Lifecycle == model.LifecycleGone {
+		lc += dim.Render("  the window closed; " + m.cfg.KeyFor("agent.resume") + " reopens it")
 	}
 	b.WriteString(ansi.Truncate(lc, w, "…") + "\n")
 	if a.Attention != model.AttentionNone {
@@ -1199,7 +1202,10 @@ func (m *Model) viewDetail(w, h int) string {
 	}
 	b.WriteString(ansi.Truncate(dim.Render(" "+a.Dir), w, "…") + "\n")
 	used := strings.Count(b.String(), "\n")
-	if m.showPreview && h-used > 2 {
+	if a.Lifecycle == model.LifecycleGone {
+		b.WriteString(dim.Render(strings.Repeat("─", max(0, w))) + "\n")
+		b.WriteString(dim.Render(" no window to show. "+m.cfg.KeyFor("agent.resume")+" opens a new one here, the same way it ran before.") + "\n")
+	} else if m.showPreview && h-used > 2 {
 		b.WriteString(dim.Render(" "+strings.Repeat("─", max(0, w-2))) + "\n")
 		used++
 		avail := h - used

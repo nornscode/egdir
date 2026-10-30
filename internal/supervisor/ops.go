@@ -305,14 +305,6 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 	if strings.ContainsAny(p.Name, " :./") {
 		return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: "a name is a tmux window name: no spaces, ':', '.', or '/'"}
 	}
-	profileName := p.Profile
-	if profileName == "" {
-		profileName = s.cfg.Defaults.Profile
-	}
-	profile, ok := s.cfg.Profiles[profileName]
-	if !ok {
-		return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("no profile %q; profiles: %s", profileName, strings.Join(s.cfg.ProfileNames(), ", "))}
-	}
 	s.mu.Lock()
 	w, perr := s.workspace(p.Workspace)
 	if perr != nil {
@@ -324,6 +316,27 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 		if a.WorkspaceID == w.ID && a.Name == p.Name {
 			existing = a
 		}
+	}
+	// Which profile: the one asked for; else what this window ran before (a plain
+	// shell window reopens as a shell, not as the default agent); else the default.
+	profileName := p.Profile
+	if profileName == "" && existing != nil {
+		switch {
+		case existing.Profile != "":
+			profileName = existing.Profile
+		case existing.Command == "" || model.Shells[existing.Command]:
+			if _, ok := s.cfg.Profiles["shell"]; ok {
+				profileName = "shell"
+			}
+		}
+	}
+	if profileName == "" {
+		profileName = s.cfg.Defaults.Profile
+	}
+	profile, ok := s.cfg.Profiles[profileName]
+	if !ok {
+		s.mu.Unlock()
+		return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("no profile %q; profiles: %s", profileName, strings.Join(s.cfg.ProfileNames(), ", "))}
 	}
 	if existing != nil && existing.Lifecycle == model.LifecycleLive {
 		s.mu.Unlock()

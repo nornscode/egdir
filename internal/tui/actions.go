@@ -97,7 +97,7 @@ func (m *Model) actions() []Action {
 		}},
 		{"agent.send", "Send a line to the agent", needsPane, func(m *Model) tea.Cmd { return m.openPrompt(promptSend) }},
 		{"agent.launch", "Launch an agent in a project", always, func(m *Model) tea.Cmd { return m.openPrompt(promptLaunch) }},
-		{"agent.resume", "Resume agent (continue its last session)", func(m *Model) (bool, string) {
+		{"agent.resume", "Resume: reopen the window as it ran before (an agent continues its last session)", func(m *Model) (bool, string) {
 			a := m.selected()
 			if a == nil {
 				return false, "no agent selected"
