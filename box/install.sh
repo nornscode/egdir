@@ -47,7 +47,24 @@ fi
 # tmux and Claude settings
 cp "$ROOT/box/tmux.conf" ~/.tmux.conf
 tmux source-file ~/.tmux.conf 2>/dev/null || true
-[ -e ~/.claude/settings.json ] || cp "$ROOT/box/claude/settings.json" ~/.claude/settings.json
+# First install copies the whole file; afterwards only egdir's hooks are kept current, the rest is yours.
+if [ -e ~/.claude/settings.json ]; then
+  python3 - "$ROOT/box/claude/settings.json" ~/.claude/settings.json <<'PY'
+import json, sys
+shipped, path = sys.argv[1:]
+hooks = json.load(open(shipped))["hooks"]
+try:
+    settings = json.load(open(path))
+except ValueError:
+    sys.exit(f"{path} is not valid JSON; egdir's hooks were not added")
+merged = {**settings, "hooks": {**settings.get("hooks", {}), **hooks}}
+if merged != settings:
+    json.dump(merged, open(path, "w"), indent=2)
+    open(path, "a").write("\n")
+PY
+else
+  cp "$ROOT/box/claude/settings.json" ~/.claude/settings.json
+fi
 
 # A tmux server that outlives every login. Enable, start if stopped, never restart.
 cp "$ROOT/box/egdir-tmux.service" ~/.config/systemd/user/
