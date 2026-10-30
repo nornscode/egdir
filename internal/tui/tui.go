@@ -80,8 +80,9 @@ type Model struct {
 
 	screen    proto.ScreenResult // the selected agent's pane, rendered by tmux
 	screenFor string
-	screenGen int // ignore screen fetches started before the last change
-	listW     int // width of the list column at last render
+	screenGen int  // ignore screen fetches started before the selection changed
+	inflight  bool // one screen fetch at a time; the next starts when it returns
+	listW     int  // width of the list column at last render
 
 	keyQueue []keyItem // keystrokes not yet sent, in order
 	sending  bool      // one sender at a time keeps them in order
@@ -203,10 +204,10 @@ func (m *Model) listen() tea.Cmd {
 // what you see is what the agent has.
 func (m *Model) fetchScreen() tea.Cmd {
 	a := m.selected()
-	if a == nil || a.Lifecycle != model.LifecycleLive || (!m.showPreview && m.mode != modeInteract) {
+	if a == nil || a.Lifecycle != model.LifecycleLive || (!m.showPreview && m.mode != modeInteract) || m.inflight {
 		return nil
 	}
-	m.screenGen++
+	m.inflight = true
 	c, id, gen := m.c, a.ID, m.screenGen
 	p := proto.ScreenParams{AgentRef: proto.AgentRef{Agent: id}}
 	if m.mode == modeInteract {
@@ -250,11 +251,11 @@ func (m *Model) interactStart() tea.Cmd {
 	}
 	m.mode = modeInteract
 	m.lastFocused = a.ID
-	return tea.Batch(m.fetchScreen(), m.call("agent.ack", proto.AgentRef{Agent: a.ID}, nil, ""), interactTicker())
+	return tea.Batch(m.fetchScreen(), m.call("agent.ack", proto.AgentRef{Agent: a.ID}, nil, ""))
 }
 
 func interactTicker() tea.Cmd {
-	return tea.Tick(90*time.Millisecond, func(t time.Time) tea.Msg { return interactTick(t) })
+	return tea.Tick(70*time.Millisecond, func(t time.Time) tea.Msg { return interactTick(t) })
 }
 
 // queueKey adds a keystroke and starts the sender if it is idle. Keys go
@@ -376,22 +377,26 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return redialed{c, err}
 		}
 	case screenMsg:
-		if msg.gen != m.screenGen {
-			return m, nil
-		}
-		if a := m.selected(); a != nil && a.ID == msg.id {
-			if msg.err != nil {
-				m.screen, m.screenFor = proto.ScreenResult{Lines: []string{"(" + msg.err.Error() + ")"}}, msg.id
-			} else {
-				m.screen, m.screenFor = msg.sc, msg.id
+		m.inflight = false
+		if msg.gen == m.screenGen {
+			if a := m.selected(); a != nil && a.ID == msg.id {
+				if msg.err != nil {
+					m.screen, m.screenFor = proto.ScreenResult{Lines: []string{"(" + msg.err.Error() + ")"}}, msg.id
+				} else {
+					m.screen, m.screenFor = msg.sc, msg.id
+				}
 			}
+		}
+		if m.mode == modeInteract {
+			// The next frame starts when this one is in: ten a second on a LAN, fewer over a slow link.
+			return m, interactTicker()
 		}
 		return m, nil
 	case interactTick:
 		if m.mode != modeInteract {
 			return m, nil
 		}
-		return m, tea.Batch(m.fetchScreen(), interactTicker())
+		return m, m.fetchScreen()
 	case keysSent:
 		m.sending = false
 		if msg.err != nil {
@@ -460,7 +465,6 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case modeInteract:
 		if k == leaveKey {
 			m.mode = modeNav
-			m.screenGen++
 			return m, m.fetchScreen()
 		}
 		text, key, ok := tmuxKey(msg)
