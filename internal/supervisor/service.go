@@ -40,6 +40,8 @@ type Service struct {
 	unreachable map[string]bool // workspace id -> its tmux server could not be read
 	now         func() time.Time
 	skipCmd     string // pane command that is this program (the TUI's own window)
+	sockOnce    sync.Once
+	sockPath    string
 }
 
 func New(cfg config.Config, st *store.Store, logger *log.Logger) *Service {
