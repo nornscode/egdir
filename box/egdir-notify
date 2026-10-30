@@ -47,8 +47,11 @@ def env_file():
 def window_name():
     if os.environ.get("EGDIR_WINDOW"):
         return os.environ["EGDIR_WINDOW"]
+    # The pane the agent runs in, not the session's active window, which is what tmux
+    # answers for without a target when no client is attached.
+    target = ["-t", os.environ["TMUX_PANE"]] if os.environ.get("TMUX_PANE") else []
     try:
-        return subprocess.run(["tmux", "display-message", "-p", "#W"], capture_output=True, text=True,
+        return subprocess.run(["tmux", "display-message", "-p", *target, "#W"], capture_output=True, text=True,
                               timeout=3).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ""
