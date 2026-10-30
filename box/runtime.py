@@ -657,7 +657,7 @@ def need_window(record, wname):
 def tail(record, wname, lines):
     target = need_window(record, wname)
     text = output("docker", "exec", record["container"], "tmux", "capture-pane", "-p", "-t", target, "-S", f"-{lines}")
-    print(text.rstrip("\n"))
+    print("\n".join(text.rstrip("\n").splitlines()[-lines:]))
 
 
 def send(record, wname, text):

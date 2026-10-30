@@ -17,8 +17,8 @@ REMOTE = str(REPO / "bin/egdir-remote")
 HOST = os.environ.get("EGDIR_HOST")
 IN_TMUX = bool(os.environ.get("TMUX"))
 HELP = [
-    "j/k move   Enter/a attach   t tunnel   l logs   i inspect",
-    "s start    x stop   d destroy   c claude   n new   r refresh   q quit",
+    "j/k move   Enter/a attach   w read window   m message window   t tunnel   l logs",
+    "i inspect  s start   x stop   d destroy   c claude   n new   r refresh   q quit",
 ]
 
 
@@ -190,6 +190,37 @@ class UI:
                background=True)
         self.message = f"tunnel for {row['name']} opened in a window; ports from {port}"
 
+    def pick_window(self, title):
+        """Choose a tmux window inside the current workspace; None when there is none or on q."""
+        row = self.current
+        if not row:
+            return None, None
+        result = remote("windows", row["name"])
+        names = [w["name"] for w in json.loads(result.stdout or "[]")] if not result.returncode else []
+        if not names:
+            self.message = f"no windows in {row['name']}; is it running?"
+            return row, None
+        return row, self.choose(f"{title}: which window of {row['name']}?", names)
+
+    def read(self):
+        row, wname = self.pick_window("read")
+        if wname:
+            result = remote("tail", row["name"], wname, "200")
+            self.view(f"{row['name']}:{wname}", result.stdout if not result.returncode else result.stderr)
+
+    def message_window(self):
+        row, wname = self.pick_window("message")
+        if not wname:
+            return
+        text = self.prompt(f"type into {row['name']}:{wname}")
+        if not text:
+            return
+        result = remote("send", row["name"], wname, text)
+        if result.returncode:
+            self.message = result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "send failed"
+            return
+        self.message = f"sent to {row['name']}:{wname}; w reads the reply"
+
     def logs(self):
         row = self.current
         if not row:
@@ -245,6 +276,7 @@ class UI:
     def run(self):
         actions = {ord("a"): self.attach, 10: self.attach, 13: self.attach, curses.KEY_ENTER: self.attach,
                    ord("t"): self.tunnel, ord("l"): self.logs, ord("i"): self.inspect, ord("d"): self.destroy,
+                   ord("w"): self.read, ord("m"): self.message_window,
                    ord("c"): self.claude, ord("n"): self.create, ord("r"): self.refresh,
                    ord("s"): lambda: self.current and self.act("start", "start", self.current["name"]),
                    ord("x"): lambda: self.current and self.act("stop", "stop", self.current["name"]),

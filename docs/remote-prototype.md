@@ -59,7 +59,9 @@ bind e display-popup -E -w 90% -h 85% -e EGDIR_HOST=user@host "/path/to/egdir/bi
 tmux session; the popup closes), `t` opens a tunnel window, `l` shows a
 component's or the database's log, `i` inspects, `s`/`x` start and stop,
 `n` creates from a recipe, `d` destroys after you type the name, `c` adds a
-Claude window, `q` quits. Normal keys pass through to whatever you attach
+Claude window, `w` reads a window inside the workspace, `m` types a line
+into one (give Claude a task, or answer its prompt, without attaching),
+`q` quits. Normal keys pass through to whatever you attach
 to; the picker only exists while the popup is open.
 
 ## Recipes
