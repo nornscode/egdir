@@ -1206,7 +1206,9 @@ func (m *Model) viewDetail(w, h int) string {
 		b.WriteString(dim.Render(strings.Repeat("─", max(0, w))) + "\n")
 		b.WriteString(dim.Render(" no window to show. "+m.cfg.KeyFor("agent.resume")+" opens a new one here, the same way it ran before.") + "\n")
 	} else if m.showPreview && h-used > 2 {
-		b.WriteString(dim.Render(" "+strings.Repeat("─", max(0, w-2))) + "\n")
+		// A labelled rule in the header colour: above it is what eg knows, below it the pane itself.
+		label := " " + a.Target + " "
+		b.WriteString(headerSt.Render("━━"+label+strings.Repeat("━", max(0, w-2-ansi.StringWidth(label)))) + "\n")
 		used++
 		avail := h - used
 		lines := m.screen.Lines
