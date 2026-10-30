@@ -61,7 +61,10 @@ component's or the database's log, `i` inspects, `s`/`x` start and stop,
 `n` creates from a recipe, `d` destroys after you type the name, `c` adds a
 Claude window, `w` reads a window inside the workspace, `m` types a line
 into one (give Claude a task, or answer its prompt, without attaching),
-`q` quits. Normal keys pass through to whatever you attach
+`q` quits. `p` (or `:`) opens the command palette: type a few letters of
+any action on any workspace or window, such as `mes norns cla` for
+"message norns-dev:claude", and Enter runs it. `egdir-ui --palette` starts
+there, which suits a second tmux binding such as `prefix C-p`. Normal keys pass through to whatever you attach
 to; the picker only exists while the popup is open.
 
 ## Recipes

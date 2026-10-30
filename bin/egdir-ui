@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Keyboard picker over egdir-remote, meant for a tmux popup.
+"""Keyboard picker and command palette over egdir-remote, meant for a tmux popup.
 
-Lists workspaces; one key per action. Attach, tunnel, and create open tmux
-windows in the surrounding session so the real sessions stay real.
+Lists workspaces; one key per action. `p` (or `egdir-ui --palette`) opens a
+palette: type to filter every action on every workspace and window, Enter
+runs it. Attach, tunnel, and create open tmux windows in the surrounding
+session so the real sessions stay real.
 """
 import curses
 import json
@@ -17,8 +19,8 @@ REMOTE = str(REPO / "bin/egdir-remote")
 HOST = os.environ.get("EGDIR_HOST")
 IN_TMUX = bool(os.environ.get("TMUX"))
 HELP = [
-    "j/k move   Enter/a attach   w read window   m message window   t tunnel   l logs",
-    "i inspect  s start   x stop   d destroy   c claude   n new   r refresh   q quit",
+    "j/k move   Enter/a attach   p palette   w read window   m message window   t tunnel",
+    "l logs  i inspect  s start  x stop  d destroy  c claude  n new  r refresh  q quit",
 ]
 
 
@@ -202,14 +204,14 @@ class UI:
             return row, None
         return row, self.choose(f"{title}: which window of {row['name']}?", names)
 
-    def read(self):
-        row, wname = self.pick_window("read")
+    def read(self, wname=None):
+        row, wname = (self.current, wname) if wname else self.pick_window("read")
         if wname:
             result = remote("tail", row["name"], wname, "200")
             self.view(f"{row['name']}:{wname}", result.stdout if not result.returncode else result.stderr)
 
-    def message_window(self):
-        row, wname = self.pick_window("message")
+    def message_window(self, wname=None):
+        row, wname = (self.current, wname) if wname else self.pick_window("message")
         if not wname:
             return
         text = self.prompt(f"type into {row['name']}:{wname}")
@@ -273,10 +275,96 @@ class UI:
         window("create:" + name, command + "; echo; read -n1 -p 'any key to close'")
         self.message = f"creating {name} in a window; press r to refresh"
 
-    def run(self):
+    # Palette
+
+    def commands(self):
+        """Every action on every workspace and window, as (label, callable)."""
+        items = [("new workspace", self.create), ("refresh", self.refresh),
+                 ("help", lambda: self.view("help", "\n".join(HELP)))]
+        for n, row in enumerate(self.rows):
+            name = row["name"]
+
+            def on(method, index=n, *args):
+                def go():
+                    self.index = index
+                    method(*args)
+                return go
+            items.append((f"attach {name}", on(self.attach)))
+            items.append((f"tunnel {name}", on(self.tunnel)))
+            items.append((f"inspect {name}", on(self.inspect)))
+            items.append((f"claude {name}", on(self.claude)))
+            items.append((f"{'stop' if row['state'] == 'ready' else 'start'} {name}",
+                          on(lambda index=n: self.act("stop" if self.rows[index]["state"] == "ready" else "start",
+                                                      "stop" if self.rows[index]["state"] == "ready" else "start",
+                                                      self.rows[index]["name"]))))
+            items.append((f"destroy {name}", on(self.destroy)))
+            for target in list(row.get("components", {})) + ["db"]:
+                items.append((f"logs {name} {target}", on(lambda index=n, t=target: self.logs_of(index, t))))
+            for wname in row.get("sessions") or []:
+                items.append((f"read {name}:{wname}", on(self.read, n, wname)))
+                items.append((f"message {name}:{wname}", on(self.message_window, n, wname)))
+        return items
+
+    def logs_of(self, index, target):
+        row = self.rows[index]
+        result = remote("logs", row["name"], target, "--tail", "500")
+        self.view(f"{row['name']} {target}", result.stdout if not result.returncode else result.stderr)
+
+    @staticmethod
+    def matches(query, label):
+        """Every word of the query is a substring of the label; ranked by where the first word lands."""
+        words = query.lower().split()
+        low = label.lower()
+        if not all(w in low for w in words):
+            return None
+        return low.find(words[0]) if words else 0
+
+    def palette(self):
+        items = self.commands()
+        query, index = "", 0
+        curses.curs_set(1)
+        try:
+            while True:
+                ranked = sorted((self.matches(query, label), i, label, go) for i, (label, go) in enumerate(items)
+                                if self.matches(query, label) is not None)
+                shown = [(label, go) for _, _, label, go in ranked]
+                index = min(index, max(0, len(shown) - 1))
+                self.screen.erase()
+                height, width = self.screen.getmaxyx()
+                self.screen.addnstr(0, 0, f" > {query}", width - 1, curses.A_BOLD)
+                for n, (label, _) in enumerate(shown[: height - 3]):
+                    self.screen.addnstr(2 + n, 1, label.ljust(width - 2), width - 2, curses.A_REVERSE if n == index else 0)
+                if not shown:
+                    self.screen.addnstr(2, 1, "no match", width - 2, curses.A_DIM)
+                self.status("type to filter   Up/Down or C-n/C-p move   Enter run   Esc back")
+                self.screen.move(0, min(3 + len(query), width - 1))
+                key = self.screen.getch()
+                if key == 27:
+                    return False
+                if key in (curses.KEY_DOWN, 14):
+                    index = min(index + 1, max(0, len(shown) - 1))
+                elif key in (curses.KEY_UP, 16):
+                    index = max(index - 1, 0)
+                elif key in (10, 13, curses.KEY_ENTER):
+                    if shown:
+                        curses.curs_set(0)
+                        shown[index][1]()
+                        return True
+                elif key in (curses.KEY_BACKSPACE, 127, 8):
+                    query = query[:-1]
+                elif key == 21:  # C-u
+                    query = ""
+                elif 32 <= key < 127:
+                    query += chr(key)
+        finally:
+            curses.curs_set(0)
+
+    def run(self, start_in_palette=False):
+        if start_in_palette and not self.palette():
+            return
         actions = {ord("a"): self.attach, 10: self.attach, 13: self.attach, curses.KEY_ENTER: self.attach,
                    ord("t"): self.tunnel, ord("l"): self.logs, ord("i"): self.inspect, ord("d"): self.destroy,
-                   ord("w"): self.read, ord("m"): self.message_window,
+                   ord("w"): self.read, ord("m"): self.message_window, ord("p"): self.palette, ord(":"): self.palette,
                    ord("c"): self.claude, ord("n"): self.create, ord("r"): self.refresh,
                    ord("s"): lambda: self.current and self.act("start", "start", self.current["name"]),
                    ord("x"): lambda: self.current and self.act("stop", "stop", self.current["name"]),
@@ -297,7 +385,7 @@ class UI:
 def main():
     if not HOST:
         sys.exit("set EGDIR_HOST=user@host")
-    curses.wrapper(lambda screen: UI(screen).run())
+    curses.wrapper(lambda screen: UI(screen).run(start_in_palette="--palette" in sys.argv[1:]))
 
 
 if __name__ == "__main__":

@@ -17,3 +17,4 @@ egdir-port() { ssh -N -L "${2:-$1}:localhost:$1" "$EGDIR_HOST"; }
 #   bind-key g new-window -n egdir "mosh egdir -- tmux -u new -A -s main"
 # Laptop tmux: prefix-e opens the workspace picker in a popup (bin/egdir-ui).
 #   bind e display-popup -E -w 90% -h 85% -e EGDIR_HOST=user@host "/path/to/egdir/bin/egdir-ui"
+#   bind C-p display-popup -E -w 70% -h 60% -e EGDIR_HOST=user@host "/path/to/egdir/bin/egdir-ui --palette"

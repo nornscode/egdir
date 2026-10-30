@@ -11,6 +11,8 @@ browser isolation, stable ingress, and Norns binding remain planned.
 
 ## Direction
 
+The product target is in [direction.md](direction.md).
+
 Make the existing tmux workflow reach isolated development environments
 on other machines. The complete daily interface lives in the terminal:
 create a workspace, inspect it, attach to its real agent or shell session,

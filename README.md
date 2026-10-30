@@ -6,6 +6,7 @@ Any Linux machine that stays on, reached over plain ssh and mosh: the one at hom
 
 ## Next: managed workspaces
 
+The [direction](docs/direction.md) is the terminal-first HumanLayer.
 The [workspace plan](docs/workspaces.md) extends the tmux workflow to
 isolated remote environments. Two pieces exist.
 
