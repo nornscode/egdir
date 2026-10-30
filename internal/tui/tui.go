@@ -235,7 +235,7 @@ func hasPane(a *proto.AgentView) bool {
 // panelSize is the pane area of the right panel in interact mode.
 func (m *Model) panelSize() (int, int) {
 	w := m.width - m.listWidth() - 1
-	h := m.height - 3 // header, panel title, footer
+	h := m.listHeight() - 1 // the panel's title row
 	return max(10, w), max(3, h)
 }
 
@@ -919,7 +919,8 @@ func (m *Model) nextAttention() {
 	}
 }
 
-func (m *Model) listHeight() int { return max(1, m.height-4) }
+// listHeight is the body: everything between the header row and the footer row.
+func (m *Model) listHeight() int { return max(1, m.height-2) }
 
 // Rendering.
 
