@@ -147,12 +147,16 @@ By default no credentials are copied; log in with `/login` in the window.
 is not synchronised, so separate logins are preferable for long-lived use.
 No permissions are bypassed inside the workspace.
 
-Every window inside a workspace can be read and typed into without
+`claude NAME` also installs egdir's hook, so the window reports a state:
+`working`, `waiting` (it asked something), `idle`, `done`; `shell` means no
+agent runs there. The picker shows it on the row, in yellow when an agent
+is waiting. The image needs python3 for the hook; the Norns image has it
+after a rebuild. Every window inside a workspace can be read and typed into without
 attaching, the same way `egdir tail` and `egdir send` drive session `main`
 on an installed box:
 
 ```bash
-bin/egdir-remote windows norns-dev                      # JSON: name, path, last activity, bell
+bin/egdir-remote windows norns-dev                      # JSON: name, state, path, last activity, bell
 bin/egdir-remote tail norns-dev claude 60               # what the claude window shows
 bin/egdir-remote send norns-dev claude fix the failing setup test
 bin/egdir-remote send norns-dev claude y                # answer a prompt

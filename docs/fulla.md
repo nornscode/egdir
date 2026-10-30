@@ -13,10 +13,10 @@ Fulla is the only thing outside the box that knows about it. One piece exists, o
 `POST /egdir/hook`, bearer `EGDIR_NOTIFY_SECRET` (a Fly secret on `fulla`), from `box/egdir-notify` on Claude Code `Notification` and `Stop`:
 
 ```json
-{"host":"egdir","window":"norns","at":"2026-10-27T18:02:11Z","event":"Notification","session_id":"…","cwd":"/home/anson/projects/norns","message":"Claude needs your permission to…","title":null}
+{"host":"egdir","window":"norns","at":"2026-10-27T18:02:11Z","event":"Notification","session_id":"…","cwd":"/home/anson/projects/norns","message":"Claude needs your permission to…","title":null,"notification_type":"permission_prompt","state":"waiting"}
 ```
 
-Forward to Telegram as one line (window, event, message). `server.py` routes by path; this is one more branch beside `/telegram`. A `Notification` that is a question is the moment to park on `ask_human` and answer it with `egdir_tmux_send` when the owner replies; try Claude Code remote control first.
+`state` is the window's state after the event: `working`, `waiting`, `idle`, or `done`; the hook also records it locally for `egdir status`, on more events than it forwards. Forward to Telegram as one line (window, event, message). `server.py` routes by path; this is one more branch beside `/telegram`. A `Notification` that is a question is the moment to park on `ask_human` and answer it with `egdir_tmux_send` when the owner replies; try Claude Code remote control first.
 
 ## Tool guides (PR to fulla)
 

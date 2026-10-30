@@ -19,7 +19,8 @@ import uuid
 REPO = Path(__file__).resolve().parents[1]
 REMOTE_ROOT = ".local/share/egdir-prototype"
 RUNTIME = f"python3 ~/{REMOTE_ROOT}/box/runtime.py "
-INSTALL_FILES = ["box/runtime.py", "box/workspace.py", "runtime", "examples/workspace-smoke", "tests/host_smoke.py"]
+INSTALL_FILES = ["box/runtime.py", "box/workspace.py", "box/egdir-notify", "box/claude", "runtime", "examples/workspace-smoke",
+                 "tests/host_smoke.py"]
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument("--host", default=os.environ.get("EGDIR_HOST"), help="user@host (or EGDIR_HOST)")

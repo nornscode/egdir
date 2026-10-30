@@ -163,6 +163,18 @@ class StateTests(unittest.TestCase):
         out = subprocess.check_output([cli, "workspace", "list", "--json"], env=env, text=True)
         self.assertEqual(out.strip(), "['list', '--json']")
 
+    def test_window_state_and_hook_merging(self):
+        self.assertEqual(r.window_state("bash", "working"), "shell")
+        self.assertEqual(r.window_state("claude", "waiting"), "waiting")
+        self.assertEqual(r.window_state("claude", None), "-")
+        hooks = {"Stop": [{"hooks": [{"type": "command", "command": "egdir-notify"}]}]}
+        merged = r.merge_hooks({"theme": "dark", "hooks": {"PreToolUse": [{"hooks": []}]}}, hooks)
+        self.assertEqual(merged["theme"], "dark")
+        self.assertEqual(set(merged["hooks"]), {"PreToolUse", "Stop"})
+        self.assertEqual(r.merge_hooks({}, hooks)["hooks"], hooks)
+        shipped = json.loads((Path(__file__).parents[1] / "box/claude/settings.json").read_text())["hooks"]
+        self.assertEqual(set(shipped), {"SessionStart", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop", "SessionEnd"})
+
 
 if __name__ == "__main__":
     unittest.main()

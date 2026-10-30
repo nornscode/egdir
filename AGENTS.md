@@ -11,7 +11,8 @@ egdir is one Linux box that hosts coding agents. It is tmux plus conventions. If
 ## The CLI
 
 ```
-egdir status                       windows: name, dir, idle time, bell, last hook event
+egdir status                       windows: name, state, dir, idle time, bell, last hook event
+                                   state: working, waiting (asked something), idle, done; shell when no agent runs
 egdir tail <window> [lines]        what a window shows now
 egdir send <window> <text...>      type into a window and press Enter
                                    <window> may be <workspace>:<window> inside a managed workspace
@@ -56,7 +57,7 @@ before running it.
 
 ## Talking to another agent on the box
 
-Read before you write: `egdir tail <window>` first, then `egdir send`. A Claude Code session accepts one line at a time; multi-line input goes in as separate sends or a file. Answering a permission or question prompt is a send with the answer text, or just `y`. If the window shows a shell prompt instead of Claude, the session ended; `egdir resume <name>`.
+Look at the state first: `waiting` means the agent asked something and `egdir tail` shows the question; `working` means a turn is running and a send queues behind it; `idle` means it is ready for a prompt. Read before you write: `egdir tail <window>` first, then `egdir send`. A Claude Code session accepts one line at a time; multi-line input goes in as separate sends or a file. Answering a permission or question prompt is a send with the answer text, or just `y`. If the window shows a shell prompt instead of Claude, the session ended; `egdir resume <name>`.
 
 ## Changing egdir itself
 

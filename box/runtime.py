@@ -561,7 +561,8 @@ def status(record):
     running = bool(data["runtime"] and data["runtime"].get("Running"))
     data["databases"] = {"container": record["db"], "private": True, "names": manifest(record)["databases"],
                          "ready": db_ready(record)}
-    present = windows(record) if running else []
+    rows = window_rows(record) if running else []
+    present = [row["name"] for row in rows]
     data["components"] = {}
     for cname, component in components(record).items():
         address = host_address(record, cname) if running else None
@@ -570,6 +571,7 @@ def status(record):
             "ready": component_ready(record, cname) if address else False,
             "window": cname in present, "source": (record.get("sources") or {}).get(cname)}
     data["sessions"] = present
+    data["windows"] = {row["name"]: row["state"] for row in rows}
     return data
 
 
@@ -623,16 +625,45 @@ def inbox(record):
     print(output("docker", "exec", "-u", "workspace", record["container"], "ls", "-la", HOME + "/inbox"))
 
 
+SHELLS = {"bash", "zsh", "sh", "fish", "dash", "ash"}
+
+
+def window_state(command, recorded):
+    """A window's state: what the agent's hooks last said, unless no agent runs in the pane."""
+    if command in SHELLS:
+        return "shell"
+    return recorded or "-"
+
+
+def recorded_events(record):
+    """The hook's event files inside the workspace, by window name."""
+    result = subprocess.run(["docker", "exec", "-u", "workspace", record["container"], "sh", "-c",
+                             "grep -H '' " + HOME + "/.local/state/egdir/events/*.json 2>/dev/null"],
+                            capture_output=True, text=True)
+    events = {}
+    for line in result.stdout.splitlines():
+        path, _, body = line.partition(":")
+        try:
+            events[PurePosixPath(path).stem] = json.loads(body)
+        except ValueError:
+            continue
+    return events
+
+
 def window_rows(record):
-    """Windows of the workspace's tmux session with path, last activity and bell flag."""
+    """Windows of the workspace's tmux session with path, last activity, bell flag, and state."""
     # No control characters as separators: tmux replaces them in some locales.
     result = subprocess.run(["docker", "exec", record["container"], "tmux", "list-windows", "-t", "work", "-F",
-                             "#{window_activity}|#{window_bell_flag}|#{window_name}|#{pane_current_path}"],
+                             "#{window_activity}|#{window_bell_flag}|#{pane_current_command}|#{window_name}|#{pane_current_path}"],
                             capture_output=True, text=True)
     rows = []
+    events = recorded_events(record) if result.returncode == 0 and result.stdout else {}
     for line in result.stdout.splitlines() if result.returncode == 0 else []:
-        activity, bell, wname, path = line.split("|", 3)
-        rows.append({"name": wname, "path": path, "activity": int(activity), "bell": bell == "1"})
+        activity, bell, command, wname, path = line.split("|", 4)
+        event = events.get(wname) or {}
+        rows.append({"name": wname, "path": path, "activity": int(activity), "bell": bell == "1",
+                     "command": command, "state": window_state(command, event.get("state")),
+                     "event": event.get("event"), "message": event.get("message")})
     return rows
 
 
@@ -645,7 +676,8 @@ def status_rows():
         for row in window_rows(record):
             idle = now - row["activity"]
             age = f"{idle}s" if idle < 60 else f"{idle // 60}m" if idle < 3600 else f"{idle // 3600}h"
-            print(f"{record['name']}:{row['name']}\t{row['path']}\t{age}\t{'yes' if row['bell'] else '-'}\tworkspace {record['name']}")
+            last = f"{row['event']} {(row['message'] or '')[:60]}".strip() if row["event"] else f"workspace {record['name']}"
+            print(f"{record['name']}:{row['name']}\t{row['state']}\t{row['path']}\t{age}\t{'yes' if row['bell'] else '-'}\t{last}")
 
 
 def need_window(record, wname):
@@ -666,11 +698,37 @@ def send(record, wname, text):
     docker(record, "tmux", "send-keys", "-t", target, "Enter")
 
 
+def merge_hooks(existing, hooks):
+    """The hook settings egdir ships, added to a settings document without touching anything else."""
+    merged = dict(existing)
+    merged["hooks"] = {**existing.get("hooks", {}), **hooks}
+    return merged
+
+
+def install_hooks(record):
+    """egdir-notify and its hook settings inside the workspace, so its windows report a state."""
+    run("docker", "cp", str(ROOT / "box/egdir-notify"), record["container"] + ":" + HOME + "/.local/bin/egdir-notify")
+    hooks = json.loads((ROOT / "box/claude/settings.json").read_text())["hooks"]
+    result = subprocess.run(["docker", "exec", "-u", "workspace", record["container"], "cat", HOME + "/.claude/settings.json"],
+                            capture_output=True, text=True)
+    try:
+        existing = json.loads(result.stdout) if result.returncode == 0 and result.stdout.strip() else {}
+    except ValueError:
+        existing = {}
+    merged = json.dumps(merge_hooks(existing, hooks), indent=2) + "\n"
+    run("docker", "exec", "-i", "-u", "workspace", record["container"], "sh", "-c", "cat > " + HOME + "/.claude/settings.json",
+        input=merged)
+    if not quiet("docker", "exec", record["container"], "sh", "-c", "command -v python3"):
+        print("the image has no python3, so egdir-notify cannot run: window state stays '-' until the image is rebuilt",
+              file=sys.stderr)
+
+
 def claude(record, import_auth):
     binary = (Path.home() / ".local/bin/claude").resolve(strict=True)
     ensure_session(record)
     docker(record, "mkdir", "-p", HOME + "/.local/bin", HOME + "/.claude")
     run("docker", "cp", str(binary), record["container"] + ":" + HOME + "/.local/bin/claude")
+    install_hooks(record)
     if import_auth:
         run("docker", "cp", str(Path.home() / ".claude/.credentials.json"), record["container"] + ":" + HOME + "/.claude/.credentials.json")
     run("docker", "exec", "-u", "0", record["container"], "chown", "-R", "workspace:workspace", HOME + "/.local", HOME + "/.claude")

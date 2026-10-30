@@ -6,7 +6,7 @@ runtime](remote-prototype.md) implements create, inspect, attach, start,
 stop, destroy, logs, export, inbox, and SSH tunnels for recipe-described
 multi-component workspaces on a Linux host with Docker, and an installed
 box drives windows inside a workspace with `egdir tail`, `egdir send`, and
-`egdir status`. Service secrets, hook events from inside a workspace,
+`egdir status`, which shows each agent window's state from its hooks. Service secrets, hook events from inside a workspace,
 browser isolation, stable ingress, and Norns binding remain planned.
 
 ## Direction
@@ -85,10 +85,11 @@ The runtime adds no second control protocol. Where this stands:
    `egdir_exec` tool and the commands above; no new Fulla tools are needed
    for the first version. The runtime's install path becomes
    `~/.egdir/box/runtime.py` and `bin/egdir-remote` stays the laptop view.
-3. Next: hook events from inside a workspace. Give the inner Claude the
-   box's `settings.json` hooks with a notify script that posts
-   `workspace:window` as the window name, so a stopped session or a
-   question inside a workspace reaches Fulla like one in `main`.
+3. Done: window state. `egdir-notify` records working, waiting, idle, or
+   done from Claude Code's hooks; `egdir status`, `windows`, and the
+   picker show it, and `claude NAME` installs the same hook inside the
+   workspace (its image needs python3). Next: forward those events from
+   inside a workspace to Fulla as `workspace:window`.
 4. Later: per-component secrets injected from `~/.config/egdir/env` into
    the component env files, so Fulla herself (a Norns agent) can run as a
    component beside Norns; a Sleipnir worker inside a workspace; the

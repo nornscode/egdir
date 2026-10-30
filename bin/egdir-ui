@@ -85,16 +85,21 @@ class UI:
         self.screen.erase()
         height, width = self.screen.getmaxyx()
         self.screen.addnstr(0, 0, f" egdir workspaces  {HOST}", width - 1, curses.A_BOLD)
-        header = f" {'NAME':<14}{'STATE':<10}{'RECIPE':<12}{'READY':<7}COMPONENTS:PORT ON BOX  (t opens a tunnel)"
+        header = f" {'NAME':<14}{'STATE':<10}{'RECIPE':<12}{'READY':<7}COMPONENTS:PORT ON BOX  AGENT=STATE  (t tunnels, w reads, m messages)"
         self.screen.addnstr(2, 0, header, width - 1, curses.A_UNDERLINE)
         for n, row in enumerate(self.rows[: height - 7]):
             comps = row.get("components", {})
             ready = sum(1 for c in comps.values() if c.get("ready"))
             parts = " ".join(f"{name}{':' + c['box_address'].rsplit(':', 1)[-1] if c.get('box_address') else ''}"
                              for name, c in comps.items())
+            agents = " ".join(f"{w}={state}" for w, state in (row.get("windows") or {}).items()
+                              if state not in ("shell", "-") and w not in comps)
+            parts = f"{parts}  {agents}" if agents else parts
             line = f" {row['name']:<14}{row['state']:<10}{row['recipe']:<12}{ready}/{len(comps):<5} {parts}"
             attr = curses.A_REVERSE if n == self.index else curses.A_NORMAL
             color = {"ready": 1, "stopped": 2, "failed": 3, "creating": 2}.get(row["state"], 0)
+            if "waiting" in (row.get("windows") or {}).values():
+                color = 2  # an agent asked something
             self.screen.addnstr(3 + n, 0, line.ljust(width - 1), width - 1, attr | curses.color_pair(color))
         if not self.rows:
             self.screen.addnstr(3, 1, "no workspaces; press n to create one", width - 2)

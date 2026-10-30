@@ -99,8 +99,10 @@ runs inside a workspace container and the runtime reads its files, so
 ## Gaps to close, in order
 
 1. Install egdir on the workspace box so `fulla-host` is in the loop.
-2. Window state (working, waiting, idle, done, gone) from hooks, in
-   `egdir status` and the picker rows; the same hook inside workspaces.
+2. Done: window state (working, waiting, idle, done; shell when no
+   agent runs) from hooks, in `egdir status`, `windows`, and the picker
+   rows, with the same hook installed inside workspaces by `claude NAME`.
+   Still to do: forward events from inside a workspace to Fulla.
 3. Artifacts as a convention: research, plan, and review notes at a known
    path in the workspace, named in the agent's instructions, versioned,
    exported with the code.

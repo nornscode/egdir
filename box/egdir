@@ -15,7 +15,9 @@ One cloud dev box for agents: a tmux session '$SESSION' with one window per
 project under ~/projects, each running Claude Code.
 
 Commands:
-  status                        windows: name, dir, idle, bell, last hook event
+  status                        windows: name, state, dir, idle, bell, last hook event
+                                state is what the agent's hooks said: working, waiting, idle, done;
+                                shell when no agent runs in the pane
   tail <window> [lines]         what a window shows now (default 40 lines)
   send <window> <text...>       type into a window and press Enter
                                 <window> may be <workspace>:<window> for a managed workspace
@@ -52,17 +54,21 @@ cmd_status() {
     ls "$STATE"/workspaces/*.json >/dev/null 2>&1 || die "tmux session '$SESSION' is not running (systemctl --user start egdir-tmux)"
     echo "egdir: tmux session '$SESSION' is not running (systemctl --user start egdir-tmux)" >&2
   fi
-  printf '%-18s %-28s %-8s %-4s %s\n' WINDOW DIR IDLE BELL LAST
-  tmux list-windows -t "$SESSION" -F '#W|#{pane_current_path}|#{window_activity}|#{window_bell_flag}' 2>/dev/null | while IFS='|' read -r w dir act bell; do
-    local idle=$(( now - act )) last="-"
+  printf '%-18s %-8s %-28s %-8s %-4s %s\n' WINDOW STATE DIR IDLE BELL LAST
+  tmux list-windows -t "$SESSION" -F '#W|#{pane_current_path}|#{window_activity}|#{window_bell_flag}|#{pane_current_command}' 2>/dev/null | while IFS='|' read -r w dir act bell cmd; do
+    local idle=$(( now - act )) last="-" state="-"
     local age; if [ $idle -lt 60 ]; then age="${idle}s"; elif [ $idle -lt 3600 ]; then age="$((idle/60))m"; else age="$((idle/3600))h"; fi
-    [ -f "$STATE/events/$w.json" ] && last=$(jq -r '"\(.event) \(.message // "" | .[0:60])"' "$STATE/events/$w.json")
-    printf '%-18s %-28s %-8s %-4s %s\n' "$w" "${dir/#$HOME/~}" "$age" "$([ "$bell" = 1 ] && echo yes || echo -)" "$last"
+    if [ -f "$STATE/events/$w.json" ]; then
+      last=$(jq -r '"\(.event) \(.message // "" | .[0:60])"' "$STATE/events/$w.json")
+      state=$(jq -r '.state // "-"' "$STATE/events/$w.json")
+    fi
+    case "$cmd" in bash|zsh|sh|fish|dash|ash) state=shell ;; esac
+    printf '%-18s %-8s %-28s %-8s %-4s %s\n' "$w" "$state" "${dir/#$HOME/~}" "$age" "$([ "$bell" = 1 ] && echo yes || echo -)" "$last"
   done || true  # pipefail: no session is not an error here
   # Managed workspaces: one row per window inside each running workspace, as workspace:window.
   ls "$STATE"/workspaces/*.json >/dev/null 2>&1 || return 0
-  runtime status 2>/dev/null | while IFS=$'\t' read -r w dir age bell last; do
-    printf '%-18s %-28s %-8s %-4s %s\n' "$w" "$dir" "$age" "$bell" "$last"
+  runtime status 2>/dev/null | while IFS=$'\t' read -r w state dir age bell last; do
+    printf '%-18s %-8s %-28s %-8s %-4s %s\n' "$w" "$state" "$dir" "$age" "$bell" "$last"
   done
 }
 
