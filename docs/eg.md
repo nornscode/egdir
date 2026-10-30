@@ -77,12 +77,17 @@ session, and switches you to it. Two people in the same agent each return
 to their own overview; `main` itself never changes. When the TUI exits it
 puts your client back in its original session and removes the private one.
 
-A managed workspace runs its own tmux inside a container. For those, your
-private session gets one window running `docker exec -it CONTAINER tmux
-attach -t work:WINDOW`. The host tmux consumes its own prefix first, so
-`prefix g` still returns you; the container's prefix needs `prefix prefix`.
-From an ordinary terminal (no `$TMUX`) eg runs that `docker exec` in your
-terminal directly and binds `g` to detach inside the container's tmux.
+A managed workspace runs its own tmux inside a container, with the same
+one-current-window-per-session rule. For those, your private host session
+gets one window running `docker exec -it CONTAINER sh -c '...'`, which
+creates a private session inside the container grouped with `work`, selects
+the agent's window there, and attaches to it. Two people in one workspace
+therefore do not share a window inside the container either. The host tmux
+consumes its own prefix first, so `prefix g` still returns you and removes
+both the host wrapper and the inner session; the container's own prefix
+needs `prefix prefix`. From an ordinary terminal (no `$TMUX`) eg runs that
+`docker exec` in your terminal directly, where `prefix g` (bound inside) or
+`prefix d` detaches.
 
 From an ordinary terminal with a local agent, eg creates the grouped
 session, execs `tmux attach` to it in your terminal, and `prefix g` (or

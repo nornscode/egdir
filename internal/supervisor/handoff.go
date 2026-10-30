@@ -9,6 +9,7 @@ import (
 	"github.com/nornscode/egdir/internal/model"
 	"github.com/nornscode/egdir/internal/proto"
 	"github.com/nornscode/egdir/internal/store"
+	"github.com/nornscode/egdir/internal/tmux"
 )
 
 // The handoff puts a person in front of an agent's real pane and brings them
@@ -50,12 +51,12 @@ func (s *Service) Focus(ctx context.Context, p proto.FocusParams) (proto.FocusRe
 	s.mu.Unlock()
 
 	res := proto.FocusResult{Target: ws.Session + ":" + agent.Name}
-	containerArgv := []string{"docker", "exec", "-it", ws.Container, "tmux", "bind-key", "g", "detach-client", ";", "attach-session", "-t", "work:" + agent.Name}
 
 	if p.Client.TTY == "" {
 		// Ordinary terminal: the client execs tmux itself.
 		if ws.Kind == "managed" {
-			res.Argv = containerArgv
+			inner := s.viewerName(newID("v"))
+			res.Argv, res.Session = containerArgv(ws.Container, ws.Session, inner, agent.Name), "container:"+ws.Container+":"+inner
 			return res, nil
 		}
 		viewer := s.viewerName(newID("v"))
@@ -90,7 +91,8 @@ func (s *Service) Focus(ctx context.Context, p proto.FocusParams) (proto.FocusRe
 			_ = s.local.KillSession(ctx, rec.WrapperSession)
 		}
 		if !s.local.HasSession(ctx, wrapper) {
-			if _, err := s.local.NewSession(ctx, wrapper, ws.Name+"/"+agent.Name, "", quoteArgv(containerArgv)); err != nil {
+			argv := containerArgv(ws.Container, ws.Session, s.viewerName(key), agent.Name)
+			if _, err := s.local.NewSession(ctx, wrapper, ws.Name+"/"+agent.Name, "", quoteArgv(argv)); err != nil {
 				return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 			}
 		}
@@ -148,12 +150,9 @@ func (s *Service) Back(ctx context.Context, tty string) (proto.BackResult, *prot
 		}
 		return proto.BackResult{Action: "detached"}, nil
 	}
-	// Not somewhere eg put it: the least surprising thing is tmux's own "last window".
-	if _, err := s.local.Display(ctx, "", "#{client_tty}"); err != nil {
-		return proto.BackResult{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
-	}
+	// Not somewhere eg put it: the least surprising thing is tmux's own "last session".
 	if err := s.local.SwitchClientLast(ctx, tty); err != nil {
-		return proto.BackResult{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+		return proto.BackResult{}, &proto.Error{Code: proto.ErrUnavailable, Message: "this client is not inside an agent eg opened, and has no last session to return to"}
 	}
 	return proto.BackResult{Action: "last"}, nil
 }
@@ -198,11 +197,44 @@ func (s *Service) returnClient(ctx context.Context, rec *store.ClientRecord) err
 		}
 	}
 	if rec.WrapperSession != "" {
-		_ = s.local.KillSession(ctx, rec.WrapperSession)
+		s.killWrapper(ctx, rec.WrapperSession, ttyKey(rec.TTY))
 		rec.WrapperSession = ""
 	}
 	return nil
 }
+
+// killWrapper ends a host wrapper session and the viewer session it opened
+// inside the container.
+func (s *Service) killWrapper(ctx context.Context, wrapper, key string) {
+	_ = s.local.KillSession(ctx, wrapper)
+	s.mu.Lock()
+	var container string
+	for _, w := range s.workspaces {
+		if w.Kind == "managed" && strings.HasPrefix(wrapper, s.viewerName(key)+"-"+sanitize(w.Name)+"-") {
+			container = w.Container
+		}
+	}
+	s.mu.Unlock()
+	if container != "" {
+		_, _ = runner.Run(ctx, []string{"docker", "exec", container, "tmux", "kill-session", "-t", "=" + s.viewerName(key)})
+	}
+}
+
+// containerArgv attaches a person to one window of a container's tmux
+// through a private grouped session inside the container, so two viewers of
+// one workspace do not share a current window there either. g detaches, so
+// the inner prefix+g behaves like the host's when there is no host tmux.
+func containerArgv(container, session, inner, window string) []string {
+	script := strings.Join([]string{
+		"tmux new-session -d -t " + shq(session) + " -s " + shq(inner) + " 2>/dev/null",
+		"tmux select-window -t " + shq(inner+":"+window),
+		"tmux bind-key g detach-client",
+		"exec tmux attach-session -t " + shq("="+inner),
+	}, "; ")
+	return []string{"docker", "exec", "-it", container, "sh", "-c", script}
+}
+
+func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // Leave is called when the TUI exits inside tmux: the client goes back to the
 // session it started in and its private sessions are removed.
@@ -215,10 +247,11 @@ func (s *Service) Leave(ctx context.Context, tty string) *proto.Error {
 	if current != "" && (current == rec.ViewerSession || current == rec.WrapperSession) && rec.OriginSession != "" {
 		_ = s.local.SwitchClient(ctx, tty, rec.OriginSession)
 	}
-	for _, sess := range []string{rec.WrapperSession, rec.ViewerSession} {
-		if sess != "" {
-			_ = s.local.KillSession(ctx, sess)
-		}
+	if rec.WrapperSession != "" {
+		s.killWrapper(ctx, rec.WrapperSession, ttyKey(tty))
+	}
+	if rec.ViewerSession != "" {
+		_ = s.local.KillSession(ctx, rec.ViewerSession)
 	}
 	_ = s.store.DeleteClient(ctx, tty)
 	return nil
@@ -227,12 +260,22 @@ func (s *Service) Leave(ctx context.Context, tty string) *proto.Error {
 // Release removes a viewer session handed to an ordinary terminal once that
 // terminal's tmux client has returned.
 func (s *Service) Release(ctx context.Context, session string) *proto.Error {
+	if rest, ok := strings.CutPrefix(session, "container:"); ok {
+		container, inner, found := strings.Cut(rest, ":")
+		if !found || !strings.HasPrefix(inner, "eg-") {
+			return &proto.Error{Code: proto.ErrBadRequest, Message: "not a viewer session"}
+		}
+		_, _ = runner.Run(ctx, []string{"docker", "exec", container, "tmux", "kill-session", "-t", "=" + inner})
+		return nil
+	}
 	if !strings.HasPrefix(session, "eg-") {
 		return &proto.Error{Code: proto.ErrBadRequest, Message: "not a viewer session"}
 	}
 	_ = s.local.KillSession(ctx, session)
 	return nil
 }
+
+var runner tmux.Runner = tmux.ExecRunner{}
 
 // clientSession is the session the tmux client at tty is attached to.
 func (s *Service) clientSession(ctx context.Context, tty string) string {
