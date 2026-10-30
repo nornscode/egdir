@@ -1213,7 +1213,8 @@ func (m *Model) viewDetail(w, h int) string {
 			lines = lines[len(lines)-avail:]
 		}
 		for _, l := range lines {
-			b.WriteString(ansi.Truncate(" "+l+"\x1b[0m", w, "") + "\n")
+			// Same column as interact mode, so entering the pane does not shift it.
+			b.WriteString(ansi.Truncate(l+"\x1b[0m", w, "") + "\n")
 		}
 	}
 	out := strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
