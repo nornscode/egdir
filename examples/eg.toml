@@ -39,6 +39,7 @@ host = ""   # e.g. "amackera@10.0.0.143" or an ssh config Host
 "nav.page_down"        = ["ctrl+d", "pgdown"]
 "nav.page_up"          = ["ctrl+u", "pgup"]
 "agent.focus"          = ["enter", "l"]
+"agent.interact"       = ["i"]           # type into the agent in the right pane; ctrl+] leaves
 "agent.last"           = ["tab", "'"]
 "agent.next_attention" = ["n"]
 "agent.interrupt"      = ["x"]

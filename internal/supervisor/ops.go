@@ -237,6 +237,63 @@ func (s *Service) Peek(ctx context.Context, p proto.PeekParams) (string, *proto.
 	return out, nil
 }
 
+// Screen returns the agent's rendered pane for the TUI's interact mode.
+func (s *Service) Screen(ctx context.Context, p proto.ScreenParams) (proto.ScreenResult, *proto.Error) {
+	s.mu.Lock()
+	a, perr := s.resolve(p.Agent)
+	if perr != nil {
+		s.mu.Unlock()
+		return proto.ScreenResult{}, perr
+	}
+	server, pane, perr := s.liveTarget(a)
+	window := a.WindowID
+	s.mu.Unlock()
+	if perr != nil {
+		return proto.ScreenResult{}, perr
+	}
+	sc, err := server.CaptureScreen(ctx, pane)
+	if err != nil {
+		return proto.ScreenResult{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+	}
+	if p.Width > 0 && p.Height > 0 && sc.Clients == 0 && (sc.Width != p.Width || sc.Height != p.Height) {
+		if err := server.ResizeWindow(ctx, window, p.Width, p.Height); err == nil {
+			if again, err := server.CaptureScreen(ctx, pane); err == nil {
+				sc = again
+			}
+		}
+	}
+	return proto.ScreenResult{Lines: sc.Lines, CursorX: sc.CursorX, CursorY: sc.CursorY, Width: sc.Width, Height: sc.Height, InMode: sc.InMode, Clients: sc.Clients}, nil
+}
+
+// Keys forwards keystrokes to the agent's pane: literal text, then named keys.
+func (s *Service) Keys(ctx context.Context, p proto.KeysParams) *proto.Error {
+	if p.Text == "" && len(p.Keys) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	a, perr := s.resolve(p.Agent)
+	if perr != nil {
+		s.mu.Unlock()
+		return perr
+	}
+	server, pane, perr := s.liveTarget(a)
+	s.mu.Unlock()
+	if perr != nil {
+		return perr
+	}
+	if p.Text != "" {
+		if err := server.SendLiteral(ctx, pane, p.Text); err != nil {
+			return &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+		}
+	}
+	if len(p.Keys) > 0 {
+		if err := server.SendKeys(ctx, pane, p.Keys...); err != nil {
+			return &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+		}
+	}
+	return nil
+}
+
 // Launch opens (or reuses) a window named p.Name in a workspace and starts
 // the profile's command there. The command runs as argv, quoted for the
 // shell tmux hands it to; the window stays open at a shell afterwards so an

@@ -158,7 +158,12 @@ func (s *Service) reconcileWorkspace(ctx context.Context, w *model.Workspace, se
 		if p.Command == s.skipCmd {
 			continue // the TUI's own window is not an agent
 		}
+		// A window id names a window only within one server's lifetime; after a
+		// restart "@0" is whatever came first. Then only the name can match.
 		a := byWindow[p.WindowID]
+		if a != nil && a.ServerID != "" && a.ServerID != p.ServerPID {
+			a = nil
+		}
 		if a == nil {
 			a = byName[p.WindowName]
 		}
@@ -191,7 +196,14 @@ func (s *Service) reconcileWorkspace(ctx context.Context, w *model.Workspace, se
 				a.Apply(model.Observation{Activity: model.ActivityUnknown, Source: model.SourceTmux, At: now, Event: "pane.started"})
 			}
 		}
-		a.WindowID, a.PaneID, a.Name, a.Dir, a.Command, a.Lifecycle, a.LastActivityAt, a.Dead = p.WindowID, p.PaneID, p.WindowName, p.Path, p.Command, lifecycle, p.Activity, p.Dead
+		if a.ServerID != p.ServerPID && a.ServerID != "" && !created {
+			s.record(ctx, store.EventRecord{AgentID: a.ID, WorkspaceID: w.ID, Window: a.Name, Kind: "server.restarted", Source: model.SourceTmux, At: now, ReceivedAt: now,
+				Message: "matched by window name on a new tmux server"})
+			// A new server means a new process behind the same name: its old report does not describe it.
+			a.Apply(model.Observation{Activity: model.ActivityUnknown, Source: model.SourceTmux, At: now, Event: "server.restarted"})
+			changed = true
+		}
+		a.WindowID, a.PaneID, a.Name, a.Dir, a.Command, a.Lifecycle, a.LastActivityAt, a.Dead, a.ServerID = p.WindowID, p.PaneID, p.WindowName, p.Path, p.Command, lifecycle, p.Activity, p.Dead, p.ServerPID
 		if a.Profile == "" && lifecycle == model.LifecycleLive {
 			a.Profile = s.profileFor(p.Command)
 		}

@@ -30,8 +30,10 @@ eg ls                                    # the same picture, as text
 eg help                                  # every command
 ```
 
-On a box, `egdir apply` builds it when Go is installed. The supervisor starts
-on demand from any `eg` command and stays up (`eg daemon` runs it in the
+On a box, `egdir apply` builds it when Go is installed and runs the
+supervisor as the `eg-daemon` systemd user service, restarted on every apply
+(it is disposable; agents live in tmux). Elsewhere the supervisor starts on
+demand from any `eg` command and stays up (`eg daemon` runs it in the
 foreground). Two starts race to one lock file; the loser exits. The socket is
 owner-only under `~/.local/state/egdir/`.
 
@@ -78,7 +80,8 @@ by name with its keys, and an action that does not apply says why.
 | key            | action                                                   |
 |----------------|----------------------------------------------------------|
 | `j` `k`        | move (headers are skipped); `g g` `G` top and bottom      |
-| `enter`        | focus: hand this client to the agent's pane               |
+| `i` or click   | interact: type into the agent in the right pane; `ctrl+]` leaves |
+| `enter`        | attach: hand this whole client to the agent's pane         |
 | `tab`          | focus the agent you focused last                          |
 | `n`            | jump to the next agent that needs you                     |
 | `A`            | show only agents that need you                            |
@@ -90,8 +93,18 @@ by name with its keys, and an action that does not apply says why.
 | `p` `r`        | toggle the preview pane, refresh from tmux now            |
 | `q`            | quit; agents keep running                                 |
 
-Interact mode is the agent's real terminal: tmux shows you its pane and
-every key goes to it. `prefix g` comes back to the overview. That binding
+Interact mode, `i` or a click on the right pane, keeps the list and turns
+the right pane into the agent's screen: tmux renders the pane (colors and
+all, `capture-pane -e`), the TUI shows it at about ten frames a second with
+the agent's cursor where tmux says it is, and every key you press is
+forwarded to that pane in order (`send-keys`). `ctrl+]` returns to the
+list; no agent uses that key. When nobody else is looking at the window,
+the pane is resized to fit the panel. There is no terminal emulator in the
+middle: tmux is the terminal, the TUI is a window onto it.
+
+Attach mode, `Enter`, hands your whole terminal to the agent's real pane
+for when you want scrollback, copy mode, or the full width. `prefix g`
+comes back to the overview. That binding
 lives in the egdir block of `tmux.conf` and runs `eg back '#{client_tty}'`;
 when eg is not running it falls back to tmux's last window.
 

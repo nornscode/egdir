@@ -171,7 +171,7 @@ func runTUI(cfg config.Config) error {
 		return err
 	}
 	defer c.Close()
-	return tui.Run(cfg, c, box(cfg))
+	return tui.Run(cfg, c, box(cfg), func() (*client.Client, error) { return connect(cfg) })
 }
 
 func simple(ctx context.Context, c *client.Client, method string, args []string, usage string) error {

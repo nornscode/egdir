@@ -75,6 +75,7 @@ type Agent struct {
 	WorkspaceID     string      `json:"workspace_id"`
 	Name            string      `json:"name"`
 	Profile         string      `json:"profile,omitempty"`
+	ServerID        string      `json:"server_id,omitempty"` // tmux server pid the window id belongs to
 	WindowID        string      `json:"window_id,omitempty"`
 	PaneID          string      `json:"pane_id,omitempty"`
 	Dir             string      `json:"dir,omitempty"`

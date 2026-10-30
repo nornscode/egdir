@@ -161,6 +161,32 @@ type PeekResult struct {
 	Text string `json:"text"`
 }
 
+// ScreenParams asks for an agent's rendered pane. Width and Height, when
+// set and nobody else is looking at the window, size the pane to fit.
+type ScreenParams struct {
+	AgentRef
+	Width  int `json:"width,omitempty"`
+	Height int `json:"height,omitempty"`
+}
+
+type ScreenResult struct {
+	Lines   []string `json:"lines"` // styled with SGR escapes
+	CursorX int      `json:"cursor_x"`
+	CursorY int      `json:"cursor_y"`
+	Width   int      `json:"width"`
+	Height  int      `json:"height"`
+	InMode  bool     `json:"in_mode"`
+	Clients int      `json:"clients"`
+}
+
+// KeysParams forwards keystrokes: Text is typed literally, Keys are tmux
+// key names (Enter, Escape, C-c, Up) sent after it.
+type KeysParams struct {
+	AgentRef
+	Text string   `json:"text,omitempty"`
+	Keys []string `json:"keys,omitempty"`
+}
+
 // ReportParams is a lifecycle event from a hook or from `eg event`.
 type ReportParams struct {
 	Workspace        string    `json:"workspace,omitempty"` // default main

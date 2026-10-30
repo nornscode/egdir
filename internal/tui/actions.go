@@ -59,7 +59,8 @@ func (m *Model) actions() []Action {
 		{"nav.bottom", "Go to bottom", always, func(m *Model) tea.Cmd { m.moveTo(len(m.rows) - 1); return nil }},
 		{"nav.page_down", "Page down", always, func(m *Model) tea.Cmd { m.move(m.listHeight() / 2); return nil }},
 		{"nav.page_up", "Page up", always, func(m *Model) tea.Cmd { m.move(-m.listHeight() / 2); return nil }},
-		{"agent.focus", "Focus agent terminal", needsWindow, (*Model).focus},
+		{"agent.focus", "Focus agent terminal (full screen)", needsWindow, (*Model).focus},
+		{"agent.interact", "Interact: type into the agent in the right pane", needsLive, (*Model).interactStart},
 		{"agent.last", "Focus last agent", func(m *Model) (bool, string) {
 			if m.lastFocused == "" {
 				return false, "nothing focused yet"
@@ -113,7 +114,7 @@ func (m *Model) actions() []Action {
 		{"view.refresh", "Refresh from tmux now", always, func(m *Model) tea.Cmd { return m.reload(true) }},
 		{"view.preview", "Toggle preview pane", always, func(m *Model) tea.Cmd {
 			m.showPreview = !m.showPreview
-			return m.fetchPreview()
+			return m.fetchScreen()
 		}},
 		{"palette.open", "Command palette", always, func(m *Model) tea.Cmd { return m.openPalette() }},
 		{"help.toggle", "Help", always, func(m *Model) tea.Cmd {

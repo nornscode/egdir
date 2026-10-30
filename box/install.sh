@@ -42,6 +42,13 @@ install -m 755 "$ROOT/box/egdir-notify" ~/.local/bin/egdir-notify
 # eg, the agent harness (supervisor, CLI, TUI). Built from this checkout when Go is here.
 if command -v go >/dev/null 2>&1; then
   (cd "$ROOT" && go build -o ~/.local/bin/eg ./cmd/eg) || echo "warning: eg did not build" >&2
+  # Its supervisor runs as a service so container agents' questions reach Fulla
+  # without anyone opening eg. A daemon started on demand earlier gives way to it.
+  cp "$ROOT/box/eg-daemon.service" ~/.config/systemd/user/
+  systemctl --user daemon-reload
+  systemctl --user enable eg-daemon.service >/dev/null
+  pkill -f "$HOME/.local/bin/eg daemon" 2>/dev/null || true
+  systemctl --user restart eg-daemon.service
 else
   echo "note: go is not installed; eg (the TUI) was not built" >&2
 fi

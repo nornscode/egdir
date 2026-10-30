@@ -71,6 +71,7 @@ type Pane struct {
 	WindowIdx  int
 	PaneIndex  int
 	Dead       bool   // the pane's command exited and remain-on-exit kept the pane
+	ServerPID  string // the tmux server's pid: window ids are only meaningful within one server lifetime
 	Command    string // pane_current_command
 	Path       string
 	PID        int
@@ -82,7 +83,7 @@ type Pane struct {
 const sep = "|||"
 
 const paneFormat = "#{session_name}" + sep + "#{window_id}" + sep + "#{window_name}" + sep + "#{pane_id}" + sep +
-	"#{pane_index}" + sep + "#{pane_current_command}" + sep + "#{pane_current_path}" + sep + "#{pane_pid}" + sep + "#{window_activity}" + sep + "#{window_index}" + sep + "#{pane_dead}"
+	"#{pane_index}" + sep + "#{pane_current_command}" + sep + "#{pane_current_path}" + sep + "#{pane_pid}" + sep + "#{window_activity}" + sep + "#{window_index}" + sep + "#{pane_dead}" + sep + "#{pid}"
 
 // Panes lists every pane of one session. A missing session is not an error:
 // it returns no panes and ok=false.
@@ -103,14 +104,14 @@ func ParsePanes(out string) []Pane {
 	var panes []Pane
 	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		f := strings.Split(line, sep)
-		if len(f) != 11 {
+		if len(f) != 12 {
 			continue
 		}
 		idx, _ := strconv.Atoi(f[4])
 		pid, _ := strconv.Atoi(f[7])
 		act, _ := strconv.ParseInt(f[8], 10, 64)
 		widx, _ := strconv.Atoi(f[9])
-		p := Pane{Session: f[0], WindowID: f[1], WindowName: f[2], PaneID: f[3], PaneIndex: idx, Command: f[5], Path: f[6], PID: pid, WindowIdx: widx, Dead: f[10] == "1"}
+		p := Pane{Session: f[0], WindowID: f[1], WindowName: f[2], PaneID: f[3], PaneIndex: idx, Command: f[5], Path: f[6], PID: pid, WindowIdx: widx, Dead: f[10] == "1", ServerPID: f[11]}
 		if act > 0 {
 			p.Activity = time.Unix(act, 0)
 		}
@@ -378,4 +379,55 @@ func (s Server) PrivateSessions(ctx context.Context, prefix string, grace time.D
 		}
 	}
 	return names
+}
+
+// Screen is a pane as rendered by tmux: styled lines plus the cursor.
+type Screen struct {
+	Lines   []string // with SGR escapes, one per row
+	CursorX int
+	CursorY int
+	Width   int
+	Height  int
+	InMode  bool // copy mode or similar: keys are tmux's, not the program's
+	Clients int  // clients looking at the window right now
+}
+
+// CaptureScreen returns the visible pane with its colors, and where the
+// cursor is. tmux is the terminal emulator; this is a snapshot of it.
+func (s Server) CaptureScreen(ctx context.Context, target string) (Screen, error) {
+	info, err := s.run(ctx, "display-message", "-p", "-t", target,
+		"#{cursor_x}"+sep+"#{cursor_y}"+sep+"#{pane_width}"+sep+"#{pane_height}"+sep+"#{pane_in_mode}"+sep+"#{window_active_clients}")
+	if err != nil {
+		return Screen{}, err
+	}
+	f := strings.Split(strings.TrimSpace(info), sep)
+	if len(f) != 6 {
+		return Screen{}, fmt.Errorf("unexpected pane info %q", info)
+	}
+	var sc Screen
+	sc.CursorX, _ = strconv.Atoi(f[0])
+	sc.CursorY, _ = strconv.Atoi(f[1])
+	sc.Width, _ = strconv.Atoi(f[2])
+	sc.Height, _ = strconv.Atoi(f[3])
+	sc.InMode = f[4] == "1"
+	sc.Clients, _ = strconv.Atoi(f[5])
+	out, err := s.run(ctx, "capture-pane", "-e", "-p", "-t", target)
+	if err != nil {
+		return Screen{}, err
+	}
+	sc.Lines = strings.Split(strings.TrimRight(out, "\n"), "\n")
+	return sc, nil
+}
+
+// ResizeWindow sets a window's size. Only sensible when no client is
+// looking at it; attached clients own the size otherwise.
+func (s Server) ResizeWindow(ctx context.Context, window string, width, height int) error {
+	_, err := s.run(ctx, "resize-window", "-t", window, "-x", strconv.Itoa(width), "-y", strconv.Itoa(height))
+	return err
+}
+
+// SendLiteral types text without Enter.
+func (s Server) SendLiteral(ctx context.Context, target, text string) error {
+	_, err := s.run(ctx, "send-keys", "-t", target, "-l", "--", text)
+	return err
 }

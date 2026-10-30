@@ -32,7 +32,11 @@ const (
 	modePalette
 	modePrompt
 	modeHelp
+	modeInteract // keys go to the agent's pane, shown live in the right panel
 )
+
+// leaveKey ends interact mode. Chosen because no agent uses it.
+const leaveKey = "ctrl+]"
 
 type promptKind int
 
@@ -64,8 +68,6 @@ type Model struct {
 	attentionOnly bool
 	showPreview   bool
 	filter        string
-	preview       string
-	previewFor    string
 	flash         string
 	flashAt       time.Time
 	mode          mode
@@ -75,12 +77,36 @@ type Model struct {
 	prompt     promptKind
 	paletteIdx int
 	palette    []Action
+
+	screen    proto.ScreenResult // the selected agent's pane, rendered by tmux
+	screenFor string
+	screenGen int // ignore screen fetches started before the last change
+	listW     int // width of the list column at last render
+
+	keyQueue []keyItem // keystrokes not yet sent, in order
+	sending  bool      // one sender at a time keeps them in order
+	redial   func() (*client.Client, error)
 }
+
+// keyItem is one keystroke for the agent: literal text or a tmux key name.
+type keyItem struct{ text, key string }
 
 // Messages.
 type (
-	stateMsg   proto.State
-	eventMsg   proto.Event
+	stateMsg  proto.State
+	eventMsg  proto.Event
+	screenMsg struct {
+		id  string
+		gen int
+		sc  proto.ScreenResult
+		err error
+	}
+	interactTick time.Time
+	keysSent     struct{ err error }
+	redialed     struct {
+		c   *client.Client
+		err error
+	}
 	previewMsg struct {
 		id, text string
 	}
@@ -92,11 +118,14 @@ type (
 	disconnect struct{}
 )
 
-func Run(cfg config.Config, c *client.Client, box *remote.Target) error {
+// Run shows the overview until the person quits. redial reopens the
+// supervisor connection after it drops (a laptop that slept, a restarted
+// daemon).
+func Run(cfg config.Config, c *client.Client, box *remote.Target, redial func() (*client.Client, error)) error {
 	ti := textinput.New()
 	ti.Prompt = "> "
 	ti.SetStyles(textinput.DefaultDarkStyles())
-	m := &Model{cfg: cfg, c: c, box: box, keys: bindings(cfg.Keys), input: ti, showPreview: true}
+	m := &Model{cfg: cfg, c: c, box: box, keys: bindings(cfg.Keys), input: ti, showPreview: true, redial: redial}
 	if box == nil {
 		m.client = tmuxClient(cfg)
 	}
@@ -169,20 +198,103 @@ func (m *Model) listen() tea.Cmd {
 	}
 }
 
-func (m *Model) fetchPreview() tea.Cmd {
+// fetchScreen asks for the selected agent's rendered pane. In interact mode
+// the pane is sized to the panel (when no tmux client is looking at it) so
+// what you see is what the agent has.
+func (m *Model) fetchScreen() tea.Cmd {
 	a := m.selected()
-	if a == nil || !m.showPreview || a.Lifecycle == model.LifecycleGone || a.Lifecycle == model.LifecycleUnknown {
+	if a == nil || a.Lifecycle != model.LifecycleLive || (!m.showPreview && m.mode != modeInteract) {
 		return nil
 	}
-	c, id, lines := m.c, a.ID, m.height-6
+	m.screenGen++
+	c, id, gen := m.c, a.ID, m.screenGen
+	p := proto.ScreenParams{AgentRef: proto.AgentRef{Agent: id}}
+	if m.mode == modeInteract {
+		p.Width, p.Height = m.panelSize()
+	}
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		var res proto.PeekResult
-		if err := c.Call(ctx, "agent.peek", proto.PeekParams{AgentRef: proto.AgentRef{Agent: id}, Lines: lines}, &res); err != nil {
-			return previewMsg{id, "(" + err.Error() + ")"}
+		var res proto.ScreenResult
+		if err := c.Call(ctx, "agent.screen", p, &res); err != nil {
+			return screenMsg{id: id, gen: gen, err: err}
 		}
-		return previewMsg{id, res.Text}
+		return screenMsg{id: id, gen: gen, sc: res}
+	}
+}
+
+func (m *Model) fetchPreview() tea.Cmd { return m.fetchScreen() }
+
+// panelSize is the pane area of the right panel in interact mode.
+func (m *Model) panelSize() (int, int) {
+	w := m.width - m.listWidth() - 1
+	h := m.height - 3 // header, panel title, footer
+	return max(10, w), max(3, h)
+}
+
+func (m *Model) listWidth() int {
+	if m.mode == modeInteract {
+		return min(36, m.width/3)
+	}
+	if m.width < 100 {
+		return m.width
+	}
+	return min(60, m.width/2)
+}
+
+// interactStart puts the keyboard into the selected agent's pane.
+func (m *Model) interactStart() tea.Cmd {
+	a := m.selected()
+	if a == nil {
+		return nil
+	}
+	m.mode = modeInteract
+	m.lastFocused = a.ID
+	return tea.Batch(m.fetchScreen(), m.call("agent.ack", proto.AgentRef{Agent: a.ID}, nil, ""), interactTicker())
+}
+
+func interactTicker() tea.Cmd {
+	return tea.Tick(90*time.Millisecond, func(t time.Time) tea.Msg { return interactTick(t) })
+}
+
+// queueKey adds a keystroke and starts the sender if it is idle. Keys go
+// out one request at a time from a single goroutine, so they arrive in the
+// order they were typed; consecutive text is coalesced into one request.
+func (m *Model) queueKey(text, key string) tea.Cmd {
+	if n := len(m.keyQueue); n > 0 && key == "" && m.keyQueue[n-1].key == "" {
+		m.keyQueue[n-1].text += text
+	} else {
+		m.keyQueue = append(m.keyQueue, keyItem{text, key})
+	}
+	return m.flushKeys()
+}
+
+func (m *Model) flushKeys() tea.Cmd {
+	if m.sending || len(m.keyQueue) == 0 {
+		return nil
+	}
+	a := m.selected()
+	if a == nil {
+		m.keyQueue = nil
+		return nil
+	}
+	items := m.keyQueue
+	m.keyQueue = nil
+	m.sending = true
+	c, id := m.c, a.ID
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		for _, it := range items {
+			p := proto.KeysParams{AgentRef: proto.AgentRef{Agent: id}, Text: it.text}
+			if it.key != "" {
+				p.Keys = []string{it.key}
+			}
+			if err := c.Call(ctx, "agent.keys", p, nil); err != nil {
+				return keysSent{err}
+			}
+		}
+		return keysSent{}
 	}
 }
 
@@ -254,13 +366,49 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.listen()
 	case disconnect:
-		m.flash = "supervisor connection lost: " + fmt.Sprint(m.c.Err())
-		m.flashAt = time.Now()
-		return m, nil
-	case previewMsg:
-		if a := m.selected(); a != nil && a.ID == msg.id {
-			m.preview, m.previewFor = msg.text, msg.id
+		m.flash, m.flashAt = "supervisor connection lost; reconnecting", time.Now()
+		if m.redial == nil {
+			return m, nil
 		}
+		redial := m.redial
+		return m, func() tea.Msg {
+			c, err := redial()
+			return redialed{c, err}
+		}
+	case screenMsg:
+		if msg.gen != m.screenGen {
+			return m, nil
+		}
+		if a := m.selected(); a != nil && a.ID == msg.id {
+			if msg.err != nil {
+				m.screen, m.screenFor = proto.ScreenResult{Lines: []string{"(" + msg.err.Error() + ")"}}, msg.id
+			} else {
+				m.screen, m.screenFor = msg.sc, msg.id
+			}
+		}
+		return m, nil
+	case interactTick:
+		if m.mode != modeInteract {
+			return m, nil
+		}
+		return m, tea.Batch(m.fetchScreen(), interactTicker())
+	case keysSent:
+		m.sending = false
+		if msg.err != nil {
+			m.flash, m.flashAt = "error: "+msg.err.Error(), time.Now()
+		}
+		return m, tea.Batch(m.flushKeys(), m.fetchScreen())
+	case redialed:
+		if msg.err != nil {
+			m.flash, m.flashAt = "supervisor unreachable: "+msg.err.Error()+"; retrying", time.Now()
+			return m, tea.Tick(3*time.Second, func(time.Time) tea.Msg { return disconnect{} })
+		}
+		m.c = msg.c
+		m.flash, m.flashAt = "reconnected", time.Now()
+		return m, tea.Batch(m.reload(false), m.listen())
+	case tea.MouseClickMsg:
+		return m.click(msg.Mouse())
+	case previewMsg:
 		return m, nil
 	case flashMsg:
 		m.flash, m.flashAt = string(msg), time.Now()
@@ -270,8 +418,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tickMsg:
 		var cmd tea.Cmd
-		if time.Time(msg).Unix()%2 == 0 {
-			cmd = m.fetchPreview()
+		if time.Time(msg).Unix()%2 == 0 && m.mode != modeInteract {
+			cmd = m.fetchScreen()
 		}
 		return m, tea.Batch(tick(), cmd)
 	case execMsg:
@@ -309,6 +457,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	k := msg.String()
 	switch m.mode {
+	case modeInteract:
+		if k == leaveKey {
+			m.mode = modeNav
+			m.screenGen++
+			return m, m.fetchScreen()
+		}
+		text, key, ok := tmuxKey(msg)
+		if !ok {
+			return m, nil
+		}
+		return m, m.queueKey(text, key)
 	case modeHelp:
 		if k == "esc" || k == "q" || k == "?" {
 			m.mode = modeNav
@@ -472,6 +631,43 @@ func (m *Model) submitPrompt(text string) tea.Cmd {
 	return nil
 }
 
+// click selects a row in the list or enters the agent's pane.
+func (m *Model) click(mo tea.Mouse) (tea.Model, tea.Cmd) {
+	if m.mode == modeHelp || m.mode == modePalette || m.mode == modePrompt {
+		return m, nil
+	}
+	if mo.Button != tea.MouseLeft {
+		return m, nil
+	}
+	if mo.X < m.listW {
+		row := mo.Y - 1 + m.scroll()
+		if row >= 0 && row < len(m.rows) && m.rows[row].agent != nil {
+			m.cursor = row
+			m.afterMove()
+			if m.mode == modeInteract {
+				return m, m.fetchScreen()
+			}
+			return m, m.fetchScreen()
+		}
+		return m, nil
+	}
+	if m.mode != modeInteract {
+		if a := m.selected(); a != nil && a.Lifecycle == model.LifecycleLive {
+			return m, m.interactStart()
+		}
+	}
+	return m, nil
+}
+
+// scroll is the first visible row of the list.
+func (m *Model) scroll() int {
+	h := m.listHeight()
+	if m.cursor >= h {
+		return m.cursor - h + 1
+	}
+	return 0
+}
+
 // applyEvent folds one change into the state without losing the selection.
 func (m *Model) applyEvent(ev proto.Event) {
 	switch ev.Type {
@@ -585,12 +781,29 @@ func (m *Model) rebuild() {
 				return
 			}
 		}
+	} else if i := firstInteresting(rows); i >= 0 {
+		// First load: start on whoever needs you, else on a running agent.
+		m.cursor = i
 	}
 	m.cursor = min(m.cursor, len(rows)-1)
 	m.snap(1)
 	if a := m.selected(); a != nil {
 		m.selectedID = a.ID
 	}
+}
+
+func firstInteresting(rows []row) int {
+	for _, want := range []func(*proto.AgentView) bool{
+		func(a *proto.AgentView) bool { return a.Attention != model.AttentionNone },
+		func(a *proto.AgentView) bool { return a.Lifecycle == model.LifecycleLive },
+	} {
+		for i, r := range rows {
+			if r.agent != nil && want(r.agent) {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 func matches(q, hay string) bool {
@@ -659,8 +872,9 @@ func (m *Model) moveTo(i int) {
 func (m *Model) afterMove() {
 	if a := m.selected(); a != nil {
 		m.selectedID = a.ID
-		if a.ID != m.previewFor {
-			m.preview = ""
+		if a.ID != m.screenFor {
+			m.screen = proto.ScreenResult{}
+			m.screenGen++
 		}
 	}
 }
@@ -728,6 +942,7 @@ var (
 func (m *Model) View() tea.View {
 	v := tea.NewView("")
 	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
 	if m.width == 0 {
 		v.SetContent("loading")
 		return v
@@ -743,6 +958,13 @@ func (m *Model) View() tea.View {
 	}
 	content := lipgloss.JoinVertical(lipgloss.Left, m.viewHeader(), body, m.viewFooter())
 	v.SetContent(content)
+	if m.mode == modeInteract && m.screenFor != "" && m.screen.Height > 0 {
+		// The agent's own cursor, placed where tmux says it is, inside the panel.
+		x, y := m.listW+1+m.screen.CursorX, 2+m.screen.CursorY
+		if x < m.width && y < m.height-1 {
+			v.Cursor = tea.NewCursor(x, y)
+		}
+	}
 	if m.mode == modeFilter || m.mode == modePrompt || m.mode == modePalette {
 		if cur := m.input.Cursor(); cur != nil {
 			if m.mode == modePalette {
@@ -782,17 +1004,51 @@ func (m *Model) viewHeader() string {
 
 func (m *Model) viewMain() string {
 	h := m.listHeight()
-	listW := m.width
-	showPreview := m.showPreview && m.width >= 100
-	if showPreview {
-		listW = min(60, m.width/2)
+	listW := m.listWidth()
+	showPanel := m.mode == modeInteract || (m.showPreview && m.width >= 100)
+	if !showPanel {
+		listW = m.width
 	}
+	m.listW = listW
 	list := m.viewList(listW, h)
-	if !showPreview {
+	if !showPanel {
 		return list
 	}
-	right := m.viewDetail(m.width-listW-1, h)
+	var right string
+	if m.mode == modeInteract {
+		right = m.viewInteract(m.width-listW-1, h)
+	} else {
+		right = m.viewDetail(m.width-listW-1, h)
+	}
 	return lipgloss.JoinHorizontal(lipgloss.Top, list, dim.Render(strings.Repeat("│\n", h-1)+"│"), right)
+}
+
+// viewInteract is the agent's pane as tmux renders it, one title line above.
+func (m *Model) viewInteract(w, h int) string {
+	a := m.selected()
+	if a == nil {
+		return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, dim.Render("select an agent"))
+	}
+	title := attnSt.Render(" typing into "+a.Workspace+"/"+a.Name) + dim.Render("  "+leaveKey+" returns to the list")
+	if m.screen.Clients > 0 {
+		title += dim.Render(fmt.Sprintf("  (%d other viewer, pane kept at %dx%d)", m.screen.Clients, m.screen.Width, m.screen.Height))
+	}
+	lines := []string{ansi.Truncate(title, w, "…")}
+	rows := m.screen.Lines
+	if m.screenFor != a.ID {
+		rows = []string{dim.Render("…")}
+	}
+	for i := 0; i < h-1; i++ {
+		l := ""
+		if i < len(rows) {
+			l = rows[i] + "\x1b[0m"
+		}
+		lines = append(lines, l)
+	}
+	for i, l := range lines {
+		lines[i] = ansi.Truncate(l, w, "") + strings.Repeat(" ", max(0, w-ansi.StringWidth(l)))
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (m *Model) viewList(w, h int) string {
@@ -921,16 +1177,18 @@ func (m *Model) viewDetail(w, h int) string {
 		b.WriteString(dim.Render(" "+strings.Repeat("─", max(0, w-2))) + "\n")
 		used++
 		avail := h - used
-		text := m.preview
-		if m.previewFor != a.ID {
-			text = dim.Render("…")
+		lines := m.screen.Lines
+		if m.screenFor != a.ID {
+			lines = []string{dim.Render("…")}
 		}
-		lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+		for len(lines) > 0 && strings.TrimSpace(ansi.Strip(lines[len(lines)-1])) == "" {
+			lines = lines[:len(lines)-1]
+		}
 		if len(lines) > avail {
 			lines = lines[len(lines)-avail:]
 		}
 		for _, l := range lines {
-			b.WriteString(ansi.Truncate(" "+l, w, "") + "\n")
+			b.WriteString(ansi.Truncate(" "+l+"\x1b[0m", w, "") + "\n")
 		}
 	}
 	out := strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
@@ -1005,7 +1263,9 @@ func (m *Model) viewHelp() string {
 	for _, id := range ids {
 		b.WriteString(fmt.Sprintf(" %-16s %-44s %s\n", m.keysFor(id), titles[id], dim.Render(id)))
 	}
-	b.WriteString("\n" + bold.Render(" inside an agent") + "\n")
+	b.WriteString("\n" + bold.Render(" in the right pane ("+m.keysFor("agent.interact")+", or click it)") + "\n")
+	b.WriteString(" every key goes to the agent; " + leaveKey + " returns to the list\n")
+	b.WriteString("\n" + bold.Render(" inside an agent (attached full screen)") + "\n")
 	if m.box != nil {
 		b.WriteString(" prefix+" + m.cfg.Tmux.ReturnKey + " in your own tmux, bound to `eg back`, or the box's prefix+d: back to this overview\n")
 	} else {
@@ -1031,6 +1291,8 @@ func (m *Model) viewFooter() string {
 		return dim.Render(" enter runs, esc closes")
 	case modeHelp:
 		return dim.Render(" esc closes help")
+	case modeInteract:
+		return " " + bold.Render(leaveKey) + dim.Render(" back to list   every other key goes to the agent   click a row to switch agent")
 	}
 	if m.flash != "" && time.Since(m.flashAt) < 6*time.Second {
 		if strings.HasPrefix(m.flash, "error") {
@@ -1041,7 +1303,7 @@ func (m *Model) viewFooter() string {
 	hint := func(id, label string) string {
 		return bold.Render(m.cfg.KeyFor(id)) + dim.Render(" "+label)
 	}
-	parts := []string{hint("nav.down", "move"), hint("agent.focus", "focus"), hint("agent.next_attention", "next!"), hint("agent.last", "last"),
+	parts := []string{hint("nav.down", "move"), hint("agent.interact", "type"), hint("agent.focus", "attach"), hint("agent.next_attention", "next!"), hint("agent.last", "last"),
 		hint("agent.send", "send"), hint("agent.interrupt", "interrupt"), hint("agent.ack", "ack"), hint("palette.open", "palette"), hint("help.toggle", "help"), hint("app.quit", "quit")}
 	return ansi.Truncate(" "+strings.Join(parts, "  "), m.width, "…")
 }

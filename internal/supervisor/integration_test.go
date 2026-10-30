@@ -195,6 +195,42 @@ func TestLifecycleEndToEnd(t *testing.T) {
 	}
 }
 
+// TestWindowIDsAreScopedToOneServer: after the tmux server restarts, "@0" is a
+// different window; records match by name, not by the recycled id.
+func TestWindowIDsAreScopedToOneServer(t *testing.T) {
+	srv := testServer(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	if _, err := srv.NewSession(ctx, "main", "alpha", dir, "sleep 300"); err != nil {
+		t.Fatal(err)
+	}
+	svc, st := testService(t, srv, dir)
+	defer st.Close()
+	svc.Reconcile(ctx)
+	alpha, _ := svc.Agent("main/alpha")
+	_ = svc.Report(ctx, proto.ReportParams{Window: "alpha", Event: "Notification", At: time.Now()})
+	if _, err := (tmux.ExecRunner{}).Run(ctx, srv.Argv("kill-server")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.NewSession(ctx, "main", "beta", dir, "sleep 300"); err != nil {
+		t.Fatal(err)
+	}
+	svc.Reconcile(ctx)
+	beta, perr := svc.Agent("main/beta")
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if beta.ID == alpha.ID {
+		t.Fatal("beta inherited alpha's record through the recycled window id")
+	}
+	if beta.Observation.Activity == model.ActivityWaiting {
+		t.Fatal("beta inherited alpha's state")
+	}
+	if a, _ := svc.Agent(alpha.ID); a.Lifecycle != model.LifecycleGone {
+		t.Fatalf("alpha should be gone, is %s", a.Lifecycle)
+	}
+}
+
 func TestFocusFromOrdinaryTerminalMakesPrivateGroupedSession(t *testing.T) {
 	srv := testServer(t)
 	ctx := context.Background()

@@ -25,6 +25,7 @@ func newModel() *Model {
 		},
 	}
 	m.rebuild()
+	m.selectID("a1")
 	return m
 }
 
@@ -156,4 +157,53 @@ func indexOf(s, sub string) int {
 		}
 	}
 	return -1
+}
+
+func TestInteractModeKeysGoToTheAgentAndLeaveKeyReturns(t *testing.T) {
+	m := newModel()
+	press(m, "i")
+	if m.mode != modeInteract {
+		t.Fatalf("i should enter interact mode, got %v", m.mode)
+	}
+	// Navigation keys are not actions here; they belong to the agent.
+	before := m.selected().ID
+	press(m, "j")
+	if m.selected().ID != before {
+		t.Fatal("j moved the selection while interacting")
+	}
+	m.Update(tea.KeyPressMsg{Code: ']', Mod: tea.ModCtrl})
+	if m.mode != modeNav {
+		t.Fatalf("ctrl+] should return to the list, got %v", m.mode)
+	}
+	if v := m.View(); v.Content == "" {
+		t.Fatal("empty view")
+	}
+}
+
+func TestInteractNeedsLiveAgent(t *testing.T) {
+	m := newModel()
+	m.state.Agents[0].Lifecycle = model.LifecycleExited
+	m.rebuild()
+	m.selectID("a1")
+	press(m, "i")
+	if m.mode == modeInteract || !contains(m.flash, "exited") {
+		t.Fatalf("interact on an exited agent: mode %v flash %q", m.mode, m.flash)
+	}
+}
+
+func TestFirstLoadSelectsWhoNeedsYouElseALiveAgent(t *testing.T) {
+	m := newModel()
+	m.selectedID = ""
+	m.rebuild()
+	if m.selected().Name != "norns" {
+		t.Fatalf("first load should land on the waiting agent, got %s", m.selected().Name)
+	}
+	m2 := newModel()
+	m2.selectedID = ""
+	m2.state.Agents[2].Attention = model.AttentionNone
+	m2.state.Agents[0].Lifecycle = model.LifecycleGone
+	m2.rebuild()
+	if m2.selected().Name != "egdir" {
+		t.Fatalf("with nobody waiting, first live agent: got %s", m2.selected().Name)
+	}
 }

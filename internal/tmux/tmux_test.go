@@ -7,9 +7,9 @@ import (
 )
 
 func TestParsePanesAndFirstPanes(t *testing.T) {
-	out := "main|||@1|||claude|||%1|||0|||node|||/home/u/projects/norns|||123|||1761700000|||1|||0\n" +
-		"main|||@1|||claude|||%2|||1|||bash|||/home/u/projects/norns|||124|||1761700000|||1|||0\n" +
-		"main|||@2|||egdir|||%3|||0|||bash|||/home/u/.egdir|||125|||0|||2|||1\n" +
+	out := "main|||@1|||claude|||%1|||0|||node|||/home/u/projects/norns|||123|||1761700000|||1|||0|||4242\n" +
+		"main|||@1|||claude|||%2|||1|||bash|||/home/u/projects/norns|||124|||1761700000|||1|||0|||4242\n" +
+		"main|||@2|||egdir|||%3|||0|||bash|||/home/u/.egdir|||125|||0|||2|||1|||4242\n" +
 		"garbage line\n"
 	panes := ParsePanes(out)
 	if len(panes) != 3 {
@@ -18,6 +18,9 @@ func TestParsePanesAndFirstPanes(t *testing.T) {
 	first := FirstPanes(panes)
 	if len(first) != 2 || first[0].PaneID != "%1" || first[1].WindowName != "egdir" {
 		t.Fatalf("FirstPanes wrong: %+v", first)
+	}
+	if first[0].ServerPID != "4242" {
+		t.Fatalf("server pid: %+v", first[0])
 	}
 	if !first[1].Dead || first[0].Dead {
 		t.Fatalf("dead flag: %+v", first)

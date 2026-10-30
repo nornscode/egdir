@@ -266,6 +266,18 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 			return nil, perr
 		}
 		return map[string]bool{"ok": true}, s.Forget(ctx, p.Agent)
+	case "agent.screen":
+		p, perr := decode[proto.ScreenParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.Screen(ctx, p)
+	case "agent.keys":
+		p, perr := decode[proto.KeysParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return map[string]bool{"ok": true}, s.Keys(ctx, p)
 	case "agent.ack":
 		p, perr := decode[proto.AgentRef](req.Params)
 		if perr != nil {
