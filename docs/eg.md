@@ -98,12 +98,13 @@ the right pane into the agent's screen: tmux renders the pane (colors and
 all, `capture-pane -e`), the TUI shows it at about ten frames a second with
 the agent's cursor where tmux says it is, and every key you press is
 forwarded to that pane in order (`send-keys`). `ctrl+]` returns to the
-list; no agent uses that key. The pane is shown as it is, never resized
-behind your back: when it is taller than the panel you see its bottom rows,
-where the prompt is, and the title says so. The palette's "fit" action
-resizes it to the panel on request, which every viewer of that window will
-see. There is no terminal emulator in the middle: tmux is the terminal, the
-TUI is a window onto it.
+list; no agent uses that key. The list keeps one width in every mode, and
+the pane is sized to the panel whenever no tmux client is attached to its
+window, so the agent lays itself out once for the space you see. A window
+someone is attached to keeps its size, and you see its bottom rows, where
+the prompt is; the palette's "fit" action resizes it anyway. There is no
+terminal emulator in the middle: tmux is the terminal, the TUI is a window
+onto it.
 
 Attach mode, `Enter`, hands your whole terminal to the agent's real pane
 for when you want scrollback, copy mode, or the full width. `prefix g`

@@ -61,7 +61,7 @@ func (m *Model) actions() []Action {
 		{"nav.page_up", "Page up", always, func(m *Model) tea.Cmd { m.move(-m.listHeight() / 2); return nil }},
 		{"agent.focus", "Focus agent terminal (full screen)", needsWindow, (*Model).focus},
 		{"agent.interact", "Interact: type into the agent in the right pane", needsLive, (*Model).interactStart},
-		{"agent.fit", "Resize the agent's pane to fit this panel (affects everyone viewing it)", needsLive, func(m *Model) tea.Cmd {
+		{"agent.fit", "Resize the agent's pane to this panel even while others view it", needsLive, func(m *Model) tea.Cmd {
 			m.fitOnce = true
 			return m.fetchScreen()
 		}},

@@ -165,8 +165,9 @@ type PeekResult struct {
 // set and nobody else is looking at the window, size the pane to fit.
 type ScreenParams struct {
 	AgentRef
-	Width  int `json:"width,omitempty"`
-	Height int `json:"height,omitempty"`
+	Width  int  `json:"width,omitempty"`
+	Height int  `json:"height,omitempty"`
+	Force  bool `json:"force,omitempty"` // resize even when other clients are viewing the window
 }
 
 type ScreenResult struct {

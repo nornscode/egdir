@@ -255,7 +255,7 @@ func (s *Service) Screen(ctx context.Context, p proto.ScreenParams) (proto.Scree
 	if err != nil {
 		return proto.ScreenResult{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 	}
-	if p.Width > 0 && p.Height > 0 && sc.Clients == 0 && (sc.Width != p.Width || sc.Height != p.Height) {
+	if p.Width > 0 && p.Height > 0 && (sc.Clients == 0 || p.Force) && (sc.Width != p.Width || sc.Height != p.Height) {
 		if err := server.ResizeWindow(ctx, window, p.Width, p.Height); err == nil {
 			if again, err := server.CaptureScreen(ctx, pane); err == nil {
 				sc = again

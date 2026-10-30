@@ -210,12 +210,13 @@ func (m *Model) fetchScreen() tea.Cmd {
 	}
 	m.inflight = true
 	c, id, gen := m.c, a.ID, m.screenGen
-	p := proto.ScreenParams{AgentRef: proto.AgentRef{Agent: id}}
-	if m.fitOnce {
-		// Asked for explicitly: size the pane to this panel, once.
+	// The pane is sized to the interact panel whenever nobody else is looking at its
+	// window; the same size in both modes, so it lays out once. "fit" forces it.
+	p := proto.ScreenParams{AgentRef: proto.AgentRef{Agent: id}, Force: m.fitOnce}
+	if m.width >= 100 {
 		p.Width, p.Height = m.panelSize()
-		m.fitOnce = false
 	}
+	m.fitOnce = false
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -236,14 +237,13 @@ func (m *Model) panelSize() (int, int) {
 	return max(10, w), max(3, h)
 }
 
+// listWidth is the same in every mode, so the panel (and the pane sized to
+// it) does not change shape when you enter or leave interact mode.
 func (m *Model) listWidth() int {
-	if m.mode == modeInteract {
-		return min(36, m.width/3)
-	}
 	if m.width < 100 {
 		return m.width
 	}
-	return min(60, m.width/2)
+	return min(48, m.width/3)
 }
 
 // interactStart puts the keyboard into the selected agent's pane.
@@ -1046,8 +1046,9 @@ func (m *Model) viewInteract(w, h int) string {
 		return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, dim.Render("select an agent"))
 	}
 	title := attnSt.Render(" typing into "+a.Workspace+"/"+a.Name) + dim.Render("  "+leaveKey+" returns to the list")
-	if pw, ph := m.panelSize(); m.screen.Width > 0 && (m.screen.Width > pw || m.screen.Height > ph) {
-		title += dim.Render(fmt.Sprintf("  pane is %dx%d, panel %dx%d: bottom shown; palette: fit", m.screen.Width, m.screen.Height, pw, ph))
+	if pw, ph := m.panelSize(); m.screen.Width > 0 && (m.screen.Width != pw || m.screen.Height != ph) {
+		title += dim.Render(fmt.Sprintf("  pane %dx%d, panel %dx%d (%d viewer%s): bottom shown; palette: fit",
+			m.screen.Width, m.screen.Height, pw, ph, m.screen.Clients, map[bool]string{true: "", false: "s"}[m.screen.Clients == 1]))
 	}
 	lines := []string{ansi.Truncate(title, w, "…")}
 	rows := m.screen.Lines
