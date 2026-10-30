@@ -18,9 +18,11 @@ until ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new "$target" true
   done
 } | ssh "$target" 'mkdir -p ~/.config/egdir && chmod 700 ~/.config/egdir && cat > ~/.config/egdir/env && chmod 600 ~/.config/egdir/env'
 
-# Without a GitHub token the box may not be able to clone this private repo, so copy the tracked
-# files over (tar, since not every box has rsync). A box that can pull does so in the bootstrap.
-[ -n "${GH_TOKEN:-}" ] || git ls-files -z | tar --null -T - -cf - | ssh "$target" 'mkdir -p ~/.egdir && tar -xf - -C ~/.egdir'
+# A box with a clone pulls in the bootstrap. Otherwise, without a GitHub token it cannot clone this
+# private repo, so copy the tracked files over (tar, since not every box has rsync).
+if [ -z "${GH_TOKEN:-}" ] && ! ssh "$target" 'test -d ~/.egdir/.git'; then
+  git ls-files -z | tar --null --no-xattrs -T - -cf - | ssh "$target" 'mkdir -p ~/.egdir && tar -xf - -C ~/.egdir'
+fi
 
 ssh -t "$target" 'bash -s' < box/bootstrap.sh
 echo
