@@ -15,6 +15,7 @@ import re
 import secrets
 import shlex
 import shutil
+import socket
 import string
 import subprocess
 import sys
@@ -680,6 +681,32 @@ def status_rows():
             print(f"{record['name']}:{row['name']}\t{row['state']}\t{row['path']}\t{age}\t{'yes' if row['bell'] else '-'}\t{last}")
 
 
+def main_windows():
+    """Windows of the box's own tmux session `main`, with state, for a UI that shows both."""
+    result = subprocess.run(["tmux", "list-windows", "-t", "main", "-F",
+                             "#{window_activity}|#{window_bell_flag}|#{pane_current_command}|#{window_name}|#{pane_current_path}"],
+                            capture_output=True, text=True)
+    rows = []
+    events_dir = STATE / "events"
+    for line in result.stdout.splitlines() if result.returncode == 0 else []:
+        activity, bell, command, wname, path = line.split("|", 4)
+        try:
+            event = json.loads((events_dir / f"{wname}.json").read_text())
+        except (OSError, ValueError):
+            event = {}
+        rows.append({"name": wname, "path": path, "activity": int(activity), "bell": bell == "1",
+                     "command": command, "state": window_state(command, event.get("state")),
+                     "event": event.get("event"), "message": event.get("message")})
+    return rows
+
+
+def snapshot():
+    """Everything a UI shows, in one call: the box's main session and every workspace with its windows."""
+    return {"host": socket.gethostname(), "at": int(time.time()), "main": main_windows(),
+            "workspaces": [{**status(record), "window_rows": window_rows(record) if record.get("state") in ("ready", "failed") else []}
+                           for record in records()]}
+
+
 def need_window(record, wname):
     if wname not in windows(record):
         raise ValueError(f"no window '{wname}' in {record['name']} (windows: {', '.join(windows(record)) or 'none; is it running?'})")
@@ -752,6 +779,7 @@ def main():
     sub.add_parser("list", help="all workspaces").add_argument("--json", action="store_true")
     sub.add_parser("recipes", help="recipes installed on this host")
     sub.add_parser("status", help="window rows of running workspaces, tab separated, for egdir status")
+    sub.add_parser("snapshot", help="JSON: the main session's windows and every workspace with its windows")
     for command in ("create", "inspect", "attach", "start", "stop", "destroy", "port", "logs", "export", "inbox", "claude",
                     "windows", "tail", "send"):
         p = sub.add_parser(command)
@@ -791,6 +819,8 @@ def main():
                 print(spec["name"], " ".join(f"{c}:{s.get('port', '-')}" for c, s in spec["components"].items()))
         elif args.command == "status":
             status_rows()
+        elif args.command == "snapshot":
+            print(json.dumps(snapshot()))
         elif args.command == "create":
             create(args)
         elif args.command == "list":

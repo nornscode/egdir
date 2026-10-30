@@ -29,6 +29,7 @@ p = sub.add_parser("install", help="copy the runtime to the host and build recip
 p.add_argument("--build", action="append", default=[], metavar="RECIPE")
 sub.add_parser("list").add_argument("--json", action="store_true")
 sub.add_parser("recipes")
+sub.add_parser("snapshot", help="JSON: the box's main session and every workspace with its windows and states")
 for command in ("create", "inspect", "attach", "start", "stop", "destroy", "port", "tunnel", "logs", "export", "upload", "claude",
                 "windows", "tail", "send"):
     p = sub.add_parser(command)
