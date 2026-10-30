@@ -4,6 +4,8 @@
 package tmux
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -428,4 +430,65 @@ func (s Server) ResizeWindow(ctx context.Context, window string, width, height i
 func (s Server) SendLiteral(ctx context.Context, target, text string) error {
 	_, err := s.run(ctx, "send-keys", "-t", target, "-l", "--", text)
 	return err
+}
+
+// StreamScreen runs one long-lived process that snapshots the pane every
+// interval and calls fn with each frame, until ctx ends or fn returns false.
+// For a container that is one docker exec for the whole stream instead of
+// one per frame, which is what makes typing into a container agent feel
+// local. Frames are separated by an ASCII record separator line.
+func (s Server) StreamScreen(ctx context.Context, target string, interval time.Duration, fn func(Screen, error) bool) error {
+	const infoFormat = "#{cursor_x}" + sep + "#{cursor_y}" + sep + "#{pane_width}" + sep + "#{pane_height}" + sep + "#{pane_in_mode}" + sep + "#{window_active_clients}"
+	tmuxCmd := "tmux"
+	if s.SocketName != "" {
+		tmuxCmd += " -L " + Quote([]string{s.SocketName})
+	}
+	script := fmt.Sprintf(`while :; do %[1]s display-message -p -t %[2]s %[3]s \; capture-pane -e -p -t %[2]s 2>&1 || echo; printf '\036\n'; sleep %[4]s; done`,
+		tmuxCmd, Quote([]string{target}), Quote([]string{infoFormat}), fmt.Sprintf("%.3f", interval.Seconds()))
+	argv := append([]string{}, s.Prefix...)
+	argv = append(argv, "sh", "-c", script)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Cancel = func() error { return cmd.Process.Kill() }
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	defer func() { _ = cmd.Wait() }()
+	sc := bufio.NewScanner(out)
+	sc.Buffer(make([]byte, 0, 256*1024), 16*1024*1024)
+	sc.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		if i := bytes.Index(data, []byte("\036\n")); i >= 0 {
+			return i + 2, data[:i], nil
+		}
+		if atEOF && len(data) > 0 {
+			return len(data), data, nil
+		}
+		return 0, nil, nil
+	})
+	for sc.Scan() {
+		frame := strings.TrimRight(sc.Text(), "\n")
+		info, body, _ := strings.Cut(frame, "\n")
+		f := strings.Split(strings.TrimSpace(info), sep)
+		if len(f) != 6 {
+			if !fn(Screen{}, fmt.Errorf("%s", strings.TrimSpace(info))) {
+				return nil
+			}
+			continue
+		}
+		var scr Screen
+		scr.CursorX, _ = strconv.Atoi(f[0])
+		scr.CursorY, _ = strconv.Atoi(f[1])
+		scr.Width, _ = strconv.Atoi(f[2])
+		scr.Height, _ = strconv.Atoi(f[3])
+		scr.InMode = f[4] == "1"
+		scr.Clients, _ = strconv.Atoi(f[5])
+		scr.Lines = strings.Split(strings.TrimRight(body, "\n"), "\n")
+		if !fn(scr, nil) {
+			return nil
+		}
+	}
+	return ctx.Err()
 }

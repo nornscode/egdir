@@ -2,8 +2,10 @@ package tmux
 
 import (
 	"context"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParsePanesAndFirstPanes(t *testing.T) {
@@ -60,5 +62,43 @@ func TestArgvPrefixAndSocket(t *testing.T) {
 	_ = s2.SendText(context.Background(), "@1", "hello")
 	if strings.Join(f.argv[1], " ") != "tmux -L egtest send-keys -t @1 -l -- hello" {
 		t.Fatalf("argv: %v", f.argv[1])
+	}
+}
+
+func TestStreamScreenDeliversFrames(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
+	s := Server{SocketName: "eg-stream-test"}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _ = (ExecRunner{}).Run(ctx, s.Argv("kill-server"))
+	defer func() { _, _ = (ExecRunner{}).Run(context.Background(), s.Argv("kill-server")) }()
+	if _, err := s.NewSession(ctx, "t", "w", "", "cat"); err != nil {
+		t.Fatal(err)
+	}
+	frames := 0
+	sawText := false
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		_ = s.SendText(ctx, "t:w", "hello stream")
+	}()
+	err := s.StreamScreen(ctx, "t:w", 30*time.Millisecond, func(sc Screen, err error) bool {
+		if err != nil {
+			t.Errorf("frame error: %v", err)
+			return false
+		}
+		frames++
+		if strings.Contains(strings.Join(sc.Lines, "\n"), "hello stream") {
+			sawText = true
+			return false
+		}
+		return frames < 100
+	})
+	if err != nil && err != context.Canceled {
+		t.Fatal(err)
+	}
+	if !sawText || frames < 2 {
+		t.Fatalf("frames %d, saw text %v", frames, sawText)
 	}
 }
