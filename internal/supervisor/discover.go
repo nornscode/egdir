@@ -235,6 +235,7 @@ type hookFile struct {
 	Message          string `json:"message"`
 	NotificationType string `json:"notification_type"`
 	State            string `json:"state"`
+	TmuxSocket       string `json:"tmux_socket"`
 }
 
 func (h hookFile) params(workspace string) (proto.ReportParams, bool) {
@@ -243,7 +244,7 @@ func (h hookFile) params(workspace string) (proto.ReportParams, bool) {
 		return proto.ReportParams{}, false
 	}
 	return proto.ReportParams{Workspace: workspace, Window: h.Window, Event: h.Event, State: h.State, NotificationType: h.NotificationType,
-		SessionID: h.SessionID, Message: h.Message, Cwd: h.Cwd, At: at}, true
+		SessionID: h.SessionID, Message: h.Message, Cwd: h.Cwd, At: at, TmuxSocket: h.TmuxSocket}, true
 }
 
 // pollHookFiles re-reads every events/<window>.json. Re-reporting the same

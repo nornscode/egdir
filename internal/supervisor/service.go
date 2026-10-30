@@ -56,6 +56,17 @@ func New(cfg config.Config, st *store.Store, logger *log.Logger) *Service {
 	}
 }
 
+// socketPath is the local tmux server's socket, learned once.
+func (s *Service) socketPath(ctx context.Context) string {
+	s.sockOnce.Do(func() {
+		out, err := s.local.Display(ctx, "", "#{socket_path}")
+		if err == nil {
+			s.sockPath = out
+		}
+	})
+	return s.sockPath
+}
+
 // Hub exposes the event stream to the socket server.
 func (s *Service) Hub() *Hub { return s.hub }
 

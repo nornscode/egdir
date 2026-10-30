@@ -26,6 +26,11 @@ func (s *Service) Report(ctx context.Context, p proto.ReportParams) *proto.Error
 	if p.At.IsZero() {
 		p.At = s.now()
 	}
+	if p.TmuxSocket != "" && (p.Workspace == "" || p.Workspace == "main") && p.TmuxSocket != s.socketPath(ctx) {
+		// A pane on some other tmux server (a test server, another user's) is not one of main's windows,
+		// however its window happens to be named.
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	w, perr := s.workspace(p.Workspace)

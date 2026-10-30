@@ -171,6 +171,7 @@ type ReportParams struct {
 	SessionID        string    `json:"session_id,omitempty"`
 	Message          string    `json:"message,omitempty"`
 	Cwd              string    `json:"cwd,omitempty"`
+	TmuxSocket       string    `json:"tmux_socket,omitempty"` // the reporting pane's server; another server's events are not ours
 	At               time.Time `json:"at"`
 }
 

@@ -89,6 +89,12 @@ func TestLifecycleEndToEnd(t *testing.T) {
 	if a, _ = svc.Agent(id); a.Activity != model.ActivityWaiting {
 		t.Fatalf("late event applied: %+v", a)
 	}
+	// An event from a pane on another tmux server is not main's, whatever its window is named.
+	seq = svc.hub.Seq()
+	_ = svc.Report(ctx, proto.ReportParams{Window: "claude", Event: "SessionEnd", At: at.Add(time.Second), TmuxSocket: "/tmp/tmux-0/elsewhere"})
+	if a, _ = svc.Agent(id); a.Activity != model.ActivityWaiting || svc.hub.Seq() != seq {
+		t.Fatalf("foreign server's event applied: %+v", a)
+	}
 	// Ack clears attention until the next report.
 	if _, perr := svc.Ack(ctx, id); perr != nil {
 		t.Fatal(perr)

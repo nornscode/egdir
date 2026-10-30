@@ -37,6 +37,10 @@ class NotifyTests(unittest.TestCase):
         self.assertEqual(body["session_id"], "s1")
         self.assertEqual(self.hook(hook_event_name="SessionEnd")["state"], "done")
 
+    def test_records_the_tmux_server_it_runs_on(self):
+        self.env["TMUX"] = "/tmp/tmux-1000/egtest,123,0"
+        self.assertEqual(self.hook(hook_event_name="Stop")["tmux_socket"], "/tmp/tmux-1000/egtest")
+
     def test_garbage_input_never_fails(self):
         result = subprocess.run([NOTIFY], input="not json", text=True, capture_output=True, env=self.env)
         self.assertEqual(result.returncode, 0)
