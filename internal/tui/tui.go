@@ -377,7 +377,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.click(msg.Mouse())
 	case tea.PasteMsg:
 		if m.mode == modeInteract {
-			m.sendKey(string(msg), "") // one request for the whole paste
+			m.sendKey(msg.Content, "") // one request for the whole paste
 		}
 		return m, nil
 	case previewMsg:
