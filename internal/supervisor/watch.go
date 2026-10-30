@@ -12,6 +12,34 @@ import (
 
 type tmuxScreen = tmux.Screen
 
+// nonBlank counts rows with any visible character.
+func nonBlank(lines []string) int {
+	n := 0
+	for _, l := range lines {
+		if strings.TrimSpace(stripSGR(l)) != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// stripSGR removes CSI escape sequences for a blankness check.
+func stripSGR(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '[' {
+			j := i + 2
+			for j < len(s) && !(s[j] >= 0x40 && s[j] <= 0x7e) {
+				j++
+			}
+			i = j
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
 // watch streams an agent's rendered pane to one client until stop is called:
 // one long-lived capture loop next to the pane (inside the container for a
 // container agent), a frame every 30ms, pushed only when it differs from the
@@ -57,7 +85,7 @@ func (s *Service) watch(ctx context.Context, p proto.WatchParams, push func(prot
 		w.Sink = sink
 	}
 	go func() {
-		var last uint64
+		var last, heldSum uint64
 		var prev []string
 		sized := p.Width == 0 || p.Height == 0
 		for ctx.Err() == nil {
@@ -79,6 +107,16 @@ func (s *Service) watch(ctx context.Context, p proto.WatchParams, push func(prot
 				if sum == last {
 					return true
 				}
+				// A full-screen program repaints by clearing and redrawing; a sample taken in
+				// between is mostly blank. Hold such a frame until the next sample agrees, so
+				// the panel does not flash black for a repaint.
+				if prev != nil && nonBlank(sc.Lines)*2 < nonBlank(prev) {
+					if sum != heldSum {
+						heldSum = sum
+						return true
+					}
+				}
+				heldSum = 0
 				last = sum
 				frame := proto.ScreenResult{Agent: id, CursorX: sc.CursorX, CursorY: sc.CursorY, Width: sc.Width, Height: sc.Height, InMode: sc.InMode, Clients: sc.Clients}
 				if prev != nil && len(prev) == len(sc.Lines) {
