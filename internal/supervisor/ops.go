@@ -280,6 +280,12 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 			s.mu.Unlock()
 			return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("%s is not a directory; `eg new %s [git-url]` creates a project", dir, p.Name)}
 		}
+	} else if dir != "" {
+		// tmux falls back to the home directory when -c names nothing; say so instead.
+		if _, err := runner.Run(ctx, []string{"docker", "exec", w.Container, "test", "-d", dir}); err != nil {
+			s.mu.Unlock()
+			return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("%s is not a directory inside %s", dir, w.Name)}
+		}
 	}
 	argv := append([]string{}, profile.Command...)
 	if p.Resume {

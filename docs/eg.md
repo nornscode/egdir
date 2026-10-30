@@ -185,11 +185,17 @@ default server.
 
 ## Limits
 
-- Launching inside a managed workspace is wired but has not been run against
-  a container; `egdir workspace claude NAME` remains the tested path.
+- Launching inside a managed workspace was exercised with a synthetic
+  hook-reporting agent (arguments, working directory, hook reporting, exit,
+  resume, supervisor restart). Claude itself is not logged in inside the
+  containers yet, so `egdir workspace claude NAME` remains the path for a
+  real Claude there.
 - Screen matching as a state fallback is not implemented; an agent with no
   hooks shows `unknown` with its process health.
 - Reports arriving in the same second with the same event name collapse into
   one.
-- The hook names its window through the default tmux server; agents started
-  on a `tmux -L` server record no window.
+- Inside a container only the file path reaches the supervisor, and a file
+  holds the window's latest event, so events closer together than the
+  container poll (6s) are not all recorded; the latest state is.
+- The hook records which tmux server it ran on; the supervisor ignores
+  events from any server but its own.
