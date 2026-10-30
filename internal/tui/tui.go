@@ -252,7 +252,7 @@ func (m *Model) listWidth() int {
 	if m.listPref > 0 {
 		return max(20, min(m.listPref, m.width-40))
 	}
-	return min(48, m.width/3)
+	return min(30, m.width/3)
 }
 
 // setListWidth changes the list width, keeps it on disk, and re-sizes the pane.
@@ -851,7 +851,7 @@ func (m *Model) rebuild() {
 		if w.Kind == "managed" {
 			head += "  " + w.State
 			if cs, ok := m.state.Containers[w.Container]; ok {
-				head += fmt.Sprintf("  %.0f%% cpu  %s", cs.CPU, cs.Mem)
+				head += fmt.Sprintf("  %.0f%% %s", cs.CPU, strings.TrimSuffix(strings.TrimSuffix(cs.Mem, "iB"), "B"))
 			}
 		}
 		rows = append(rows, row{header: head})
@@ -1220,11 +1220,16 @@ func (m *Model) renderAgent(a *proto.AgentView, w int, selected bool) string {
 	if a.Attention != model.AttentionNone {
 		mark = "!"
 	}
-	nameW := max(8, w-24)
+	if state == string(model.ActivityInterrupted) {
+		state = "halted" // the list is narrow; the detail block says "interrupted"
+	}
+	// Columns: " ! g name… state age" with the name taking what is left.
+	const stateW, ageW = 8, 3
+	nameW := max(6, w-5-1-stateW-1-ageW)
 	name := ansi.Truncate(a.Name, nameW, "…")
 	name += strings.Repeat(" ", nameW-ansi.StringWidth(name))
-	stateCol := fmt.Sprintf("%-9s", state)
-	ageCol := fmt.Sprintf("%4s", age)
+	stateCol := fmt.Sprintf("%-*s", stateW, ansi.Truncate(state, stateW, ""))
+	ageCol := fmt.Sprintf("%*s", ageW, age)
 	if selected {
 		plain := " " + mark + " " + glyph + " " + name + " " + stateCol + " " + ageCol
 		return cursorSt.Render(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
