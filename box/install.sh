@@ -32,21 +32,33 @@ install -m 755 "$ROOT/box/egdir-notify" ~/.local/bin/egdir-notify
 command -v help2man >/dev/null && help2man --no-info --name 'one cloud dev box for agents' \
   --output ~/.local/share/man/man1/egdir.1 egdir || true
 
-# Every Claude session on the box reads ~/.claude/CLAUDE.md; keep the egdir section current.
-start='<!-- egdir:start -->'; end='<!-- egdir:end -->'
-touch ~/.claude/CLAUDE.md
-if grep -q "$start" ~/.claude/CLAUDE.md; then
-  awk -v s="$start" -v e="$end" -v f="$ROOT/AGENTS.md" '
-    $0==s {print; while ((getline l < f) > 0) print l; skip=1; next}
-    $0==e {skip=0}
-    !skip' ~/.claude/CLAUDE.md > ~/.claude/CLAUDE.md.new && mv ~/.claude/CLAUDE.md.new ~/.claude/CLAUDE.md
-else
-  { echo "$start"; cat "$ROOT/AGENTS.md"; echo "$end"; } >> ~/.claude/CLAUDE.md
-fi
+# A block of a file that egdir owns, between marker lines; the rest of the file is the user's.
+managed_block() { # file source start end
+  local file=$1 source=$2 start=$3 end=$4
+  touch "$file"
+  if grep -qF -- "$start" "$file"; then
+    awk -v s="$start" -v e="$end" -v f="$source" '
+      $0==s {print; while ((getline l < f) > 0) print l; skip=1; next}
+      $0==e {skip=0}
+      !skip' "$file" > "$file.new" && mv "$file.new" "$file"
+  else
+    { echo "$start"; cat "$source"; echo "$end"; } >> "$file"
+  fi
+}
 
-# tmux and Claude settings
-cp "$ROOT/box/tmux.conf" ~/.tmux.conf
+# Every Claude session on the box reads ~/.claude/CLAUDE.md; keep the egdir section current.
+managed_block ~/.claude/CLAUDE.md "$ROOT/AGENTS.md" '<!-- egdir:start -->' '<!-- egdir:end -->'
+
+# tmux: a fresh box gets egdir's tmux.conf; a box with its own keeps it, with egdir's settings
+# appended as a managed block so later lines win where they overlap.
+if [ -e ~/.tmux.conf ] && ! cmp -s "$ROOT/box/tmux.conf" ~/.tmux.conf; then
+  managed_block ~/.tmux.conf "$ROOT/box/tmux.conf" '# egdir:start' '# egdir:end'
+else
+  cp "$ROOT/box/tmux.conf" ~/.tmux.conf
+fi
 tmux source-file ~/.tmux.conf 2>/dev/null || true
+
+# Claude settings
 # First install copies the whole file; afterwards only egdir's hooks are kept current, the rest is yours.
 if [ -e ~/.claude/settings.json ]; then
   python3 - "$ROOT/box/claude/settings.json" ~/.claude/settings.json <<'PY'
