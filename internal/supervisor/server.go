@@ -76,6 +76,8 @@ func (d *Daemon) Serve(ctx context.Context) error {
 		conn, err := ln.Accept()
 		if err != nil {
 			if ctx.Err() != nil {
+				// Let connections stop their watches (and the loops those hold) before we go.
+				time.Sleep(300 * time.Millisecond)
 				return nil
 			}
 			return err

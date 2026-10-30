@@ -147,7 +147,7 @@ func newID(prefix string) string {
 // server returns the tmux server a workspace lives on.
 func (s *Service) server(w *model.Workspace) tmux.Server {
 	if w.Kind == "managed" {
-		return tmux.Server{Prefix: []string{"docker", "exec", "-i", w.Container}}
+		return tmux.Server{Prefix: []string{"docker", "exec", w.Container}}
 	}
 	return s.local
 }

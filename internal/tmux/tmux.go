@@ -446,15 +446,26 @@ func (s Server) StreamScreen(ctx context.Context, target string, interval time.D
 	if s.SocketName != "" {
 		tmuxCmd += " -L " + Quote([]string{s.SocketName})
 	}
-	// A write that fails means the reader is gone: exit, whatever SIGPIPE is set to
-	// (systemd starts services with it ignored, and the loop must not outlive us).
-	script := fmt.Sprintf(`while :; do { %[1]s display-message -p -t %[2]s %[3]s \; capture-pane -e -p -t %[2]s 2>&1 || echo; } ; printf '\036\n' || exit; sleep %[4]s; done`,
+	// The loop lives exactly as long as we hold its stdin: a background reader
+	// waits for EOF on stdin and then kills the loop. That ends it when the
+	// daemon stops the watch, dies, or is restarted, on the host and inside a
+	// container alike, where a closed stdout does not make writes fail.
+	// (A background job's stdin becomes /dev/null, so the lifeline is read through fd 3.)
+	script := fmt.Sprintf(`exec 3<&0; ( while read -r _ <&3; do :; done; kill -9 $$ 2>/dev/null ) & while :; do { %[1]s display-message -p -t %[2]s %[3]s \; capture-pane -e -p -t %[2]s 2>&1 || echo; } ; printf '\036\n' || exit; sleep %[4]s; done`,
 		tmuxCmd, Quote([]string{target}), Quote([]string{infoFormat}), fmt.Sprintf("%.3f", interval.Seconds()))
 	argv := append([]string{}, s.Prefix...)
+	if len(s.Prefix) > 0 {
+		argv = append(argv, "-i") // docker exec: keep stdin open for the lifeline
+	}
 	argv = append(argv, "sh", "-c", script)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	lifeline, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	defer lifeline.Close()
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -518,7 +529,10 @@ func (s Server) OpenKeySink(ctx context.Context, target string) (*KeySink, error
 		tmuxCmd += " -L " + Quote([]string{s.SocketName})
 	}
 	argv := append([]string{}, s.Prefix...)
-	argv = append(argv, "sh")
+	if len(s.Prefix) > 0 {
+		argv = append(argv, "-i") // docker exec: the shell reads its commands from stdin
+	}
+	argv = append(argv, "sh") // reads commands from stdin; exits at EOF, so it cannot outlive us
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
