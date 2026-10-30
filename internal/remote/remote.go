@@ -1,0 +1,143 @@
+// Package remote lets eg on a laptop drive the supervisor on a box. The
+// supervisor and tmux stay on the box; this forwards its Unix socket over
+// SSH and runs interactive handoffs through `ssh -t`. SSH connections are
+// shared through a control socket, so after the first one each call costs
+// milliseconds.
+package remote
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Target is the box to drive.
+type Target struct {
+	Host string // user@host or an ssh config Host
+}
+
+func sshOpts() []string {
+	return []string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ControlMaster=auto",
+		"-o", "ControlPath=~/.ssh/egdir-%r@%h:%p", "-o", "ControlPersist=120"}
+}
+
+// stateDir holds the forwarded socket and bookkeeping for one host.
+func (t Target) stateDir() string {
+	home, _ := os.UserHomeDir()
+	key := strings.NewReplacer("@", "_", ":", "_", "/", "_").Replace(t.Host)
+	return filepath.Join(home, ".local/state/egdir/remote", key)
+}
+
+// Socket is the local path where the box's socket is forwarded.
+func (t Target) Socket() string { return filepath.Join(t.stateDir(), "eg.sock") }
+
+// Run runs a command on the box and returns its stdout. ssh joins remote
+// arguments with spaces and hands them to the login shell, so they are
+// quoted here to arrive as given.
+func (t Target) Run(ctx context.Context, args ...string) (string, error) {
+	argv := append(append([]string{"ssh"}, sshOpts()...), t.Host, "--", Quote(args))
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	out, err := cmd.Output()
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
+			return "", fmt.Errorf("%s: %s", t.Host, strings.TrimSpace(string(ee.Stderr)))
+		}
+		return "", fmt.Errorf("%s: %w", t.Host, err)
+	}
+	return string(out), nil
+}
+
+// Connect makes sure the box's supervisor is up and its socket is forwarded
+// to Socket(). It is safe to call when a forward already exists.
+func (t Target) Connect(ctx context.Context) error {
+	if err := os.MkdirAll(t.stateDir(), 0o700); err != nil {
+		return err
+	}
+	if alive(t.Socket()) {
+		return nil
+	}
+	// Starting the daemon on demand is what any eg command does; readlink gives the absolute socket path.
+	out, err := t.Run(ctx, "sh", "-lc", "eg ls >/dev/null && readlink -f ~/.local/state/egdir/eg.sock")
+	if err != nil {
+		return fmt.Errorf("eg on %s: %w (is eg installed there? egdir apply builds it)", t.Host, err)
+	}
+	remoteSock := strings.TrimSpace(out)
+	if remoteSock == "" {
+		return fmt.Errorf("eg on %s did not report its socket", t.Host)
+	}
+	_ = os.Remove(t.Socket())
+	argv := append([]string{"ssh"}, sshOpts()...)
+	argv = append(argv, "-o", "StreamLocalBindUnlink=yes", "-o", "ExitOnForwardFailure=yes", "-N", "-f",
+		"-L", t.Socket()+":"+remoteSock, t.Host)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("forward %s: %w", t.Host, err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if alive(t.Socket()) {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return fmt.Errorf("forwarded socket %s did not come up", t.Socket())
+}
+
+// alive reports whether something answers on the socket.
+func alive(path string) bool {
+	if _, err := os.Stat(path); err != nil {
+		return false
+	}
+	d, err := dialTimeout(path, time.Second)
+	if err != nil {
+		return false
+	}
+	d.Close()
+	return true
+}
+
+// Wrap turns a command meant for the box's terminal into one for this one.
+func (t Target) Wrap(argv []string) []string {
+	out := append([]string{"ssh"}, sshOpts()...)
+	out = append(out, "-t", t.Host, "--")
+	return append(out, Quote(argv))
+}
+
+// Quote renders argv for the remote shell.
+func Quote(argv []string) string {
+	parts := make([]string, len(argv))
+	for i, a := range argv {
+		if a == ";" {
+			parts[i] = `\;`
+			continue
+		}
+		parts[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+	}
+	return strings.Join(parts, " ")
+}
+
+// LastFocus remembers the viewer session handed out last, so a laptop-side
+// `eg back` can release it (the laptop's tmux swallows the box's prefix).
+func (t Target) LastFocus() string {
+	b, err := os.ReadFile(filepath.Join(t.stateDir(), "last-focus"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func (t Target) SetLastFocus(session string) {
+	_ = os.MkdirAll(t.stateDir(), 0o700)
+	if session == "" {
+		_ = os.Remove(filepath.Join(t.stateDir(), "last-focus"))
+		return
+	}
+	_ = os.WriteFile(filepath.Join(t.stateDir(), "last-focus"), []byte(session+"\n"), 0o600)
+}

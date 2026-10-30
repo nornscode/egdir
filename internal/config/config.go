@@ -18,6 +18,7 @@ type Config struct {
 	Paths      Paths               `toml:"paths"`
 	Supervisor Supervisor          `toml:"supervisor"`
 	Tmux       Tmux                `toml:"tmux"`
+	Remote     Remote              `toml:"remote"`
 	Keys       map[string][]string `toml:"keys"`
 	Profiles   map[string]Profile  `toml:"profiles"`
 	Defaults   Defaults            `toml:"defaults"`
@@ -42,6 +43,11 @@ type Tmux struct {
 	MainSession string `toml:"main_session"`
 	SocketName  string `toml:"socket_name"` // -L; empty for the default server
 	ReturnKey   string `toml:"return_key"`  // documentation of the prefix binding that runs `eg back`
+}
+
+// Remote names the box to drive from this machine. Empty means "this is the box".
+type Remote struct {
+	Host string `toml:"host"` // user@host or an ssh config Host; $EG_HOST overrides
 }
 
 type Profile struct {
@@ -126,6 +132,14 @@ func Load() (Config, error) {
 }
 
 func LoadFile(path string) (Config, error) {
+	cfg, err := loadFile(path)
+	if h := os.Getenv("EG_HOST"); h != "" {
+		cfg.Remote.Host = h
+	}
+	return cfg, err
+}
+
+func loadFile(path string) (Config, error) {
 	cfg := Default()
 	// Keys from the file replace the default binding for that action only.
 	userKeys := map[string][]string{}
@@ -193,6 +207,9 @@ func merge(cfg *Config, f Config, meta toml.MetaData) {
 	}
 	if set("defaults", "profile") {
 		cfg.Defaults.Profile = f.Defaults.Profile
+	}
+	if set("remote", "host") {
+		cfg.Remote.Host = f.Remote.Host
 	}
 	for action, keys := range f.Keys {
 		cfg.Keys[action] = keys

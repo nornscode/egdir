@@ -42,6 +42,7 @@ import (
 	"github.com/nornscode/egdir/internal/config"
 	"github.com/nornscode/egdir/internal/model"
 	"github.com/nornscode/egdir/internal/proto"
+	"github.com/nornscode/egdir/internal/remote"
 	"github.com/nornscode/egdir/internal/store"
 	"github.com/nornscode/egdir/internal/supervisor"
 	"github.com/nornscode/egdir/internal/tui"
@@ -68,6 +69,9 @@ func run(args []string) error {
 	case "", "tui":
 		return runTUI(cfg)
 	case "daemon":
+		if cfg.Remote.Host != "" {
+			return fmt.Errorf("[remote] host is set to %s; the daemon runs there, not here (unset EG_HOST to run one locally)", cfg.Remote.Host)
+		}
 		return runDaemon(cfg)
 	case "config":
 		b, _ := json.MarshalIndent(cfg, "", "  ")
@@ -122,7 +126,23 @@ func run(args []string) error {
 	return fmt.Errorf("unknown command %q; eg help", cmd)
 }
 
+// box is the remote target when this machine drives another, else nil.
+func box(cfg config.Config) *remote.Target {
+	if cfg.Remote.Host == "" {
+		return nil
+	}
+	return &remote.Target{Host: cfg.Remote.Host}
+}
+
 func connect(cfg config.Config) (*client.Client, error) {
+	if t := box(cfg); t != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := t.Connect(ctx); err != nil {
+			return nil, err
+		}
+		return client.Dial(t.Socket())
+	}
 	exe, _ := os.Executable()
 	return client.Connect(cfg.Paths.Socket, exe, cfg.Paths.Log)
 }
@@ -151,7 +171,7 @@ func runTUI(cfg config.Config) error {
 		return err
 	}
 	defer c.Close()
-	return tui.Run(cfg, c)
+	return tui.Run(cfg, c, box(cfg))
 }
 
 func simple(ctx context.Context, c *client.Client, method string, args []string, usage string) error {
@@ -259,9 +279,11 @@ func cmdAttention(ctx context.Context, c *client.Client) error {
 	return nil
 }
 
-// clientInfo describes the tmux client we are running in, if any.
+// clientInfo describes the tmux client we are running in, if any. On a
+// laptop driving a box, the local tmux is not the box's: always the
+// ordinary-terminal path.
 func clientInfo(cfg config.Config) proto.ClientInfo {
-	if os.Getenv("TMUX") == "" {
+	if os.Getenv("TMUX") == "" || cfg.Remote.Host != "" {
 		return proto.ClientInfo{}
 	}
 	args := []string{}
@@ -292,7 +314,13 @@ func cmdFocus(ctx context.Context, c *client.Client, args []string) error {
 	if res.Switched {
 		return nil
 	}
-	cmd := exec.Command(res.Argv[0], res.Argv[1:]...)
+	argv := res.Argv
+	if t := box(cfg); t != nil {
+		argv = t.Wrap(argv)
+		t.SetLastFocus(res.Session)
+		defer t.SetLastFocus("")
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	err := cmd.Run()
 	if res.Session != "" {
@@ -302,12 +330,21 @@ func cmdFocus(ctx context.Context, c *client.Client, args []string) error {
 }
 
 func cmdBack(ctx context.Context, c *client.Client, args []string) error {
+	cfg, _ := config.Load()
+	if t := box(cfg); t != nil {
+		// On the laptop there is no box tmux client to move; end the viewer session we handed out, which
+		// detaches the ssh and returns the terminal to the TUI or shell.
+		if last := t.LastFocus(); last != "" {
+			t.SetLastFocus("")
+			return c.Call(ctx, "focus.release", proto.ReleaseParams{Session: last}, nil)
+		}
+		return fmt.Errorf("nothing to go back from")
+	}
 	tty := ""
 	if len(args) > 0 {
 		tty = args[0]
 	}
 	if tty == "" {
-		cfg, _ := config.Load()
 		tty = clientInfo(cfg).TTY
 	}
 	var res proto.BackResult
@@ -428,4 +465,6 @@ const usage = `eg: egdir's agent harness
   eg config               the effective configuration
 
 AGENT is an id, workspace/name, or a window name. Config: ~/.config/egdir/eg.toml ($EG_CONFIG).
+From a laptop, set [remote] host (or $EG_HOST) to the box: the supervisor runs there and
+every command above drives it over ssh.
 `

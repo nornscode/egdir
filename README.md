@@ -79,4 +79,4 @@ Transcripts live in `~/.claude/projects` on the disk; back that directory up wit
 
 ## eg: the TUI
 
-`eg` is the keyboard overview of every agent on the box, with an attention queue and one key into any agent's real tmux pane. `go build -o ~/.local/bin/eg ./cmd/eg`, then `eg`. See [docs/eg.md](docs/eg.md).
+`eg` is the keyboard overview of every agent on the box, with an attention queue and one key into any agent's real tmux pane. `go build -o ~/.local/bin/eg ./cmd/eg`, then `eg` on the box, or on the laptop with `[remote] host` pointing at the box. See [docs/eg.md](docs/eg.md).

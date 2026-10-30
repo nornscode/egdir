@@ -22,6 +22,12 @@ return_key   = "g"   # documents the prefix binding in tmux.conf that runs `eg b
 [defaults]
 profile = "claude"
 
+# On a laptop: drive the box instead of this machine. The supervisor runs on
+# the box; eg forwards its socket over ssh and enters agents with `ssh -t`.
+# $EG_HOST overrides. Leave empty on the box itself.
+[remote]
+host = ""   # e.g. "amackera@10.0.0.143" or an ssh config Host
+
 # Keys name actions. A key bound here replaces the default for that action only.
 # Two-key chords are written with a space ("g g"). Names follow Bubble Tea:
 # "enter", "esc", "tab", "up", "down", "ctrl+p", "pgdown", "home", "G".

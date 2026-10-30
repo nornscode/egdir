@@ -21,6 +21,7 @@ import (
 	"github.com/nornscode/egdir/internal/config"
 	"github.com/nornscode/egdir/internal/model"
 	"github.com/nornscode/egdir/internal/proto"
+	"github.com/nornscode/egdir/internal/remote"
 )
 
 type mode int
@@ -50,6 +51,7 @@ type row struct {
 type Model struct {
 	cfg    config.Config
 	c      *client.Client
+	box    *remote.Target   // the box we drive from here, or nil when this is the box
 	client proto.ClientInfo // the tmux client we run in, if any
 	keys   map[string]string
 
@@ -90,11 +92,14 @@ type (
 	disconnect struct{}
 )
 
-func Run(cfg config.Config, c *client.Client) error {
+func Run(cfg config.Config, c *client.Client, box *remote.Target) error {
 	ti := textinput.New()
 	ti.Prompt = "> "
 	ti.SetStyles(textinput.DefaultDarkStyles())
-	m := &Model{cfg: cfg, c: c, client: tmuxClient(cfg), keys: bindings(cfg.Keys), input: ti, showPreview: true}
+	m := &Model{cfg: cfg, c: c, box: box, keys: bindings(cfg.Keys), input: ti, showPreview: true}
+	if box == nil {
+		m.client = tmuxClient(cfg)
+	}
 	_, err := tea.NewProgram(m).Run()
 	if m.client.TTY != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -274,9 +279,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(res.Argv) == 0 {
 			return m, nil
 		}
-		cmd := exec.Command(res.Argv[0], res.Argv[1:]...)
+		argv := res.Argv
+		if m.box != nil {
+			argv = m.box.Wrap(argv)
+			m.box.SetLastFocus(res.Session)
+		}
+		cmd := exec.Command(argv[0], argv[1:]...)
 		return m, tea.ExecProcess(cmd, func(err error) tea.Msg { return execDone{res.Session} })
 	case execDone:
+		if m.box != nil {
+			m.box.SetLastFocus("")
+		}
 		if msg.session != "" {
 			c := m.c
 			return m, func() tea.Msg {
@@ -745,7 +758,11 @@ func (m *Model) View() tea.View {
 
 func (m *Model) viewHeader() string {
 	n := m.attentionCount()
-	left := bold.Render(" eg ") + dim.Render(m.state.Host) + fmt.Sprintf("  %d agents", len(m.state.Agents))
+	host := m.state.Host
+	if m.box != nil {
+		host += dim.Render(" via ssh")
+	}
+	left := bold.Render(" eg ") + dim.Render(host) + fmt.Sprintf("  %d agents", len(m.state.Agents))
 	if n > 0 {
 		left += "  " + attnSt.Render(fmt.Sprintf("%d need you", n))
 	}
@@ -989,7 +1006,11 @@ func (m *Model) viewHelp() string {
 		b.WriteString(fmt.Sprintf(" %-16s %-44s %s\n", m.keysFor(id), titles[id], dim.Render(id)))
 	}
 	b.WriteString("\n" + bold.Render(" inside an agent") + "\n")
-	b.WriteString(" prefix+" + m.cfg.Tmux.ReturnKey + "          back to this overview (runs `eg back`)\n")
+	if m.box != nil {
+		b.WriteString(" prefix+" + m.cfg.Tmux.ReturnKey + " in your own tmux, bound to `eg back`, or the box's prefix+d: back to this overview\n")
+	} else {
+		b.WriteString(" prefix+" + m.cfg.Tmux.ReturnKey + "          back to this overview (runs `eg back`)\n")
+	}
 	b.WriteString(dim.Render(" the agent's own keys work as usual; eg is not in the way") + "\n\n")
 	b.WriteString(bold.Render(" states") + "\n")
 	b.WriteString(" " + colors[model.ActivityWorking].Render("● working") + "  " + colors[model.ActivityWaiting].Render("◆ waiting") + "  " +

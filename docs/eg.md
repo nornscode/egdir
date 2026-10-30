@@ -39,6 +39,36 @@ Configuration lives in `~/.config/egdir/eg.toml` (`$EG_CONFIG` overrides).
 `examples/eg.toml` lists every key with its default. Errors name the key and
 the fix.
 
+## From a laptop
+
+The Mac is the daily driver and the box is the workhorse, so `eg` runs on
+both. On the laptop set the box once:
+
+```
+go build -o ~/.local/bin/eg ./cmd/eg
+mkdir -p ~/.config/egdir && printf '[remote]\nhost = "amackera@10.0.0.143"\n' > ~/.config/egdir/eg.toml
+eg
+```
+
+`$EG_HOST` overrides the file. In this mode nothing runs locally but the
+UI: the supervisor runs on the box (started on demand over ssh), its socket
+is forwarded to `~/.local/state/egdir/remote/<host>/eg.sock` through a
+shared ssh connection, every command drives it, and entering an agent runs
+`ssh -t BOX tmux attach …` in your terminal. The header says `via ssh`.
+
+Coming back: the box's own `prefix g` or `prefix d` works when your terminal
+is not inside a laptop tmux. Inside a laptop tmux, the laptop's prefix wins,
+so bind it there:
+
+```
+bind-key g run-shell "~/.local/bin/eg back"   # ~/.tmux.conf on the laptop
+```
+
+On the laptop `eg back` releases the viewer session it last handed out,
+which ends the ssh and returns you to the TUI. When the box moves to the
+cloud, only `[remote] host` changes. Workspace ports still come back with
+`bin/egdir-remote tunnel NAME`.
+
 ## The keyboard
 
 Navigate mode is the overview. The footer shows the common keys; `?` shows
