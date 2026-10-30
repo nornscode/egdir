@@ -229,8 +229,7 @@ func TestDeltaFramesPatchTheScreen(t *testing.T) {
 	if got := m.screen.Lines; len(got) != 3 || got[1] != "TWO" || got[0] != "one" || m.screen.CursorY != 2 {
 		t.Fatalf("delta not applied: %v", got)
 	}
-	m.applyFrame(proto.ScreenResult{Agent: "a1", Delta: map[int]string{0: "x"}, Rows: 5})
-	if m.screen.Lines[0] != "one" {
-		t.Fatal("a delta for a different row count must be ignored, not applied")
+	if !m.applyFrame(proto.ScreenResult{Agent: "a1", Delta: map[int]string{0: "x"}, Rows: 5}) || m.screen.Lines[0] != "one" {
+		t.Fatal("a delta with no base must be refused and ask for a full frame")
 	}
 }

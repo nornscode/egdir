@@ -344,7 +344,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case eventMsg:
 		if msg.Type == "screen" && msg.Screen != nil {
 			if a := m.selected(); a != nil && a.ID == msg.Screen.Agent {
-				m.applyFrame(*msg.Screen)
+				if m.applyFrame(*msg.Screen) {
+					return m, tea.Batch(m.listen(), m.rewatch())
+				}
 			}
 			return m, m.listen()
 		}
@@ -598,8 +600,11 @@ func (m *Model) submitPrompt(text string) tea.Cmd {
 }
 
 // applyFrame folds a pushed frame into the screen: a full frame replaces
-// it, a delta patches the rows that changed.
-func (m *Model) applyFrame(f proto.ScreenResult) {
+// it, a delta patches the rows that changed. A delta with no base to patch
+// (a full frame was missed while the selection moved) returns true: the
+// caller restarts the stream, whose first frame is always full.
+func (m *Model) applyFrame(f proto.ScreenResult) (needFull bool) {
+	debugf("frame agent=%s for=%s delta=%d rows=%d have=%d full=%d", f.Agent, m.screenFor, len(f.Delta), f.Rows, len(m.screen.Lines), len(f.Lines))
 	if f.Delta != nil && m.screenFor == f.Agent && len(m.screen.Lines) == f.Rows {
 		lines := append([]string{}, m.screen.Lines...)
 		for i, l := range f.Delta {
@@ -609,10 +614,30 @@ func (m *Model) applyFrame(f proto.ScreenResult) {
 		}
 		f.Lines, f.Delta = lines, nil
 	} else if f.Delta != nil {
-		// A delta against a frame we do not have: keep what we have until a full frame comes.
-		return
+		return true
 	}
 	m.screen, m.screenFor = f, f.Agent
+	return false
+}
+
+// rewatch restarts the stream for the selected agent.
+func (m *Model) rewatch() tea.Cmd {
+	m.watching = ""
+	return m.watch()
+}
+
+// debugf appends to $EG_DEBUG when set.
+func debugf(format string, args ...any) {
+	path := os.Getenv("EG_DEBUG")
+	if path == "" {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, time.Now().Format("15:04:05.000 ")+format+"\n", args...)
 }
 
 // click selects a row in the list or enters the agent's pane.
