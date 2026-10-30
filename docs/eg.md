@@ -112,6 +112,12 @@ reports the agent's own command and a crash leaves its last screen in a dead
 pane. `eg resume` restarts it in that pane. (A command started behind a
 wrapper shell, as `egdir new` does today, shows up as `bash`.)
 
+An agent's state is only as good as its last report. Agents without fresh
+hook evidence show `unknown` (no hook has ever reported for that window) or
+`working?` (a report that is older than `stale_after`). `waiting` means the
+agent reported it is waiting for input of some kind: a question, a
+permission ask, or a dialog such as the first-run theme picker. eg presents
+it as needing attention and leaves what kind to the agent's own screen.
 Each observation records its source and time. The TUI and `eg ls` mark
 `working?` when a working report is older than `stale_after` (an API error
 ends a turn without a Stop hook) and `state~` when the state is inferred from
@@ -130,6 +136,15 @@ a permission prompt it cancels that tool call and ends the turn without
 running it; at an idle prompt it does nothing; at the first-run theme picker
 it does nothing. Profiles for agents that stop on Ctrl-C set
 `interrupt = ["C-c"]`.
+
+## Stale clients
+
+A tty path is reused by the next terminal. When a client vanishes without
+the TUI's `client.leave` (a dropped SSH session, a killed terminal) the
+supervisor removes its record once no tmux client holds that tty, and kills
+private `eg-*` sessions that have had no client for 90 seconds, on the host
+and inside containers. A new client that gets the same tty starts from
+where it actually is; nothing from the old record is applied to it.
 
 ## Protocol
 

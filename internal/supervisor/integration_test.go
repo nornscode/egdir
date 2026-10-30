@@ -297,3 +297,61 @@ func TestBackPerClient(t *testing.T) {
 		t.Fatalf("private sessions left behind: %s", out)
 	}
 }
+
+// TestSweepForgetsVanishedClients: a client that disappears without leave
+// loses its record and private session once the grace period passes, so a
+// later client on the same tty starts clean.
+func TestSweepForgetsVanishedClients(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not installed")
+	}
+	srv := testServer(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	if _, err := srv.NewSession(ctx, "main", "overview", dir, "sleep 300"); err != nil {
+		t.Fatal(err)
+	}
+	ov, _ := srv.Display(ctx, "main:overview", "#{window_id}")
+	if _, err := srv.NewWindow(ctx, "main", "claude", dir, "sleep 300", nil); err != nil {
+		t.Fatal(err)
+	}
+	svc, st := testService(t, srv, dir)
+	defer st.Close()
+	svc.Reconcile(ctx)
+	client := exec.Command("python3", filepath.Join("..", "..", "tests", "ptyclient.py"), "20", "--", "tmux", "-L", srv.SocketName, "attach", "-t", "main")
+	if err := client.Start(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(700 * time.Millisecond)
+	refs, _ := srv.ClientSessions(ctx)
+	if len(refs) != 1 {
+		t.Fatalf("clients: %+v", refs)
+	}
+	tty := refs[0].TTY
+	if _, perr := svc.Focus(ctx, proto.FocusParams{AgentRef: proto.AgentRef{Agent: "main/claude"}, Client: proto.ClientInfo{TTY: tty, Overview: ov}}); perr != nil {
+		t.Fatal(perr)
+	}
+	viewer := srv.ClientSessionOf(ctx, tty)
+	if !strings.HasPrefix(viewer, "eg-") {
+		t.Fatalf("viewer %q", viewer)
+	}
+	// The terminal dies without leave.
+	_ = client.Process.Kill()
+	_ = client.Wait()
+	time.Sleep(300 * time.Millisecond)
+	svc.sweep(ctx) // within grace: nothing happens yet
+	if _, found, _ := st.Client(ctx, tty); !found || !srv.HasSession(ctx, viewer) {
+		t.Fatal("sweep removed a client inside the grace period")
+	}
+	svc.now = func() time.Time { return time.Now().Add(2 * sweepGrace) }
+	svc.sweep(ctx)
+	if _, found, _ := st.Client(ctx, tty); found {
+		t.Fatal("record survived the sweep")
+	}
+	if srv.HasSession(ctx, viewer) {
+		t.Fatal("private session survived the sweep")
+	}
+	if cur, _ := srv.Display(ctx, "main:", "#{window_name}"); cur != "overview" {
+		t.Fatalf("main's current window moved to %q", cur)
+	}
+}

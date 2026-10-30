@@ -860,23 +860,29 @@ func (m *Model) viewDetail(w, h int) string {
 	if a.Stale {
 		line += errSt.Render(" stale")
 	}
-	src := string(a.Observation.Source)
-	if src == "" {
-		src = "never reported"
-	} else {
-		src = "from " + src
-	}
-	if a.Inferred && a.Observation.Source != "" {
-		src += " (inferred)"
-	}
-	if !a.Observation.At.IsZero() {
-		src += ", " + model.FormatAge(time.Since(a.Observation.At)) + " ago"
-	}
-	if a.Observation.Event != "" {
-		src += ", " + a.Observation.Event
-	}
-	line += dim.Render("  " + src)
 	b.WriteString(ansi.Truncate(line, w, "…") + "\n")
+	// Evidence: where the state came from and how old it is. Unknown and stale states say so.
+	ev := " evidence  "
+	switch {
+	case a.Observation.At.IsZero():
+		ev += "none yet: no hook has reported for this window"
+	default:
+		src := string(a.Observation.Source)
+		if src == "" {
+			src = "unknown"
+		}
+		if a.Inferred {
+			src += " (inferred, not reported by the agent)"
+		}
+		ev += src + ", " + model.FormatAge(time.Since(a.Observation.At)) + " ago"
+		if a.Observation.Event != "" {
+			ev += ", " + a.Observation.Event
+		}
+		if a.Stale {
+			ev += "; no fresh report, the turn may have ended without a Stop hook"
+		}
+	}
+	b.WriteString(ansi.Truncate(dim.Render(ev), w, "…") + "\n")
 	lc := " " + string(a.Lifecycle)
 	if a.Command != "" {
 		lc += dim.Render("  running " + a.Command)
@@ -886,10 +892,10 @@ func (m *Model) viewDetail(w, h int) string {
 	}
 	b.WriteString(ansi.Truncate(lc, w, "…") + "\n")
 	if a.Attention != model.AttentionNone {
-		b.WriteString(ansi.Truncate(" "+attnSt.Render("needs you: "+string(a.Attention)), w, "…") + "\n")
+		b.WriteString(ansi.Truncate(" "+attnSt.Render("needs you  "+attentionWhy(a.Attention)), w, "…") + "\n")
 	}
 	if a.Observation.Message != "" {
-		b.WriteString(ansi.Truncate(" "+a.Observation.Message, w, "…") + "\n")
+		b.WriteString(ansi.Truncate(" it said   "+a.Observation.Message, w, "…") + "\n")
 	}
 	b.WriteString(ansi.Truncate(dim.Render(" "+a.Dir), w, "…") + "\n")
 	used := strings.Count(b.String(), "\n")
@@ -920,6 +926,23 @@ func (m *Model) viewDetail(w, h int) string {
 		out[i] = l + strings.Repeat(" ", max(0, w-ansi.StringWidth(l)))
 	}
 	return strings.Join(out, "\n")
+}
+
+// attentionWhy says what an attention kind means without claiming more than
+// the agent reported: "waiting" covers a question, a permission ask, or any
+// other dialog, and only its screen tells which.
+func attentionWhy(a model.Attention) string {
+	switch a {
+	case model.AttentionWaiting:
+		return "waiting for input: a question, a permission ask, or a dialog; its screen says which"
+	case model.AttentionFailed:
+		return "failed: the process left mid-turn or reported an error"
+	case model.AttentionCompleted:
+		return "a turn finished since you last looked"
+	case model.AttentionExited:
+		return "the agent exited; the window shows a shell or its last screen"
+	}
+	return string(a)
 }
 
 func (m *Model) viewPalette() string {

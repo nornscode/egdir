@@ -99,8 +99,10 @@ func (s *Service) loop(ctx context.Context) {
 		case <-fast.C:
 			s.reconcileLocal(ctx)
 			s.pollHookFiles(ctx)
+			s.sweep(ctx)
 		case <-slow.C:
 			s.reconcileManaged(ctx)
+			s.sweepContainers(ctx)
 		}
 	}
 }

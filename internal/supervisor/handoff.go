@@ -78,7 +78,11 @@ func (s *Service) Focus(ctx context.Context, p proto.FocusParams) (proto.FocusRe
 	}
 	current := s.clientSession(ctx, p.Client.TTY)
 	if !found || (current != rec.ViewerSession && current != rec.WrapperSession) {
-		// First focus, or the client went somewhere on its own since: remember where it is now.
+		// First focus, a client that moved on its own, or a tty reused by a new client after
+		// the old one vanished: nothing from the old record applies. Its wrapper goes now.
+		if found && rec.WrapperSession != "" {
+			s.killWrapper(ctx, rec.WrapperSession, ttyKey(p.Client.TTY))
+		}
 		rec = store.ClientRecord{TTY: p.Client.TTY, OriginSession: current}
 	}
 	if p.Client.Overview != "" {

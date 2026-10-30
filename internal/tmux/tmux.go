@@ -334,3 +334,48 @@ func (s Server) SwitchClientLast(ctx context.Context, tty string) error {
 	_, err := s.run(ctx, "switch-client", "-c", tty, "-l")
 	return err
 }
+
+// ClientRef is one attached client.
+type ClientRef struct {
+	TTY     string
+	Session string
+}
+
+// ClientSessions lists attached clients with their sessions.
+func (s Server) ClientSessions(ctx context.Context) ([]ClientRef, error) {
+	out, err := s.run(ctx, "list-clients", "-F", "#{client_tty}"+sep+"#{client_session}")
+	if err != nil {
+		if strings.Contains(err.Error(), "no server running") {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var refs []ClientRef
+	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		if f := strings.Split(line, sep); len(f) == 2 && f[0] != "" {
+			refs = append(refs, ClientRef{TTY: f[0], Session: f[1]})
+		}
+	}
+	return refs, nil
+}
+
+// PrivateSessions lists sessions whose name starts with prefix, that have no
+// client attached, and that are older than grace.
+func (s Server) PrivateSessions(ctx context.Context, prefix string, grace time.Duration, now time.Time) []string {
+	out, err := s.run(ctx, "list-sessions", "-F", "#{session_name}"+sep+"#{session_attached}"+sep+"#{session_created}")
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		f := strings.Split(line, sep)
+		if len(f) != 3 || !strings.HasPrefix(f[0], prefix) || f[1] != "0" {
+			continue
+		}
+		created, _ := strconv.ParseInt(f[2], 10, 64)
+		if created == 0 || now.Sub(time.Unix(created, 0)) > grace {
+			names = append(names, f[0])
+		}
+	}
+	return names
+}
