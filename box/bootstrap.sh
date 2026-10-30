@@ -21,7 +21,8 @@ if [ ${#missing[@]} -gt 0 ]; then
     command -v apt-get >/dev/null && sudo apt-get update -qq
     "${install_cmd[@]}" "${missing[@]}"
   else
-    echo "install these first:  $hint ${missing[*]}"; exit 1
+    # The installer fetches gh itself and egdir needs none of the rest to run; say what is missing and go on.
+    echo "note: sudo needs a password here, so these were not installed:  $hint ${missing[*]}"
   fi
 fi
 command -v docker >/dev/null || echo "note: docker is not installed; projects that use compose will want it (https://get.docker.com)"

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Push the box's secrets over ssh and run the bootstrap, which clones egdir and installs. Safe to re-run.
+# Usage: bin/egdir-setup [user@host]   (default: EGDIR_HOST from .env, else the ssh Host "egdir")
 set -euo pipefail
 cd "$(dirname "$0")/.."
 set -a; source .env; set +a
 EGDIR_USER=${EGDIR_USER:-anson}
-target=${EGDIR_HOST:-egdir}   # an ~/.ssh/config Host, written by egdir-create
+target=${1:-${EGDIR_HOST:-egdir}}   # an ~/.ssh/config Host, written by egdir-create, or user@host
 
 echo "waiting for ssh to $target..."
 until ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new "$target" true 2>/dev/null; do sleep 5; done
