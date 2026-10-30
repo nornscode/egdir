@@ -33,10 +33,12 @@ func (s *Service) watch(ctx context.Context, p proto.WatchParams, push func(prot
 	ctx, cancel := context.WithCancel(ctx)
 	go func() {
 		var last uint64
+		var prev []string
 		sized := p.Width == 0 || p.Height == 0
 		for ctx.Err() == nil {
 			err := server.StreamScreen(ctx, pane, 30*time.Millisecond, func(sc tmuxScreen, err error) bool {
 				if err != nil {
+					prev = nil
 					return push(proto.ScreenResult{Agent: id, Lines: []string{"(" + err.Error() + ")"}})
 				}
 				if !sized && sc.Clients == 0 && (sc.Width != p.Width || sc.Height != p.Height) {
@@ -48,11 +50,27 @@ func (s *Service) watch(ctx context.Context, p proto.WatchParams, push func(prot
 				h := fnv.New64a()
 				h.Write([]byte(strings.Join(sc.Lines, "\n")))
 				h.Write([]byte{byte(sc.CursorX), byte(sc.CursorX >> 8), byte(sc.CursorY), byte(sc.CursorY >> 8)})
-				if sum := h.Sum64(); sum != last {
-					last = sum
-					return push(proto.ScreenResult{Agent: id, Lines: sc.Lines, CursorX: sc.CursorX, CursorY: sc.CursorY, Width: sc.Width, Height: sc.Height, InMode: sc.InMode, Clients: sc.Clients})
+				sum := h.Sum64()
+				if sum == last {
+					return true
 				}
-				return true
+				last = sum
+				frame := proto.ScreenResult{Agent: id, CursorX: sc.CursorX, CursorY: sc.CursorY, Width: sc.Width, Height: sc.Height, InMode: sc.InMode, Clients: sc.Clients}
+				if prev != nil && len(prev) == len(sc.Lines) {
+					frame.Delta, frame.Rows = map[int]string{}, len(sc.Lines)
+					for i, l := range sc.Lines {
+						if l != prev[i] {
+							frame.Delta[i] = l
+						}
+					}
+					if len(frame.Delta) > len(sc.Lines)/2 {
+						frame.Delta, frame.Lines = nil, sc.Lines // most rows changed: a full frame is smaller
+					}
+				} else {
+					frame.Lines = sc.Lines
+				}
+				prev = sc.Lines
+				return push(frame)
 			})
 			if ctx.Err() != nil {
 				return

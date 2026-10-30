@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -443,12 +444,15 @@ func (s Server) StreamScreen(ctx context.Context, target string, interval time.D
 	if s.SocketName != "" {
 		tmuxCmd += " -L " + Quote([]string{s.SocketName})
 	}
-	script := fmt.Sprintf(`while :; do %[1]s display-message -p -t %[2]s %[3]s \; capture-pane -e -p -t %[2]s 2>&1 || echo; printf '\036\n'; sleep %[4]s; done`,
+	// A write that fails means the reader is gone: exit, whatever SIGPIPE is set to
+	// (systemd starts services with it ignored, and the loop must not outlive us).
+	script := fmt.Sprintf(`while :; do { %[1]s display-message -p -t %[2]s %[3]s \; capture-pane -e -p -t %[2]s 2>&1 || echo; } ; printf '\036\n' || exit; sleep %[4]s; done`,
 		tmuxCmd, Quote([]string{target}), Quote([]string{infoFormat}), fmt.Sprintf("%.3f", interval.Seconds()))
 	argv := append([]string{}, s.Prefix...)
 	argv = append(argv, "sh", "-c", script)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Cancel = func() error { return cmd.Process.Kill() }
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return err

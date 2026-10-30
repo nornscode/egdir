@@ -344,7 +344,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case eventMsg:
 		if msg.Type == "screen" && msg.Screen != nil {
 			if a := m.selected(); a != nil && a.ID == msg.Screen.Agent {
-				m.screen, m.screenFor = *msg.Screen, a.ID
+				m.applyFrame(*msg.Screen)
 			}
 			return m, m.listen()
 		}
@@ -590,6 +590,24 @@ func (m *Model) submitPrompt(text string) tea.Cmd {
 		return m.call("workspace.create", p, nil, "created "+p.Name)
 	}
 	return nil
+}
+
+// applyFrame folds a pushed frame into the screen: a full frame replaces
+// it, a delta patches the rows that changed.
+func (m *Model) applyFrame(f proto.ScreenResult) {
+	if f.Delta != nil && m.screenFor == f.Agent && len(m.screen.Lines) == f.Rows {
+		lines := append([]string{}, m.screen.Lines...)
+		for i, l := range f.Delta {
+			if i >= 0 && i < len(lines) {
+				lines[i] = l
+			}
+		}
+		f.Lines, f.Delta = lines, nil
+	} else if f.Delta != nil {
+		// A delta against a frame we do not have: keep what we have until a full frame comes.
+		return
+	}
+	m.screen, m.screenFor = f, f.Agent
 }
 
 // click selects a row in the list or enters the agent's pane.

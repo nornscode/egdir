@@ -172,14 +172,18 @@ type ScreenParams struct {
 }
 
 type ScreenResult struct {
-	Agent   string   `json:"agent,omitempty"`
-	Lines   []string `json:"lines"` // styled with SGR escapes
-	CursorX int      `json:"cursor_x"`
-	CursorY int      `json:"cursor_y"`
-	Width   int      `json:"width"`
-	Height  int      `json:"height"`
-	InMode  bool     `json:"in_mode"`
-	Clients int      `json:"clients"`
+	Agent string   `json:"agent,omitempty"`
+	Lines []string `json:"lines,omitempty"` // styled with SGR escapes; the whole pane, or absent on a delta
+	// Delta frames carry only the rows that changed since the previous frame
+	// on this stream, keyed by row number, so a keystroke's echo is one small write.
+	Delta   map[int]string `json:"delta,omitempty"`
+	Rows    int            `json:"rows,omitempty"` // row count the delta applies to
+	CursorX int            `json:"cursor_x"`
+	CursorY int            `json:"cursor_y"`
+	Width   int            `json:"width"`
+	Height  int            `json:"height"`
+	InMode  bool           `json:"in_mode"`
+	Clients int            `json:"clients"`
 }
 
 // WatchParams asks this connection for a stream of "screen" events for one

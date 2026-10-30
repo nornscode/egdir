@@ -23,7 +23,7 @@ type Target struct {
 
 func sshOpts() []string {
 	return []string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ControlMaster=auto",
-		"-o", "ControlPath=~/.ssh/egdir-%r@%h:%p", "-o", "ControlPersist=120"}
+		"-o", "ControlPath=~/.ssh/egdir-%r@%h:%p", "-o", "ControlPersist=yes"}
 }
 
 // stateDir holds the forwarded socket and bookkeeping for one host.
@@ -72,6 +72,15 @@ func (t Target) Connect(ctx context.Context) error {
 		return fmt.Errorf("eg on %s did not report its socket", t.Host)
 	}
 	_ = os.Remove(t.Socket())
+	// The forward rides the shared master connection. ssh and sshd send small
+	// writes without delay only on an interactive session, so the master is
+	// opened with a pty and a sleeping command; frames and keystrokes then
+	// cross the LAN in milliseconds instead of waiting on delayed ACKs.
+	master := append([]string{"ssh"}, sshOpts()...)
+	master = append(master, "-tt", "-f", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", t.Host, "--", "exec sleep 2147483647")
+	mc := exec.CommandContext(ctx, master[0], master[1:]...)
+	mc.Stdin, _ = os.Open(os.DevNull)
+	_ = mc.Run() // a master may already exist; the forward below tells us if nothing works
 	argv := append([]string{"ssh"}, sshOpts()...)
 	argv = append(argv, "-o", "StreamLocalBindUnlink=yes", "-o", "ExitOnForwardFailure=yes", "-N", "-f",
 		"-L", t.Socket()+":"+remoteSock, t.Host)

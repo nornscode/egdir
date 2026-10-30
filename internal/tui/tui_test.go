@@ -221,3 +221,16 @@ func TestFirstLoadSelectsWhoNeedsYouElseALiveAgent(t *testing.T) {
 		t.Fatalf("with nobody waiting, first live agent: got %s", m2.selected().Name)
 	}
 }
+
+func TestDeltaFramesPatchTheScreen(t *testing.T) {
+	m := newModel()
+	m.applyFrame(proto.ScreenResult{Agent: "a1", Lines: []string{"one", "two", "three"}, CursorY: 1})
+	m.applyFrame(proto.ScreenResult{Agent: "a1", Delta: map[int]string{1: "TWO"}, Rows: 3, CursorY: 2})
+	if got := m.screen.Lines; len(got) != 3 || got[1] != "TWO" || got[0] != "one" || m.screen.CursorY != 2 {
+		t.Fatalf("delta not applied: %v", got)
+	}
+	m.applyFrame(proto.ScreenResult{Agent: "a1", Delta: map[int]string{0: "x"}, Rows: 5})
+	if m.screen.Lines[0] != "one" {
+		t.Fatal("a delta for a different row count must be ignored, not applied")
+	}
+}
