@@ -180,7 +180,7 @@ func TestInteractModeKeysGoToTheAgentAndLeaveKeyReturns(t *testing.T) {
 		t.Fatalf("keys sent: %+v", sent)
 	}
 	// Clicking another row switches where keys go.
-	m.click(tea.Mouse{X: 2, Y: 2, Button: tea.MouseLeft})
+	m.click(tea.Mouse{X: 2, Y: 3, Button: tea.MouseLeft})
 	press(m, "x")
 	if last := sent[len(sent)-1]; last.Agent == before || last.Text != "x" {
 		t.Fatalf("after clicking another row keys still went to %s: %+v", before, last)
