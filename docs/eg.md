@@ -120,6 +120,17 @@ permission is open), `failed` (the process left mid-turn), `completed` (a
 Stop since you last acknowledged), or `exited`. Focusing or `a` acknowledges
 it; a new report raises it again.
 
+## Interrupting
+
+`eg interrupt` sends the profile's interrupt key to the agent's pane and
+nothing else: no signal to the shell, the window, or the container. For
+Claude Code the key is Escape, checked on the box on 2026-10-30: during a
+turn it stops the turn ("Interrupted · What should Claude do instead?"); at
+a permission prompt it cancels that tool call and ends the turn without
+running it; at an idle prompt it does nothing; at the first-run theme picker
+it does nothing. Profiles for agents that stop on Ctrl-C set
+`interrupt = ["C-c"]`.
+
 ## Protocol
 
 Version 1, newline-delimited JSON over the Unix socket. A request is
@@ -157,3 +168,5 @@ default server.
   hooks shows `unknown` with its process health.
 - Reports arriving in the same second with the same event name collapse into
   one.
+- The hook names its window through the default tmux server; agents started
+  on a `tmux -L` server record no window.
