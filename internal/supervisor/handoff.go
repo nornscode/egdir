@@ -159,27 +159,43 @@ func (s *Service) Back(ctx context.Context, tty string) (proto.BackResult, *prot
 }
 
 // returnClient shows the overview to one client and cleans up a wrapper.
+// The overview window is selected only ever inside this client's private
+// viewer session: a bare window-id target is ambiguous once grouped sessions
+// share the window, and selecting it in a shared session would move others.
 func (s *Service) returnClient(ctx context.Context, rec *store.ClientRecord) error {
+	switched := false
 	if rec.OverviewWindow != "" {
-		// Where is the overview window? If it shares a session with the viewer, select it there (private to this client).
-		ovSession, err := s.local.Display(ctx, rec.OverviewWindow, "#{session_name}")
-		if err == nil && rec.ViewerSession != "" && s.local.HasSession(ctx, rec.ViewerSession) && (ovSession == s.cfg.Tmux.MainSession || ovSession == rec.ViewerSession) {
-			if err := s.local.SelectWindow(ctx, rec.ViewerSession+":"+rec.OverviewWindow); err != nil {
+		if ovSession, err := s.local.Display(ctx, rec.OverviewWindow, "#{session_name}"); err == nil {
+			if strings.HasPrefix(ovSession, "eg-") {
+				ovSession = s.cfg.Tmux.MainSession
+			}
+			viewer := rec.ViewerSession
+			if viewer == "" {
+				viewer = s.viewerName(ttyKey(rec.TTY))
+			}
+			if !s.local.HasSession(ctx, viewer) {
+				if err := s.local.NewGroupedSession(ctx, viewer, ovSession); err != nil {
+					return err
+				}
+			}
+			if err := s.local.SelectWindow(ctx, viewer+":"+rec.OverviewWindow); err != nil {
 				return err
 			}
-			if err := s.local.SwitchClient(ctx, rec.TTY, rec.ViewerSession); err != nil {
+			if err := s.local.SwitchClient(ctx, rec.TTY, viewer); err != nil {
 				return err
 			}
-		} else if err == nil {
-			// The TUI runs in some other session: go to that window there. (That session's current window is shared.)
-			if err := s.local.SwitchClient(ctx, rec.TTY, rec.OverviewWindow); err != nil {
-				return err
-			}
-		} else if err := s.local.SwitchClient(ctx, rec.TTY, rec.OriginSession); err != nil {
+			rec.ViewerSession = viewer
+			switched = true
+		}
+	}
+	if !switched {
+		origin := rec.OriginSession
+		if origin == "" || strings.HasPrefix(origin, "eg-") {
+			origin = s.cfg.Tmux.MainSession
+		}
+		if err := s.local.SwitchClient(ctx, rec.TTY, origin); err != nil {
 			return err
 		}
-	} else if err := s.local.SwitchClient(ctx, rec.TTY, rec.OriginSession); err != nil {
-		return err
 	}
 	if rec.WrapperSession != "" {
 		_ = s.local.KillSession(ctx, rec.WrapperSession)

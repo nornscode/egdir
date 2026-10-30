@@ -275,6 +275,10 @@ func TestBackPerClient(t *testing.T) {
 			t.Fatalf("client %d returned to %q, want %q", i, w, want)
 		}
 	}
+	// Each client is in its own viewer, not a shared one.
+	if a, b := srv.ClientSessionOf(ctx, ttys[0]), srv.ClientSessionOf(ctx, ttys[1]); a == b || !strings.HasPrefix(a, "eg-") {
+		t.Fatalf("clients share a session after back: %q %q", a, b)
+	}
 	// main's own current window never moved.
 	if mainCur, _ := srv.Display(ctx, "main:", "#{window_name}"); mainCur != "overview-a" {
 		t.Fatalf("main's current window moved to %q", mainCur)
