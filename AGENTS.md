@@ -57,7 +57,7 @@ before running it.
 
 ## Talking to another agent on the box
 
-Look at the state first. `waiting` means the agent asked something, and `egdir tail` shows the question. `working` means a turn is running, and a send queues behind it. `idle` means it is ready for a prompt. Read before you write: `egdir tail <window>` first, then `egdir send`. A Claude Code session accepts one line at a time; multi-line input goes in as separate sends or a file. Answering a permission or question prompt is a send with the answer text, or just `y`. If the window shows a shell prompt instead of Claude, the session ended; `egdir resume <name>`.
+Look at the state first. `waiting` means the agent asked something, and `egdir tail` shows the question. `working` means a turn is running, and a send queues behind it. `idle` means it is ready for a prompt. A `working` window that has been idle for many minutes may have hit an API error, which ends the turn without a Stop hook. Read before you write: `egdir tail <window>` first, then `egdir send`. A Claude Code session accepts one line at a time; multi-line input goes in as separate sends or a file. Answering a permission or question prompt is a send with the answer text, or just `y`. If the window shows a shell prompt instead of Claude, the session ended; `egdir resume <name>`.
 
 ## Changing egdir itself
 

@@ -99,7 +99,10 @@ waiting, and SessionEnd sets done. `egdir status` shows `shell` for a
 window whose pane no longer runs an agent. The same hook runs inside a
 workspace container and the runtime reads its files, so `workspace:window`
 rows carry the same state. The box's Claude Code is 2.1.185 and mods need
-2.1.287, so egdir uses hooks alone until the box updates.
+2.1.287, so egdir uses hooks alone until the box updates. One gap follows
+from that. A turn that ends in an API error, such as an expired login,
+fires no Stop hook, so the window stays `working` until the next prompt.
+The idle column shows how long it has been quiet.
 
 ## Gaps to close, in order
 
