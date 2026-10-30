@@ -109,8 +109,8 @@ Recipes are JSON files in `runtime/recipes/`, installed with the runtime.
   directory shipped with the runtime for sample apps. `requires` lists
   files the checkout must contain.
 
-Several repositories in one workspace is the normal case: a product is
-usually a few checkouts. Give each its own component; they share the
+Several repositories in one workspace is the normal case, because a
+product is usually a few checkouts. Give each its own component; they share the
 container, the session, and the database server, and each gets its own
 database, port, and window.
 
@@ -165,8 +165,8 @@ bin/egdir-remote send norns-dev claude y                # answer a prompt
 On the box itself the target is `workspace:window`: `egdir tail
 norns-dev:claude`, `egdir send norns-dev:claude y`, and `egdir status`
 lists those windows after the ones in `main`. `egdir workspace <command>`
-is the runtime CLI (list, create, start, stop, claude, destroy, ...). That
-is the surface Fulla drives through `egdir_exec`; see the workspace plan.
+is the runtime CLI (list, create, start, stop, claude, destroy, ...). Fulla
+runs those commands through `egdir_exec`. See the workspace plan.
 
 ## On the host
 
