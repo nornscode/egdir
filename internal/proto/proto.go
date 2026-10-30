@@ -59,12 +59,14 @@ const (
 
 // Event is one change the supervisor noticed.
 type Event struct {
-	Seq       uint64           `json:"seq"`
-	Type      string           `json:"type"` // agent.changed, agent.removed, workspace.changed, resync
-	At        time.Time        `json:"at"`
-	Agent     *AgentView       `json:"agent,omitempty"`
-	Workspace *model.Workspace `json:"workspace,omitempty"`
-	Screen    *ScreenResult    `json:"screen,omitempty"` // type "screen": a frame for the agent this connection watches
+	Seq        uint64                    `json:"seq"`
+	Type       string                    `json:"type"` // agent.changed, agent.removed, workspace.changed, resync
+	At         time.Time                 `json:"at"`
+	Agent      *AgentView                `json:"agent,omitempty"`
+	Workspace  *model.Workspace          `json:"workspace,omitempty"`
+	Screen     *ScreenResult             `json:"screen,omitempty"`     // type "screen": a frame for the agent this connection watches
+	Machine    *Machine                  `json:"machine,omitempty"`    // type "machine": the box's stats
+	Containers map[string]ContainerStats `json:"containers,omitempty"` // with type "machine"
 }
 
 // AgentView is an Agent plus its derived Status, so clients do not redo the
@@ -78,16 +80,53 @@ type AgentView struct {
 	Age       time.Duration   `json:"age"`
 	Attention model.Attention `json:"attention"`
 	Target    string          `json:"target"` // the tmux target a person would attach to
+	Proc      *ProcStats      `json:"proc,omitempty"`
+	Git       *GitStats       `json:"git,omitempty"`
+}
+
+// Machine is what the box itself is doing.
+type Machine struct {
+	OS        string        `json:"os"`
+	Load1     float64       `json:"load1"`
+	MemUsed   uint64        `json:"mem_used"`
+	MemTotal  uint64        `json:"mem_total"`
+	DiskUsed  uint64        `json:"disk_used"` // the filesystem holding the projects
+	DiskTotal uint64        `json:"disk_total"`
+	Procs     int           `json:"procs"`
+	Uptime    time.Duration `json:"uptime"`
+}
+
+// ProcStats is an agent's process tree.
+type ProcStats struct {
+	PID   int           `json:"pid"`
+	CPU   float64       `json:"cpu"` // percent, summed over the tree
+	RSS   uint64        `json:"rss"` // bytes, summed
+	Count int           `json:"count"`
+	Up    time.Duration `json:"up"`
+}
+
+// GitStats is the state of the agent's checkout.
+type GitStats struct {
+	Branch  string `json:"branch"`
+	Changed int    `json:"changed"` // tracked files modified
+}
+
+// ContainerStats is docker stats for a workspace container.
+type ContainerStats struct {
+	CPU float64 `json:"cpu"`
+	Mem string  `json:"mem"`
 }
 
 // State is the full picture: what "state" returns and what a client reloads
 // after a resync.
 type State struct {
-	Host       string            `json:"host"`
-	At         time.Time         `json:"at"`
-	Seq        uint64            `json:"seq"`
-	Workspaces []model.Workspace `json:"workspaces"`
-	Agents     []AgentView       `json:"agents"`
+	Host       string                    `json:"host"`
+	Machine    *Machine                  `json:"machine,omitempty"`
+	Containers map[string]ContainerStats `json:"containers,omitempty"` // by container name
+	At         time.Time                 `json:"at"`
+	Seq        uint64                    `json:"seq"`
+	Workspaces []model.Workspace         `json:"workspaces"`
+	Agents     []AgentView               `json:"agents"`
 }
 
 // Methods and their parameters.

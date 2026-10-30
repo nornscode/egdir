@@ -207,6 +207,9 @@ func (s *Service) reconcileWorkspace(ctx context.Context, w *model.Workspace, se
 			changed = true
 		}
 		a.WindowID, a.PaneID, a.Name, a.Dir, a.Command, a.Lifecycle, a.LastActivityAt, a.Dead, a.ServerID = p.WindowID, p.PaneID, p.WindowName, p.Path, p.Command, lifecycle, p.Activity, p.Dead, p.ServerPID
+		if w.Kind == "main" {
+			s.panePIDs[a.ID] = p.PID
+		}
 		if a.Profile == "" && lifecycle == model.LifecycleLive {
 			a.Profile = s.profileFor(p.Command)
 		}

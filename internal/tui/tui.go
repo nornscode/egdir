@@ -381,6 +381,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.rebuild()
 		return m, m.watch()
 	case eventMsg:
+		if msg.Type == "machine" {
+			if msg.Machine != nil {
+				m.state.Machine = msg.Machine
+			}
+			if msg.Containers != nil {
+				m.state.Containers = msg.Containers
+			}
+			return m, m.listen()
+		}
 		if msg.Type == "screen" && msg.Screen != nil {
 			if a := m.selected(); a != nil && a.ID == msg.Screen.Agent {
 				if m.applyFrame(*msg.Screen) {
@@ -681,6 +690,19 @@ func (m *Model) rewatch() tea.Cmd {
 	return m.watch()
 }
 
+// fmtBytes renders bytes as G, M, or K with one decimal where it matters.
+func fmtBytes(n uint64) string {
+	switch {
+	case n >= 1<<30:
+		return fmt.Sprintf("%.1fG", float64(n)/(1<<30))
+	case n >= 1<<20:
+		return fmt.Sprintf("%dM", n>>20)
+	case n >= 1<<10:
+		return fmt.Sprintf("%dK", n>>10)
+	}
+	return fmt.Sprintf("%dB", n)
+}
+
 // debugf appends to $EG_DEBUG when set.
 func debugf(format string, args ...any) {
 	path := os.Getenv("EG_DEBUG")
@@ -828,6 +850,9 @@ func (m *Model) rebuild() {
 		head := w.Name
 		if w.Kind == "managed" {
 			head += "  " + w.State
+			if cs, ok := m.state.Containers[w.Container]; ok {
+				head += fmt.Sprintf("  %.0f%% cpu  %s", cs.CPU, cs.Mem)
+			}
 		}
 		rows = append(rows, row{header: head})
 		for _, a := range agents {
@@ -1057,6 +1082,13 @@ func (m *Model) viewHeader() string {
 		left += dim.Render("  /" + m.filter)
 	}
 	right := dim.Render(time.Now().Format("15:04:05") + " ")
+	if mc := m.state.Machine; mc != nil && mc.MemTotal > 0 {
+		stats := fmt.Sprintf("load %.2f  mem %s/%s  disk %s/%s  %d procs  up %s  ",
+			mc.Load1, fmtBytes(mc.MemUsed), fmtBytes(mc.MemTotal), fmtBytes(mc.DiskUsed), fmtBytes(mc.DiskTotal), mc.Procs, model.FormatAge(mc.Uptime))
+		if m.width-ansi.StringWidth(left)-ansi.StringWidth(right) > len(stats)+2 {
+			right = dim.Render(stats) + right
+		}
+	}
 	gap := m.width - ansi.StringWidth(left) - ansi.StringWidth(right)
 	if gap < 1 {
 		gap = 1
@@ -1253,6 +1285,18 @@ func (m *Model) viewDetail(w, h int) string {
 		lc += dim.Render("  the window closed; " + m.cfg.KeyFor("agent.resume") + " reopens it")
 	}
 	b.WriteString(ansi.Truncate(lc, w, "…") + "\n")
+	if a.Proc != nil {
+		b.WriteString(ansi.Truncate(dim.Render(fmt.Sprintf(" process   pid %d · %.1f%% cpu · %s · %d procs · up %s", a.Proc.PID, a.Proc.CPU, fmtBytes(a.Proc.RSS), a.Proc.Count, model.FormatAge(a.Proc.Up))), w, "…") + "\n")
+	}
+	if a.Git != nil {
+		g := " git       " + a.Git.Branch
+		if a.Git.Changed > 0 {
+			g += fmt.Sprintf(" · %d changed", a.Git.Changed)
+		} else {
+			g += " · clean"
+		}
+		b.WriteString(ansi.Truncate(dim.Render(g), w, "…") + "\n")
+	}
 	if a.Attention != model.AttentionNone {
 		b.WriteString(ansi.Truncate(" "+attnSt.Render("needs you  "+attentionWhy(a.Attention)), w, "…") + "\n")
 	}

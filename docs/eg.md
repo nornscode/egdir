@@ -77,6 +77,15 @@ clears it by hand. When the box moves to the
 cloud, only `[remote] host` changes. Workspace ports still come back with
 `bin/egdir-remote tunnel NAME`.
 
+## What else it shows
+
+The header carries the box's load, memory, disk for the projects
+filesystem, process count, and uptime, refreshed every poll. A workspace
+row carries its container's CPU and memory from `docker stats`, refreshed
+on the slow tick. An agent's block shows its process tree (pid, CPU, RSS,
+process count, time up) and, for agents in `main`, its git branch and how
+many tracked files it has changed. `eg ls` prints the box line too.
+
 ## The keyboard
 
 Navigate mode is the overview. The footer shows the common keys; `?` shows

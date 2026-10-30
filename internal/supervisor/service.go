@@ -42,7 +42,13 @@ type Service struct {
 	skipCmd     string // pane command that is this program (the TUI's own window)
 	sockOnce    sync.Once
 	sockPath    string
-	forward     *Forwarder // posts managed workspaces\' waiting events to Fulla; nil when not configured
+
+	machine    proto.Machine
+	containers map[string]proto.ContainerStats
+	procs      map[int]procRow
+	panePIDs   map[string]int             // agent id -> pane pid
+	git        map[string]*proto.GitStats // agent id -> checkout state
+	forward    *Forwarder                 // posts managed workspaces\' waiting events to Fulla; nil when not configured
 }
 
 func New(cfg config.Config, st *store.Store, logger *log.Logger) *Service {
@@ -55,6 +61,7 @@ func New(cfg config.Config, st *store.Store, logger *log.Logger) *Service {
 		cfg: cfg, store: st, host: host, exe: exe, hub: NewHub(), log: logger,
 		local:      tmux.Server{SocketName: cfg.Tmux.SocketName},
 		workspaces: map[string]*model.Workspace{}, agents: map[string]*model.Agent{}, unreachable: map[string]bool{},
+		panePIDs: map[string]int{}, git: map[string]*proto.GitStats{},
 		now: time.Now, skipCmd: filepath.Base(exe),
 	}
 	s.forward = NewForwarderFromEnv(logger.Printf)
@@ -116,9 +123,11 @@ func (s *Service) loop(ctx context.Context) {
 			s.reconcileLocal(ctx)
 			s.pollHookFiles(ctx)
 			s.sweep(ctx)
+			s.pollMachine(ctx)
 		case <-slow.C:
 			s.reconcileManaged(ctx)
 			s.sweepContainers(ctx)
+			s.pollSlowStats(ctx)
 		}
 	}
 }
@@ -147,7 +156,11 @@ func (s *Service) server(w *model.Workspace) tmux.Server {
 func (s *Service) State() proto.State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := proto.State{Host: s.host, At: s.now(), Seq: s.hub.Seq()}
+	st := proto.State{Host: s.host, At: s.now(), Seq: s.hub.Seq(), Containers: s.containers}
+	if s.machine.OS != "" {
+		mc := s.machine
+		st.Machine = &mc
+	}
 	for _, w := range s.workspaces {
 		st.Workspaces = append(st.Workspaces, *w)
 	}
@@ -193,7 +206,49 @@ func (s *Service) view(a *model.Agent) proto.AgentView {
 			v.Activity, v.Inferred = model.ActivityUnknown, true
 		}
 	}
+	if pid := s.panePIDs[a.ID]; pid > 0 && a.Lifecycle == model.LifecycleLive {
+		v.Proc = treeStats(s.procs, pid)
+	}
+	v.Git = s.git[a.ID]
 	return v
+}
+
+// pollMachine refreshes the box's stats and the process table (cheap) and
+// tells subscribers.
+func (s *Service) pollMachine(ctx context.Context) {
+	m := readMachine(s.cfg.Paths.Projects)
+	procs := readProcs(ctx)
+	s.mu.Lock()
+	s.machine, s.procs = m, procs
+	ev := proto.Event{Type: "machine", At: s.now(), Machine: &m, Containers: s.containers}
+	s.mu.Unlock()
+	s.hub.Publish(ev)
+}
+
+// pollSlowStats refreshes what costs more: docker stats and git status.
+func (s *Service) pollSlowStats(ctx context.Context) {
+	cs := containerStats(ctx)
+	s.mu.Lock()
+	type job struct{ id, dir string }
+	var jobs []job
+	for _, a := range s.agents {
+		if w := s.workspaces[a.WorkspaceID]; w != nil && w.Kind == "main" && a.Dir != "" && a.Lifecycle != model.LifecycleGone {
+			jobs = append(jobs, job{a.ID, a.Dir})
+		}
+	}
+	s.mu.Unlock()
+	git := map[string]*proto.GitStats{}
+	for _, j := range jobs {
+		if g := gitStats(ctx, j.dir); g != nil {
+			git[j.id] = g
+		}
+	}
+	s.mu.Lock()
+	if cs != nil {
+		s.containers = cs
+	}
+	s.git = git
+	s.mu.Unlock()
 }
 
 func (s *Service) publishAgent(a *model.Agent) {
