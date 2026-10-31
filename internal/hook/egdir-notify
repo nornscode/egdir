@@ -75,6 +75,21 @@ def state_of(event, hook, previous):
     return STATES.get(event, previous)
 
 
+def one_line(tool_input, limit=200):
+    """A permission ask's argument as one short line: the command, the file, else the input itself."""
+    if isinstance(tool_input, dict):
+        for key in ("command", "file_path", "path", "pattern", "url", "query", "prompt", "description"):
+            if isinstance(tool_input.get(key), str) and tool_input[key].strip():
+                tool_input = tool_input[key]
+                break
+        else:
+            tool_input = json.dumps(tool_input, sort_keys=True)
+    elif not isinstance(tool_input, str):
+        tool_input = json.dumps(tool_input)
+    line = " ".join(tool_input.split())
+    return line if len(line) <= limit else line[:limit - 1] + "…"
+
+
 def push_eg(sock_path, body):
     """Hand the event to the eg supervisor if it is listening. Half a second at most,
     and silence on any failure: the file above is the record, this is the fast path."""
@@ -83,7 +98,8 @@ def push_eg(sock_path, body):
     try:
         params = {"window": body["window"], "event": body["event"], "state": body["state"], "at": body["at"],
                   "session_id": body.get("session_id"), "message": body.get("message"), "cwd": body.get("cwd"),
-                  "notification_type": body.get("notification_type"), "tmux_socket": body.get("tmux_socket")}
+                  "notification_type": body.get("notification_type"), "tmux_socket": body.get("tmux_socket"),
+                  "thread": body.get("thread"), "tool": body.get("tool"), "tool_input": body.get("tool_input")}
         if os.environ.get("EGDIR_WORKSPACE"):
             params["workspace"] = os.environ["EGDIR_WORKSPACE"]
         line = json.dumps({"v": 1, "id": "hook", "method": "event.report", "params": params}) + "\n"
@@ -113,7 +129,11 @@ def main():
             "event": event, "session_id": hook.get("session_id"), "cwd": hook.get("cwd"),
             "message": hook.get("message"), "title": hook.get("title"),
             "notification_type": hook.get("notification_type"), "state": state_of(event, hook, previous),
-            "tmux_socket": tmux_socket()}
+            "tmux_socket": tmux_socket(), "thread": os.environ.get("EGDIR_THREAD") or None}
+    if event == "PermissionRequest":
+        # What Claude wants to run, so the ask can be shown and answered without the pane.
+        body["tool"] = hook.get("tool_name")
+        body["tool_input"] = one_line(hook["tool_input"]) if hook.get("tool_input") is not None else None
     if window:
         events.mkdir(parents=True, exist_ok=True)
         (events / f"{window}.json").write_text(json.dumps(body) + "\n")
