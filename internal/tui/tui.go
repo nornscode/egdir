@@ -1035,8 +1035,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.appendEntries(ev.Entries)
 			}
 			return m, m.listenEnv(e)
-		case "screen":
-			return m, m.listenEnv(e) // the mirror; not asked for, not shown
 		}
 		m.applyEvent(e, ev)
 		if ev.Type == "resync" {

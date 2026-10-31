@@ -2,7 +2,6 @@ package supervisor
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -107,7 +106,7 @@ func (d *Daemon) Serve(ctx context.Context) error {
 		conn, err := ln.Accept()
 		if err != nil {
 			if ctx.Err() != nil || isStopped(d.svc) {
-				// Let connections stop their watches (and the loops those hold) before we go.
+				// Let open connections see the close before we go.
 				time.Sleep(300 * time.Millisecond)
 				return nil
 			}
@@ -143,19 +142,14 @@ func (d *Daemon) serveConn(ctx context.Context, conn net.Conn) {
 	defer d.svc.ClientClosed()
 	w := &connWriter{enc: json.NewEncoder(conn)}
 	var sub *Sub
-	var watch *Watch
 	defer func() {
 		if sub != nil {
 			d.svc.hub.Unsubscribe(sub)
 		}
-		if watch != nil {
-			watch.Stop()
-		}
 	}()
 	rd := bufio.NewReaderSize(conn, 256*1024)
-	lines := &lineReader{r: rd}
 	for {
-		line, err := lines.next()
+		line, err := rd.ReadBytes('\n')
 		if err != nil {
 			return
 		}
@@ -184,100 +178,9 @@ func (d *Daemon) serveConn(ctx context.Context, conn net.Conn) {
 			go pump(ctx, w, sub)
 			continue
 		}
-		if req.Method == "screen.watch" {
-			p, perr := decode[proto.WatchParams](req.Params)
-			if perr != nil {
-				reply(w, req.ID, nil, perr)
-				continue
-			}
-			if watch != nil {
-				watch.Stop()
-				watch = nil
-			}
-			pushFrame := func(sc proto.ScreenResult) bool {
-				return w.send(proto.Push{V: proto.Version, Event: &proto.Event{Type: "screen", At: time.Now(), Screen: &sc}}) == nil
-			}
-			switch {
-			case p.Workspace != "":
-				wt, perr := d.svc.watchWorkspace(ctx, p, pushFrame)
-				if perr != nil {
-					reply(w, req.ID, nil, perr)
-					continue
-				}
-				watch = wt
-			case p.Agent != "":
-				wt, perr := d.svc.watch(ctx, p, pushFrame)
-				if perr != nil {
-					reply(w, req.ID, nil, perr)
-					continue
-				}
-				watch = wt
-			}
-			reply(w, req.ID, map[string]bool{"ok": true}, nil)
-			continue
-		}
-		if req.Method == "agent.keys" {
-			p, perr := decode[proto.KeysParams](req.Params)
-			if perr != nil {
-				reply(w, req.ID, nil, perr)
-				continue
-			}
-			// A burst of plain text for the same agent (fast typing, a paste) becomes one send.
-			for len(p.Keys) == 0 && lines.buffered() {
-				next, ok := lines.peekKeysText(p.Agent)
-				if !ok {
-					break
-				}
-				p.Text += next
-			}
-			if watch != nil && (p.Agent == watch.AgentID || d.svc.sameAgent(p.Agent, watch.AgentID)) && watch.Sink != nil && watch.Sink.Send(p.Text, p.Keys) {
-				reply(w, req.ID, map[string]bool{"ok": true}, nil)
-				continue
-			}
-			reply(w, req.ID, map[string]bool{"ok": true}, d.svc.Keys(ctx, p))
-			continue
-		}
 		result, perr := d.dispatch(ctx, req)
 		reply(w, req.ID, result, perr)
 	}
-}
-
-// lineReader reads request lines and can peek at the next one.
-type lineReader struct {
-	r *bufio.Reader
-}
-
-func (l *lineReader) next() ([]byte, error) {
-	line, err := l.r.ReadBytes('\n')
-	if err != nil {
-		return nil, err
-	}
-	return line, nil
-}
-
-func (l *lineReader) buffered() bool { return l.r.Buffered() > 0 }
-
-// peekKeysText consumes the next buffered line if it is an agent.keys
-// request carrying only text for agent, and returns that text.
-func (l *lineReader) peekKeysText(agent string) (string, bool) {
-	buf, err := l.r.Peek(l.r.Buffered())
-	if err != nil {
-		return "", false
-	}
-	i := bytes.IndexByte(buf, '\n')
-	if i < 0 {
-		return "", false
-	}
-	var req proto.Request
-	if json.Unmarshal(buf[:i], &req) != nil || req.Method != "agent.keys" {
-		return "", false
-	}
-	var p proto.KeysParams
-	if json.Unmarshal(req.Params, &p) != nil || p.Agent != agent || p.Text == "" || len(p.Keys) > 0 {
-		return "", false
-	}
-	_, _ = l.r.Discard(i + 1)
-	return p.Text, true
 }
 
 func reply(w *connWriter, id string, result any, perr *proto.Error) {
@@ -416,18 +319,6 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 			return nil, perr
 		}
 		return map[string]bool{"ok": true}, s.Forget(ctx, p.Agent)
-	case "agent.screen":
-		p, perr := decode[proto.ScreenParams](req.Params)
-		if perr != nil {
-			return nil, perr
-		}
-		return s.Screen(ctx, p)
-	case "agent.keys":
-		p, perr := decode[proto.KeysParams](req.Params)
-		if perr != nil {
-			return nil, perr
-		}
-		return map[string]bool{"ok": true}, s.Keys(ctx, p)
 	case "agent.ack":
 		p, perr := decode[proto.AgentRef](req.Params)
 		if perr != nil {

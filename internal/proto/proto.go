@@ -60,13 +60,12 @@ const (
 // Event is one change the supervisor noticed.
 type Event struct {
 	Seq       uint64            `json:"seq"`
-	Type      string            `json:"type"` // agent.changed, agent.removed, workspace.changed, thread.changed, thread.removed, transcript, resync
+	Type      string            `json:"type"` // agent.changed, agent.removed, workspace.changed, thread.changed, thread.removed, transcript, extras, resync
 	At        time.Time         `json:"at"`
 	Agent     *AgentView        `json:"agent,omitempty"`
 	Workspace *model.Workspace  `json:"workspace,omitempty"`
 	Thread    *ThreadView       `json:"thread,omitempty"`
 	Entries   []Entry           `json:"entries,omitempty"` // type "transcript": new lines of Agent's conversation
-	Screen    *ScreenResult     `json:"screen,omitempty"`  // type "screen": a frame for the agent this connection watches
 	Extras    map[string]Extras `json:"extras,omitempty"`  // type "extras": every workspace's servers and tunnels
 }
 
@@ -254,51 +253,6 @@ type PeekParams struct {
 
 type PeekResult struct {
 	Text string `json:"text"`
-}
-
-// ScreenParams asks for an agent's rendered pane. Width and Height, when
-// set and nobody else is looking at the window, size the pane to fit.
-type ScreenParams struct {
-	AgentRef
-	Width  int  `json:"width,omitempty"`
-	Height int  `json:"height,omitempty"`
-	Force  bool `json:"force,omitempty"` // resize even when other clients are viewing the window
-}
-
-type ScreenResult struct {
-	Agent string   `json:"agent,omitempty"`
-	Lines []string `json:"lines,omitempty"` // styled with SGR escapes; the whole pane, or absent on a delta
-	// Delta frames carry only the rows that changed since the previous frame
-	// on this stream, keyed by row number, so a keystroke's echo is one small write.
-	Delta   map[int]string `json:"delta,omitempty"`
-	Rows    int            `json:"rows,omitempty"` // row count the delta applies to
-	CursorX int            `json:"cursor_x"`
-	CursorY int            `json:"cursor_y"`
-	Width   int            `json:"width"`
-	Height  int            `json:"height"`
-	InMode  bool           `json:"in_mode"`
-	Clients int            `json:"clients"`
-}
-
-// WatchParams asks this connection for a stream of "screen" events for one
-// agent, sent only when the pane changed. An empty Agent stops watching.
-type WatchParams struct {
-	AgentRef
-	Width  int `json:"width,omitempty"`
-	Height int `json:"height,omitempty"`
-	// Workspace instead of Agent streams the bottom Rows of every window in
-	// the workspace (a board), each as its own "screen" event, at a gentler
-	// rate; with Agent set as well, at a typing rate.
-	Workspace string `json:"workspace,omitempty"`
-	Rows      int    `json:"rows,omitempty"`
-}
-
-// KeysParams forwards keystrokes: Text is typed literally, Keys are tmux
-// key names (Enter, Escape, C-c, Up) sent after it.
-type KeysParams struct {
-	AgentRef
-	Text string   `json:"text,omitempty"`
-	Keys []string `json:"keys,omitempty"`
 }
 
 // ReportParams is a lifecycle event from a hook or from `eg event`.
