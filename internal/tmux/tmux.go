@@ -63,6 +63,16 @@ type Server struct {
 	Runner     Runner
 }
 
+// stdinPrefix is Prefix with stdin kept open: for "docker exec NAME" that
+// is "docker exec -i NAME", the flag before the name, where docker reads it.
+func (s Server) stdinPrefix() []string {
+	if len(s.Prefix) >= 3 && s.Prefix[0] == "docker" && s.Prefix[1] == "exec" {
+		out := append([]string{"docker", "exec", "-i"}, s.Prefix[2:]...)
+		return out
+	}
+	return append([]string{}, s.Prefix...)
+}
+
 // Argv is the command line for a tmux invocation on this server.
 func (s Server) Argv(args ...string) []string {
 	argv := append([]string{}, s.Prefix...)
@@ -492,11 +502,7 @@ func (s Server) StreamScreen(ctx context.Context, target string, interval time.D
 	// (A background job's stdin becomes /dev/null, so the lifeline is read through fd 3.)
 	script := fmt.Sprintf(`exec 3<&0; ( while read -r _ <&3; do :; done; kill -9 $$ 2>/dev/null ) & while :; do { %[1]s display-message -p -t %[2]s %[3]s \; capture-pane -e -p -t %[2]s 2>&1 || echo; } ; printf '\036\n' || exit; sleep %[4]s; done`,
 		tmuxCmd, Quote([]string{target}), Quote([]string{infoFormat}), fmt.Sprintf("%.3f", interval.Seconds()))
-	argv := append([]string{}, s.Prefix...)
-	if len(s.Prefix) > 0 {
-		argv = append(argv, "-i") // docker exec: keep stdin open for the lifeline
-	}
-	argv = append(argv, "sh", "-c", script)
+	argv := append(s.stdinPrefix(), "sh", "-c", script) // stdin stays open for the lifeline
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env = withoutTmux(os.Environ())
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -569,11 +575,7 @@ func (s Server) OpenKeySink(ctx context.Context, target string) (*KeySink, error
 	if s.SocketName != "" {
 		tmuxCmd += " -L " + Quote([]string{s.SocketName})
 	}
-	argv := append([]string{}, s.Prefix...)
-	if len(s.Prefix) > 0 {
-		argv = append(argv, "-i") // docker exec: the shell reads its commands from stdin
-	}
-	argv = append(argv, "sh") // reads commands from stdin; exits at EOF, so it cannot outlive us
+	argv := append(s.stdinPrefix(), "sh") // reads commands from stdin; exits at EOF, so it cannot outlive us
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env = withoutTmux(os.Environ())
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

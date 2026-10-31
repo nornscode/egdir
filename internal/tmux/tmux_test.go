@@ -102,3 +102,13 @@ func TestStreamScreenDeliversFrames(t *testing.T) {
 		t.Fatalf("frames %d, saw text %v", frames, sawText)
 	}
 }
+
+func TestStdinPrefixPutsTheFlagBeforeTheContainer(t *testing.T) {
+	s := Server{Prefix: []string{"docker", "exec", "box"}}
+	if got := strings.Join(s.stdinPrefix(), " "); got != "docker exec -i box" {
+		t.Fatalf("%q", got)
+	}
+	if got := strings.Join(Server{}.stdinPrefix(), " "); got != "" {
+		t.Fatalf("local prefix %q", got)
+	}
+}
