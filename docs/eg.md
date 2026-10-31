@@ -104,14 +104,46 @@ it used to default to the box.
 
 ## The prompt, threads, and the conversation
 
-`eg` opens as a prompt and nothing else. A sentence typed there starts a
-thread (`thread.new`, named from its first three words: "Fix the login,
-please" becomes `fix-the-login`), and the thread's rows appear above
-the prompt: the host, the workspace, the thread with its rolled-up
-state, what it is waiting on, and its age, and beneath it, indented, the
-thread's windows. Windows outside any thread sit under their workspace as
-before. Closed threads are not shown. The header and footer come with the
-first row and leave with the last, so an empty box is a prompt again.
+`eg` opens as two lines: a footer that says `?` and `q`, and the prompt.
+Nothing is listed because nothing exists yet; the footer never names
+another key, and every other key is learned from `?`. The line typed at
+the prompt, together with what is selected, decides what happens:
+
+- a folder (`/…` or `~/…`) or a git URL (`git@…`, `https://…`, or
+  anything ending in `.git`) makes a workspace named after its last
+  element (`workspace.new`), on the selected row's host, else on this
+  machine. A URL is cloned into `<[paths] work>/<name>`. A folder is the
+  workspace itself, unless it is a checkout on this machine, which is
+  linked into a new folder of its name instead: a workspace is never
+  itself a repository. The workspace's row appears with its session open;
+- text with an agent selected, or a thread, goes to that agent
+  (`agent.send`, the same as `eg send`);
+- text with a workspace selected, or one of its windows outside a thread,
+  or with nothing selected and only one workspace, starts a thread there
+  (`thread.new`, named from its first three words: "Fix the login,
+  please" becomes `fix-the-login`). On `main` it asks which checkout under
+  `~/projects` the thread is about first, offering the last focused
+  window's; any other workspace's thread covers the whole folder;
+- any other text, with no workspace to put a thread in, is an error line
+  saying that a folder or URL makes a workspace;
+- a line starting with `:` runs a command, the same ones the palette lists.
+
+The rows above the prompt are grouped by host, then workspace, then
+thread, then the windows outside any thread, indented beneath what holds
+them. A level with one member draws no heading: one host draws no host
+row, and a workspace that is alone stands as its rows, so the screen is as
+tall as the work. A workspace with nothing under it is itself a row, its
+name and rolled-up state and nothing else. A stopped workspace (its
+session gone, its record kept) is one dim folded row; unfolding it shows
+its threads dim with no state. Enter on the row starts it
+(`workspace.start`); Enter on one of its threads starts the workspace and
+resumes that thread's agent in one step (`thread.resume`). `C` opens the
+new-workspace prompt (a name, its folder, then the URLs or checkouts to put
+in it); `D` on a workspace's row stops it after a `y`; `workspace.rm`,
+which also drops the record, is in the palette and the CLI only. Nothing
+eg does deletes a folder. Closed threads are not shown. The header comes
+with the first row and leaves with the last, so an empty host is two lines
+again.
 
 The right panel is the selected agent's conversation, read from its
 transcript (`transcript.read`, then `transcript` pushes as Claude writes):
@@ -123,14 +155,16 @@ scroll up; `G` follows again. A selected shell has no transcript, so its
 panel is a glance at the last lines of its pane (`agent.peek`, refreshed
 each second), and Enter attaches to it.
 
-The prompt line is local: you see what you type, and Enter sends it to the
-selected agent or thread with `agent.send`, the same as `eg send`. The line
-is never echoed into the conversation; it appears there when Claude writes
-it to the transcript. The prompt names where the line goes (`fix-login >`,
-or a bare `>` when nothing is selected and a line starts a thread). `esc`
-clears the line, then returns the keys to the list; `:` on an empty line
-opens the palette; up and down pick another target without leaving the
-line.
+The prompt line is local: you see what you type, and Enter acts on it as
+above. The line is never echoed into the conversation; it appears there
+when Claude writes it to the transcript. The prompt says what Enter does
+when that matters: `fix-login >` names the agent the line goes to, `new
+thread in norns >` the workspace a thread starts in, a bare `>` that
+nothing is selected. `esc` clears the line, then returns the keys to the
+list; `:` on an empty line opens the palette, `?` opens help; up and down
+pick another target without leaving the line, and up past the first row
+selects nothing, so a thread can be started in the only workspace when
+every row is a thread.
 
 While the selected agent has an ask open, a card sits above the prompt. A
 permission ask shows the tool, its argument, and the answers: `1` allow,
@@ -175,18 +209,18 @@ no state, and its panel is a glance at its pane.
 
 ## The keyboard
 
-Navigate mode is the overview. The footer shows the common keys; `?` shows
-all of them; `:` or `ctrl+p` opens the palette, where every action is listed
+Navigate mode is the overview. The footer names `?` and `q` and nothing
+else, plus a fresh flash; `?` shows every key; `:` or `ctrl+p` opens the palette, where every action is listed
 by name with its keys, and an action that does not apply says why.
 
 | key            | action                                                   |
 |----------------|----------------------------------------------------------|
 | `j` `k`        | move (headers are skipped); `g g` `G` top and bottom; in the panel, scroll |
-| `i`, `m`       | type at the prompt: Enter sends the line to the selected agent or thread, or starts a thread when nothing is selected (on `main` it asks which project first, offering the last focused window's); `esc` clears, then returns to the list |
+| `i`, `m`       | type at the prompt: a folder or git URL makes a workspace; text goes to the selected agent or thread, or starts a thread in the selected workspace (on `main` it asks which project first, offering the last focused window's); `:` runs a command; `esc` clears, then returns to the list; up past the first row selects nothing |
 | mouse wheel    | over the panel: scroll the conversation |
 | `o`            | open the row's directory outside the terminal: Finder or the file manager on this machine, VS Code over ssh on a box (`[defaults] open` and `open_remote` in eg.toml override; `{dir}` and `{host}` are replaced); nothing can open a directory inside a container |
 | `l`, `h` (or the arrow keys) | move the keys to the conversation panel, and back to the list; `esc` comes back too |
-| `enter`        | on a shell, attach; on an agent with a question open, attach to answer it; on any other agent or thread, type at the prompt; on a heading, fold or unfold |
+| `enter`        | on a shell, attach; on an agent with a question open, attach to answer it; on any other agent or thread, type at the prompt; on a thread with no window, resume it; on a stopped workspace, start it; on any other heading, fold or unfold |
 | `f`            | attach: hand this whole terminal to the agent's pane (on a thread, its agent's) |
 | `'`            | attach to the agent you were in last                      |
 | `n`            | next thread that needs you, then next window outside a thread |
@@ -197,12 +231,12 @@ by name with its keys, and an action that does not apply says why.
 | `c`            | new window in this workspace: `name [claude\|codex\|shell] [dir]` |
 | `e`            | rename the window                                          |
 | `[` `]`        | move the window up or down in its session                 |
-| `D`            | close the window, after a y; a gone window's record is forgotten; on a thread, close the thread |
+| `D`            | close the window, after a y; a gone window's record is forgotten; on a thread, close the thread; on a workspace's row, stop it (its folder and threads stay) |
 | `x`            | interrupt: send the profile's interrupt key to that pane; on a thread's row, close the thread after a y that names it |
 | `A`            | show only threads and agents that need you                |
 | `/`            | filter by workspace, thread, agent, state, directory      |
 | `a`            | acknowledge: clear its attention until it reports again   |
-| `c` `R` `C`    | launch, resume, new project                               |
+| `c` `R` `C`    | launch, resume, new workspace: `name [folder] [url\|checkout ...]`; `workspace.start`, `workspace.stop`, `workspace.rm`, and `thread.resume` have no key and live in the palette |
 | `r`            | refresh from tmux now                                     |
 | `q`            | quit; agents keep running                                 |
 

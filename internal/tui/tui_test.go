@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -71,7 +73,7 @@ func testModel(st proto.State) (*Model, *fake) {
 // with a waiting agent.
 func mixedState() proto.State {
 	return proto.State{
-		Workspaces: []model.Workspace{{ID: "main", Name: "main", Kind: "main"}, {ID: "ws1", Name: "norns-dev", Kind: "managed", State: "ready"}},
+		Workspaces: []model.Workspace{{ID: "main", Name: "main", Kind: "host", Location: "/home/u/projects", Running: true}, {ID: "ws1", Name: "norns-dev", Kind: "managed", State: "ready"}},
 		Threads: []proto.ThreadView{{
 			Thread:    model.Thread{ID: "th1", WorkspaceID: "main", Name: "fix-login", Branch: "fix-login", Dir: "/home/u/threads/fix-login", CreatedAt: time.Now().Add(-3 * time.Minute)},
 			Workspace: "main", Activity: model.ActivityWorking, Agents: 2,
@@ -135,19 +137,24 @@ func typeText(m *Model, s string) {
 
 func view(m *Model) []string { return strings.Split(ansi.Strip(m.View().Content), "\n") }
 
-func TestEmptyStateIsThePromptAlone(t *testing.T) {
-	m, _ := testModel(proto.State{Workspaces: []model.Workspace{{ID: "main", Name: "main", Kind: "main"}}})
+// A host with no workspaces is two lines: the footer naming ? and q, and
+// the prompt. Nothing else is printed for a new user.
+func TestEmptyStateIsThePromptAndTwoKeys(t *testing.T) {
+	m, _ := testModel(proto.State{})
 	if len(m.rows) != 0 {
-		t.Fatalf("an empty main workspace must add no row: %+v", m.rows)
+		t.Fatalf("no workspace, no row: %+v", m.rows)
 	}
 	lines := view(m)
 	if len(lines) != m.height {
 		t.Fatalf("%d lines for a %d-row screen", len(lines), m.height)
 	}
-	for i, l := range lines[:len(lines)-1] {
+	for i, l := range lines[:len(lines)-2] {
 		if strings.TrimSpace(l) != "" {
 			t.Fatalf("line %d is not blank: %q", i, l)
 		}
+	}
+	if got := strings.TrimSpace(lines[len(lines)-2]); got != "? help  q quit" {
+		t.Fatalf("the footer is ? and q and nothing else, got %q", got)
 	}
 	if got := strings.TrimSpace(lines[len(lines)-1]); got != ">" {
 		t.Fatalf("the last line should be the bare prompt, got %q", got)
@@ -155,18 +162,351 @@ func TestEmptyStateIsThePromptAlone(t *testing.T) {
 	if m.focus != focusPrompt {
 		t.Fatal("with nothing listed the prompt has the keys")
 	}
-	// A box that is unreachable is news, so it gets a row.
+	// The two keys the footer names work from the empty prompt.
+	press(m, "?")
+	if m.mode != modeHelp {
+		t.Fatal("? at the empty prompt opens help")
+	}
+	press(m, "esc")
+	_, cmd := m.Update(keyMsg("q"))
+	if cmd == nil {
+		t.Fatal("q at the empty prompt quits")
+	}
+	// A box that is unreachable is news, so it gets a row that names it.
 	m.envs[0].Err = "unreachable: no route"
-	m.envs[0].state.Workspaces = nil
 	m.rebuild()
-	if len(m.rows) != 2 || !m.rows[0].envHeader || m.rows[1].note == "" {
+	if len(m.rows) != 1 || !strings.Contains(m.rows[0].note, "box: unreachable") {
 		t.Fatalf("an unreachable host should show as such: %+v", m.rows)
+	}
+}
+
+// With rows the footer is still the two keys, and a fresh flash follows them.
+func TestFooterIsTwoKeysAndAFlash(t *testing.T) {
+	m := mixedModel()
+	press(m, "esc")
+	m.flash = ""
+	lines := view(m)
+	if got := strings.TrimSpace(lines[len(lines)-2]); got != "? help  q quit" {
+		t.Fatalf("footer with rows: %q", got)
+	}
+	m.Update(flashMsg("opened fix-login"))
+	lines = view(m)
+	if got := strings.TrimSpace(lines[len(lines)-2]); !strings.HasPrefix(got, "? help  q quit") || !strings.Contains(got, "opened fix-login") {
+		t.Fatalf("footer with a flash: %q", got)
+	}
+}
+
+// A folder or a git URL at the prompt makes a workspace named after its
+// last element, on this machine when nothing is selected.
+func TestPathAtThePromptMakesAWorkspace(t *testing.T) {
+	m, f := testModel(proto.State{})
+	typeText(m, "/Users/u/work/norns")
+	press(m, "enter")
+	c, ok := f.last("workspace.new")
+	if !ok {
+		t.Fatalf("no workspace.new among %v", f.methods())
+	}
+	p := c.params.(proto.WorkspaceNewParams)
+	if p.Name != "norns" || p.Dir != "/Users/u/work/norns" || len(p.Repos) != 0 {
+		t.Fatalf("params %+v", p)
+	}
+	// ~ is this machine's home when the host is this machine.
+	typeText(m, "~/work/egdir/")
+	press(m, "enter")
+	c, _ = f.last("workspace.new")
+	home, _ := os.UserHomeDir()
+	if p := c.params.(proto.WorkspaceNewParams); p.Name != "egdir" || p.Dir != filepath.Join(home, "work/egdir") {
+		t.Fatalf("params %+v", p)
+	}
+	// A checkout on this machine is linked into a workspace of its name,
+	// never made the workspace folder itself.
+	repo := filepath.Join(t.TempDir(), "fulla")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	typeText(m, repo)
+	press(m, "enter")
+	c, _ = f.last("workspace.new")
+	if p := c.params.(proto.WorkspaceNewParams); p.Name != "fulla" || p.Dir != "" || len(p.Repos) != 1 || p.Repos[0] != repo {
+		t.Fatalf("a checkout becomes a repo of the workspace: %+v", p)
+	}
+	if m.line.Value() != "" {
+		t.Fatal("the line is cleared once sent")
+	}
+}
+
+func TestURLAtThePromptMakesAWorkspaceNamedAfterTheRepository(t *testing.T) {
+	m, f := testModel(proto.State{})
+	for url, name := range map[string]string{
+		"git@github.com:nornscode/egdir.git":  "egdir",
+		"https://github.com/nornscode/norns":  "norns",
+		"https://example.com/x/fulla.git":     "fulla",
+		"/srv/git/bare.git":                   "bare",
+		"https://github.com/nornscode/egdir/": "egdir",
+	} {
+		typeText(m, url)
+		press(m, "enter")
+		c, ok := f.last("workspace.new")
+		if !ok {
+			t.Fatalf("%s: no workspace.new among %v", url, f.methods())
+		}
+		p := c.params.(proto.WorkspaceNewParams)
+		if p.Name != name || len(p.Repos) != 1 || p.Repos[0] != url {
+			t.Fatalf("%s: params %+v", url, p)
+		}
+		if url == "/srv/git/bare.git" && p.Dir != "" {
+			t.Fatalf("a path ending in .git is a repository to clone, not a folder: %+v", p)
+		}
+	}
+}
+
+// Text that is neither a path nor a URL, with no workspace to put a thread
+// in, is an error line that says what would work.
+func TestTextWithNoWorkspaceIsAnError(t *testing.T) {
+	m, f := testModel(proto.State{})
+	typeText(m, "fix the login")
+	press(m, "enter")
+	if len(f.calls) != 0 {
+		t.Fatalf("nothing should be called: %v", f.methods())
+	}
+	if !strings.HasPrefix(m.flash, "error") || !strings.Contains(m.flash, "folder or git URL makes a workspace") {
+		t.Fatalf("flash %q", m.flash)
+	}
+	lines := view(m)
+	if !strings.Contains(lines[len(lines)-2], "folder or git URL") {
+		t.Fatalf("the footer carries the error: %q", lines[len(lines)-2])
+	}
+}
+
+// A host workspace that is not main needs no project: its thread covers the folder.
+func TestTextWithAHostWorkspaceSelectedStartsAThreadThere(t *testing.T) {
+	m, f := testModel(proto.State{Workspaces: []model.Workspace{{ID: "host:norns", Name: "norns", Kind: "host", Location: "/Users/u/work/norns", Running: true}}})
+	if len(m.rows) != 1 || m.rows[0].wsID != "host:norns" {
+		t.Fatalf("a lone empty workspace is one row: %+v", m.rows)
+	}
+	if line := view(m)[2]; !strings.Contains(line, "norns") || strings.Contains(line, "stopped") {
+		t.Fatalf("workspace row: %q", line)
+	}
+	press(m, "i")
+	if !strings.HasPrefix(strings.TrimSpace(view(m)[m.height-1]), "new thread in norns >") {
+		t.Fatalf("the prompt says what Enter does: %q", view(m)[m.height-1])
+	}
+	typeText(m, "Fix the login")
+	press(m, "enter")
+	c, ok := f.last("thread.new")
+	if !ok {
+		t.Fatalf("no thread.new among %v", f.methods())
+	}
+	if p := c.params.(proto.ThreadNewParams); p.Workspace != "host:norns" || p.Name != "fix-the-login" || len(p.Projects) != 0 {
+		t.Fatalf("params %+v", p)
+	}
+	if m.mode != modeNav {
+		t.Fatal("no project prompt off main")
+	}
+	// Once the thread exists it stands for the workspace: no heading, and
+	// the thread's row selected. Up from the prompt selects nothing, and a
+	// line then starts another thread in the only workspace.
+	th := proto.ThreadView{Thread: model.Thread{ID: "th1", WorkspaceID: "host:norns", Name: "fix-the-login"}, Workspace: "norns", Activity: model.ActivityWorking}
+	a := proto.AgentView{Agent: model.Agent{ID: "a1", WorkspaceID: "host:norns", ThreadID: "th1", Name: "fix-the-login", Profile: "claude", Lifecycle: model.LifecycleLive}, Workspace: "norns", Activity: model.ActivityWorking}
+	m.applyEvent(m.envs[0], proto.Event{Seq: 1, Type: "thread.changed", Thread: &th})
+	m.applyEvent(m.envs[0], proto.Event{Seq: 2, Type: "agent.changed", Agent: &a})
+	var keys []string
+	for _, r := range m.rows {
+		keys = append(keys, rowKey(r))
+	}
+	if strings.Join(keys, " ") != "thread:box/th1 agent:a1" {
+		t.Fatalf("one workspace draws no heading: %v", keys)
+	}
+	if m.selectedThread() == nil {
+		t.Fatalf("the new thread is selected: %+v", m.rows[m.cursor])
+	}
+	press(m, "up")
+	if m.cursor != -1 || m.target() != nil || strings.TrimSpace(view(m)[m.height-1]) != ">" {
+		t.Fatalf("up past the first row selects nothing: cursor %d prompt %q", m.cursor, view(m)[m.height-1])
+	}
+	typeText(m, "Add a test")
+	press(m, "enter")
+	if c, _ := f.last("thread.new"); c.params.(proto.ThreadNewParams).Name != "add-a-test" {
+		t.Fatalf("a line with nothing selected starts a thread in the only workspace: %+v", c)
+	}
+	press(m, "down")
+	if m.selectedThread() == nil {
+		t.Fatal("down from nothing reaches the first row")
+	}
+}
+
+// One host draws no host row; two hosts draw one each, an empty one too,
+// so a workspace can be made on it.
+func TestOneHostDrawsNoHostRowAndTwoDo(t *testing.T) {
+	m := mixedModel()
+	for _, r := range m.rows {
+		if r.envHeader {
+			t.Fatalf("one host, no host row: %+v", m.rows)
+		}
+	}
+	m.envs = append(m.envs, &env{Host: Host{Name: "mac"}, idx: 1})
+	m.rebuild()
+	var keys []string
+	for _, r := range m.rows {
+		keys = append(keys, rowKey(r))
+	}
+	want := "env:box ws:box/main thread:box/th1 agent:a1 agent:a2 agent:a3  ws:box/ws1 agent:a4  env:mac"
+	if strings.Join(keys, " ") != want {
+		t.Fatalf("rows\n got %v\nwant %s", keys, want)
+	}
+	// A path with the empty host's row selected makes the workspace there.
+	m.cursor = len(m.rows) - 1
+	m.afterMove()
+	f := &fake{replies: map[string]func(params, out any) error{}}
+	var on *env
+	m.dial = func(e *env) caller {
+		on = e
+		return f.dial(e)
+	}
+	press(m, "i")
+	typeText(m, "/Users/u/work/norns")
+	press(m, "enter")
+	if _, ok := f.last("workspace.new"); !ok || on == nil || on.Name != "mac" {
+		t.Fatalf("workspace.new on the selected row's host: %v on %v", f.methods(), on)
+	}
+}
+
+// A stopped workspace is one dim folded row; Enter starts it. Unfolded, its
+// threads are dim with no state, and Enter on one resumes it.
+func TestStoppedWorkspaceRowAndEnter(t *testing.T) {
+	m, f := testModel(proto.State{
+		Workspaces: []model.Workspace{
+			{ID: "host:norns", Name: "norns", Kind: "host", Location: "/Users/u/work/norns", Running: true},
+			{ID: "host:old", Name: "old", Kind: "host", Location: "/Users/u/work/old", Running: false},
+		},
+		Threads: []proto.ThreadView{{
+			Thread:    model.Thread{ID: "th1", WorkspaceID: "host:old", Name: "fix-login", Branch: "fix-login", Session: "sess-1", CreatedAt: time.Now().Add(-time.Hour)},
+			Workspace: "old", Activity: model.ActivityUnknown,
+		}},
+	})
+	var keys []string
+	for _, r := range m.rows {
+		keys = append(keys, rowKey(r))
+	}
+	if strings.Join(keys, " ") != "ws:box/host:norns  ws:box/host:old" {
+		t.Fatalf("a stopped workspace is folded to its row: %v", keys)
+	}
+	old := m.rows[2]
+	if !old.dim || old.state != "stopped" || !strings.HasPrefix(old.header, "▸") {
+		t.Fatalf("stopped row: %+v", old)
+	}
+	if line := view(m)[4]; !strings.Contains(line, "old") || !strings.Contains(line, "stopped") {
+		t.Fatalf("stopped row renders its name and state: %q", line)
+	}
+	m.cursor = 2
+	m.afterMove()
+	press(m, "esc")
+	press(m, "enter")
+	c, ok := f.last("workspace.start")
+	if !ok || c.params.(proto.WorkspaceRef).Workspace != "host:old" {
+		t.Fatalf("enter on a stopped workspace starts it: %+v (%v)", c, f.methods())
+	}
+	typeText(m, "hello")
+	press(m, "i")
+	typeText(m, "hello")
+	press(m, "enter")
+	if _, ok := f.last("thread.new"); ok || !strings.Contains(m.flash, "stopped") {
+		t.Fatalf("no thread in a stopped workspace: %q", m.flash)
+	}
+	press(m, "esc")
+	press(m, "z")
+	if len(m.rows) != 4 || m.rows[3].thread == nil || !m.rows[3].dim {
+		t.Fatalf("unfolding shows its threads dim: %+v", m.rows)
+	}
+	if line := ansi.Strip(m.renderThread(m.rows[3], 40, false)); strings.Contains(line, "unknown") || strings.Contains(line, "working") {
+		t.Fatalf("a stopped thread shows no state: %q", line)
+	}
+	press(m, "j")
+	press(m, "enter")
+	c, ok = f.last("thread.resume")
+	if !ok || c.params.(proto.ThreadResumeParams).Thread != "th1" {
+		t.Fatalf("enter on a stopped thread resumes it: %+v (%v)", c, f.methods())
+	}
+	// D on the running workspace's row stops it, after a y.
+	m.cursor = 0
+	m.afterMove()
+	press(m, "D")
+	if m.mode != modePrompt || m.prompt != promptStopWorkspace || !strings.Contains(m.input.Prompt, "norns") {
+		t.Fatalf("D on a workspace asks to stop it: mode %v prompt %q", m.mode, m.input.Prompt)
+	}
+	press(m, "n")
+	press(m, "enter")
+	if _, ok := f.last("workspace.stop"); ok {
+		t.Fatal("anything but y keeps it running")
+	}
+	press(m, "D")
+	press(m, "y")
+	press(m, "enter")
+	if c, ok := f.last("workspace.stop"); !ok || c.params.(proto.WorkspaceRef).Workspace != "host:norns" {
+		t.Fatalf("stop: %+v (%v)", c, f.methods())
+	}
+	// workspace.rm is in the palette only, and asks.
+	if m.keysFor("workspace.rm") != "" {
+		t.Fatal("workspace.rm has no key")
+	}
+	press(m, ":")
+	typeText(m, "forget")
+	if len(m.palette) == 0 || m.palette[0].ID != "workspace.rm" {
+		t.Fatalf("palette: %+v", m.palette)
+	}
+	press(m, "enter")
+	press(m, "y")
+	press(m, "enter")
+	if c, ok := f.last("workspace.rm"); !ok || c.params.(proto.WorkspaceRef).Workspace != "host:norns" {
+		t.Fatalf("rm: %+v (%v)", c, f.methods())
+	}
+}
+
+// C opens the new-workspace prompt: a name, its folder, what goes in it.
+func TestNewWorkspacePrompt(t *testing.T) {
+	m, f := testModel(proto.State{})
+	press(m, "esc") // nothing listed: the prompt keeps the keys, so C is text
+	m.line.SetValue("")
+	press(m, ":")
+	typeText(m, "workspace.new")
+	if len(m.palette) == 0 || m.palette[0].ID != "workspace.new" {
+		t.Fatalf("palette: %+v", m.palette)
+	}
+	press(m, "enter")
+	if m.mode != modePrompt || m.prompt != promptNew || !strings.Contains(m.input.Prompt, "this machine") {
+		t.Fatalf("mode %v prompt %q", m.mode, m.input.Prompt)
+	}
+	typeText(m, "demo /tmp/demo git@github.com:nornscode/norns.git /Users/u/projects/fulla")
+	press(m, "enter")
+	c, ok := f.last("workspace.new")
+	if !ok {
+		t.Fatalf("no workspace.new among %v", f.methods())
+	}
+	p := c.params.(proto.WorkspaceNewParams)
+	if p.Name != "demo" || p.Dir != "/tmp/demo" || len(p.Repos) != 2 || p.Repos[0] != "git@github.com:nornscode/norns.git" || p.Repos[1] != "/Users/u/projects/fulla" {
+		t.Fatalf("params %+v", p)
+	}
+	// With rows, C is the key, through the old action's binding.
+	m2, f2 := testModel(mixedState())
+	press(m2, "esc")
+	press(m2, "C")
+	if m2.mode != modePrompt || m2.prompt != promptNew {
+		t.Fatalf("C opens the new-workspace prompt: mode %v", m2.mode)
+	}
+	if m2.keysFor("workspace.new") != "C" {
+		t.Fatalf("help shows C for workspace.new, got %q", m2.keysFor("workspace.new"))
+	}
+	typeText(m2, "solo")
+	press(m2, "enter")
+	if c, ok := f2.last("workspace.new"); !ok || c.params.(proto.WorkspaceNewParams).Name != "solo" || c.params.(proto.WorkspaceNewParams).Dir != "" {
+		t.Fatalf("a name alone: %+v", c)
 	}
 }
 
 func TestOneThreadRendersItsGroup(t *testing.T) {
 	m := mixedModel()
-	want := []string{"env:box", "ws:box/main", "thread:box/th1", "agent:a1", "agent:a2", "agent:a3", "", "ws:box/ws1", "agent:a4"}
+	// One host: no host row. Two workspaces: a heading each, name and rolled-up state.
+	want := []string{"ws:box/main", "thread:box/th1", "agent:a1", "agent:a2", "agent:a3", "", "ws:box/ws1", "agent:a4"}
 	var got []string
 	for _, r := range m.rows {
 		got = append(got, rowKey(r))
@@ -174,16 +514,22 @@ func TestOneThreadRendersItsGroup(t *testing.T) {
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("rows\n got %v\nwant %v", got, want)
 	}
-	if !m.rows[3].indent || !m.rows[4].indent || m.rows[5].indent {
+	if !m.rows[2].indent || !m.rows[3].indent || m.rows[4].indent {
 		t.Fatal("a thread's windows are indented beneath it; a loose window is not")
+	}
+	if m.rows[0].state != "working" || m.rows[6].state != "waiting!" {
+		t.Fatalf("workspace rows roll up their state: %q %q", m.rows[0].state, m.rows[6].state)
 	}
 	m.selectID("a1")
 	lines := view(m)
 	if !strings.Contains(lines[0], "eg") || !strings.Contains(lines[0], "1 need you") {
 		t.Fatalf("header: %q", lines[0])
 	}
-	if !strings.Contains(lines[4], "fix-login") || !strings.Contains(lines[4], "working") || !strings.Contains(lines[4], "3m") {
-		t.Fatalf("thread row: %q", lines[4])
+	if ws := strings.TrimSpace(strings.SplitN(lines[2], "│", 2)[0]); !strings.HasPrefix(ws, "▾ main") || !strings.HasSuffix(ws, "working") || strings.ContainsAny(ws, "0123456789") {
+		t.Fatalf("workspace row is its name and state and nothing else: %q", ws)
+	}
+	if !strings.Contains(lines[3], "fix-login") || !strings.Contains(lines[3], "working") || !strings.Contains(lines[3], "3m") {
+		t.Fatalf("thread row: %q", lines[3])
 	}
 	if !strings.HasPrefix(strings.TrimRight(lines[len(lines)-1], " "), "fix-login >") {
 		t.Fatalf("the prompt names its target: %q", lines[len(lines)-1])
@@ -227,17 +573,15 @@ func TestPromptStartsAThreadWithADerivedName(t *testing.T) {
 // it first and offers the project of the last focused window.
 func TestPromptOnMainAsksForTheProject(t *testing.T) {
 	m, f := testModel(proto.State{
-		Workspaces: []model.Workspace{{ID: "main", Name: "main", Kind: "main"}},
+		Workspaces: []model.Workspace{{ID: "main", Name: "main", Kind: "host", Location: m0projects(), Running: true}},
 		Agents:     []proto.AgentView{{Agent: model.Agent{ID: "a1", WorkspaceID: "main", Name: "egdir", Dir: m0projects() + "/egdir/sub", Lifecycle: model.LifecycleLive}, Workspace: "main", Activity: model.ActivityIdle}},
 	})
 	m.lastFocused = "a1"
-	m.cursor = 0 // the host heading: nothing targeted
-	for i, r := range m.rows {
-		if r.wsID == "main" {
-			m.cursor = i
-		}
-	}
 	press(m, "i")
+	press(m, "up") // above the only row: nothing targeted, and main is the only workspace
+	if m.target() != nil {
+		t.Fatalf("expected nothing selected, got %+v", m.rows[m.cursor])
+	}
 	typeText(m, "Fix the login")
 	press(m, "enter")
 	if _, ok := f.last("thread.new"); ok {
@@ -467,7 +811,7 @@ func TestNextAttentionVisitsThreadsThenLooseAgents(t *testing.T) {
 	if m.folded["box/ws1"] {
 		t.Fatal("n unfolds the workspace it lands in")
 	}
-	if line := view(m)[4]; !strings.Contains(line, "Allow Bash?") {
+	if line := view(m)[3]; !strings.Contains(line, "Allow Bash?") {
 		t.Fatalf("a waiting thread's row says what it waits on: %q", line)
 	}
 }
@@ -595,7 +939,6 @@ func TestCloseThreadAsksFirst(t *testing.T) {
 	press(m, "g")
 	press(m, "g")
 	press(m, "j")
-	press(m, "j")
 	if m.selectedThread() == nil {
 		t.Fatalf("expected the thread row, got %+v", m.rows[m.cursor])
 	}
@@ -648,11 +991,10 @@ func TestKeysDispatchToActions(t *testing.T) {
 	}
 	press(m, "g")
 	press(m, "g")
-	if m.cursor != 0 || !m.rows[0].envHeader {
+	if m.cursor != 0 || m.rows[0].wsID != "main" {
 		t.Fatalf("g g should land on the first row, got %d", m.cursor)
 	}
 	// Folding a thread hides its windows; on one of its windows, tab folds the thread.
-	press(m, "j")
 	press(m, "j")
 	press(m, "j")
 	if a := m.selected(); a == nil || a.ID != "a1" {
@@ -667,7 +1009,7 @@ func TestKeysDispatchToActions(t *testing.T) {
 			t.Fatal("a folded thread lists no windows")
 		}
 	}
-	if line := view(m)[4]; !strings.Contains(line, "▸ fix-login") || !strings.Contains(line, "2 windows") {
+	if line := view(m)[3]; !strings.Contains(line, "▸ fix-login") || !strings.Contains(line, "2 windows") {
 		t.Fatalf("a folded thread shows its count: %q", line)
 	}
 }
@@ -698,11 +1040,12 @@ func TestModesAndPalette(t *testing.T) {
 	for _, r := range "norns" {
 		press(m, string(r))
 	}
-	if len(m.rows) != 3 || !m.rows[0].envHeader || m.rows[2].agent == nil || m.rows[2].agent.Name != "norns" {
+	// One workspace left by the filter stands as its rows alone: no heading.
+	if len(m.rows) != 1 || m.rows[0].agent == nil || m.rows[0].agent.Name != "norns" {
 		t.Fatalf("filter rows: %+v", m.rows)
 	}
 	press(m, "esc")
-	if m.filter != "" || len(m.rows) < 8 {
+	if m.filter != "" || len(m.rows) != 8 {
 		t.Fatalf("esc should clear the filter: %q %d", m.filter, len(m.rows))
 	}
 	// The filter keeps a thread whose name matches, with its windows.
@@ -714,7 +1057,7 @@ func TestModesAndPalette(t *testing.T) {
 	for _, r := range m.rows {
 		keys = append(keys, rowKey(r))
 	}
-	if strings.Join(keys, " ") != "env:box ws:box/main thread:box/th1 agent:a1 agent:a2" {
+	if strings.Join(keys, " ") != "thread:box/th1 agent:a1 agent:a2" {
 		t.Fatalf("filtered: %v", keys)
 	}
 }
@@ -848,16 +1191,16 @@ func TestRebuildKeepsTheCursorOnAHeader(t *testing.T) {
 	m := mixedModel()
 	press(m, "esc")
 	press(m, "g")
-	press(m, "g") // the host header
-	if !m.rows[m.cursor].envHeader {
-		t.Fatal("expected the env header")
+	press(m, "g") // the main workspace's header
+	if m.rows[m.cursor].wsID != "main" {
+		t.Fatal("expected the workspace header")
 	}
 	m.applyEvent(m.envs[0], proto.Event{Seq: 12, Type: "agent.changed", Agent: &proto.AgentView{Agent: model.Agent{ID: "a9", WorkspaceID: "main", Name: "zzz", Lifecycle: model.LifecycleLive}, Workspace: "main", Activity: model.ActivityWaiting, Attention: model.AttentionWaiting}})
-	if !m.rows[m.cursor].envHeader {
+	if m.rows[m.cursor].wsID != "main" {
 		t.Fatalf("cursor jumped to row %d: %+v", m.cursor, m.rows[m.cursor])
 	}
-	// On a header nothing is targeted, so a line at the prompt starts a thread there.
-	if m.target() != nil || !strings.HasSuffix(strings.TrimRight(view(m)[m.height-1], " "), ">") {
+	// On a header nothing is targeted, and the prompt says a line starts a thread there.
+	if m.target() != nil || !strings.HasSuffix(strings.TrimRight(view(m)[m.height-1], " "), "new thread in main >") {
 		t.Fatalf("prompt on a header: %q", view(m)[m.height-1])
 	}
 }
@@ -881,25 +1224,25 @@ func TestRowsSayNothingWithoutEvidence(t *testing.T) {
 }
 
 func TestEmptyThenGrowsThenEmptyAgain(t *testing.T) {
-	m, _ := testModel(proto.State{Workspaces: []model.Workspace{{ID: "main", Name: "main", Kind: "main"}}})
-	if m.showHeader() || m.showFooter() {
-		t.Fatal("no header or footer before the first row")
+	m, _ := testModel(proto.State{})
+	if m.showHeader() {
+		t.Fatal("no header before the first row")
 	}
 	m.Update(stateMsg{0, mixedState()})
-	if !m.showHeader() || !m.showFooter() || len(m.rows) == 0 {
-		t.Fatal("the first row brings the header and footer")
+	if !m.showHeader() || len(m.rows) == 0 {
+		t.Fatal("the first row brings the header")
 	}
 	press(m, "esc")
 	if m.focus != focusList {
 		t.Fatal("with rows, esc from the prompt reaches the list")
 	}
-	m.Update(stateMsg{0, proto.State{Workspaces: []model.Workspace{{ID: "main", Name: "main", Kind: "main"}}}})
+	m.Update(stateMsg{0, proto.State{}})
 	if len(m.rows) != 0 || m.showHeader() || m.focus != focusPrompt {
 		t.Fatalf("the last row leaving leaves the prompt: rows %d focus %v", len(m.rows), m.focus)
 	}
 	m.flash = ""
-	if lines := view(m); strings.TrimSpace(strings.Join(lines[:len(lines)-1], "")) != "" {
-		t.Fatal("empty again: only the prompt")
+	if lines := view(m); strings.TrimSpace(strings.Join(lines[:len(lines)-2], "")) != "" {
+		t.Fatal("empty again: only the footer and the prompt")
 	}
 }
 
