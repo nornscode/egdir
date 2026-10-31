@@ -42,7 +42,9 @@ Everything the CLI does is plain tmux underneath; `tmux list-windows -t main`, `
 `eg` is the Go harness over the same tmux: `eg ls` lists every agent with
 its reported state and process health, `eg attention` the ones that need a
 person, `eg focus AGENT` hands the client to a pane, `eg launch`, `eg
-resume`, `eg interrupt`, `eg send`, `eg peek`, `eg event`. `eg` alone is the
+resume`, `eg interrupt`, `eg send`, `eg peek`, `eg event`, `eg log AGENT`
+(its conversation, from the transcript), and `eg thread new|ls|show|close|log`
+(a thread: worktrees on one branch, an agent, a window group). `eg` alone is the
 TUI; `prefix g` returns from an agent to it. It starts its supervisor on
 demand; `egdir status`, the hooks, and plain tmux keep working without it.
 See `docs/eg.md`.

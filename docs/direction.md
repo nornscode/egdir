@@ -256,7 +256,10 @@ protocol. Owned services, cloned databases, and closing come after.
 
 ## Gaps to close, in order
 
-0. Threads, as the first slice above. Everything below hangs off them.
+0. Done, 2026-10-31: threads open, close, and reconcile; the board groups
+   by thread; the panel is the conversation from the transcript; the
+   pane mirror is gone. Owned services and cloned databases are phase 2
+   in threads.md.
 1. Install egdir on the workspace box, so `fulla-host` runs there.
 2. Done. Window state from hooks shows in `egdir status`, in `windows`,
    and on the picker rows, and `claude NAME` installs the same hook
