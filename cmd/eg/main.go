@@ -2,7 +2,7 @@
 //
 //	eg                      open the TUI
 //	eg daemon               run the supervisor in the foreground
-//	eg ls [--json]          workspaces, threads, and agents with state
+//	eg ls [-a] [--json]     workspaces, threads, and windows with state (-a: every host)
 //	eg show AGENT           one agent in detail, with its recent events
 //	eg log AGENT [N]        the last N entries of the agent's conversation
 //	eg attention            threads and agents that need a person
@@ -10,7 +10,10 @@
 //	eg back [TTY]           return a tmux client to its overview (bound to prefix+g)
 //	eg launch NAME [-p PROFILE] [-w WORKSPACE] [-d DIR] [-- extra args]
 //	eg resume NAME          launch NAME again, continuing its last session
-//	eg new NAME [GIT_URL]   create ~/projects/NAME and launch an agent in it
+//	eg workspace new NAME [--dir DIR] [URL|PATH...]
+//	                        a folder of repositories with a tmux session of its name (eg new is the same)
+//	eg workspace ls         every workspace: name, running or stopped, folder
+//	eg workspace start|stop|rm NAME
 //	eg interrupt AGENT      send the profile's interrupt key to the agent's pane
 //	eg send AGENT TEXT...   type a line into the agent
 //	eg peek AGENT [LINES]   the agent's screen
@@ -25,7 +28,8 @@
 //	eg config               print the effective configuration
 //	eg hooks                install the Claude Code hook here (what egdir apply does on a box)
 //	eg stop                 stop the on-demand supervisor on this machine
-//	eg thread new NAME [-w WORKSPACE] [-p PROJECT]... [-c COMPONENT]... [-m MESSAGE] [--profile P]
+//	eg thread new NAME [-w WORKSPACE] [-r REPO]... [-c COMPONENT]... [-m MESSAGE] [--profile P]
+//	eg thread resume THREAD start its workspace if stopped and resume its agent's conversation
 //	eg thread ls [-a]       open threads with their rolled-up state
 //	eg thread show THREAD   one thread in detail, with its windows
 //	eg thread log THREAD [N]
@@ -121,9 +125,17 @@ func run(args []string) error {
 			fmt.Print(threadUsage)
 			return nil
 		}
+	case "workspace":
+		if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+			fmt.Print(workspaceUsage)
+			return nil
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
+	if cmd == "ls" && slices.Contains(args, "-a") {
+		return cmdLsAll(ctx, cfg, args)
+	}
 	c, err := connect(cfg)
 	if err != nil {
 		return err
@@ -147,7 +159,9 @@ func run(args []string) error {
 	case "launch", "resume":
 		return cmdLaunch(ctx, c, cmd == "resume", args)
 	case "new":
-		return cmdNew(ctx, c, args)
+		return cmdWorkspaceNew(ctx, cfg, c, args)
+	case "workspace":
+		return cmdWorkspace(ctx, cfg, c, args)
 	case "interrupt":
 		return simple(ctx, c, "agent.interrupt", args, "interrupt AGENT")
 	case "ack":
@@ -376,68 +390,169 @@ func simple(ctx context.Context, c *client.Client, method string, args []string,
 	return c.Call(ctx, method, proto.AgentRef{Agent: args[0]}, nil)
 }
 
+// stdout is where commands print; tests capture it.
+var stdout io.Writer = os.Stdout
+
 func cmdLs(ctx context.Context, c *client.Client, args []string) error {
 	st, err := c.State(ctx)
 	if err != nil {
 		return err
 	}
-	if len(args) > 0 && args[0] == "--json" {
-		return json.NewEncoder(os.Stdout).Encode(st)
+	if slices.Contains(args, "--json") {
+		return json.NewEncoder(stdout).Encode(st)
 	}
-	printAgents(os.Stdout, st, st.Agents)
+	printHosts(stdout, []hostState{{name: st.Host, state: st}})
 	return nil
 }
 
-// printAgents lists windows grouped by workspace, then thread, then window.
-// A thread line carries its rolled-up state and its windows sit indented
-// beneath it; windows outside any thread list under the workspace as before.
-func printAgents(w io.Writer, st proto.State, agents []proto.AgentView) {
-	printRows(w, st, groupRows(st, agents))
+// cmdLsAll is eg ls -a: every host in the config, the way the TUI shows
+// them. A host that does not answer is one line saying so.
+func cmdLsAll(ctx context.Context, cfg config.Config, args []string) error {
+	var hosts []hostState
+	for _, h := range cfg.HostList() {
+		hs := hostState{name: h.Name}
+		c, err := connectHost(cfg, h)
+		if err == nil {
+			hs.state, err = c.State(ctx)
+			c.Close()
+		}
+		hs.err = err
+		hosts = append(hosts, hs)
+	}
+	if slices.Contains(args, "--json") {
+		states := []proto.State{}
+		for _, h := range hosts {
+			if h.err != nil {
+				fmt.Fprintf(os.Stderr, "eg: %s: %v\n", h.name, h.err)
+				continue
+			}
+			states = append(states, h.state)
+		}
+		return json.NewEncoder(stdout).Encode(states)
+	}
+	printHosts(stdout, hosts)
+	return nil
 }
 
-// lsRow is one line of a listing: a thread, or a window, indented when it
-// sits inside a thread.
+// hostState is one host's answer to state, or why it gave none.
+type hostState struct {
+	name  string
+	state proto.State
+	err   error
+}
+
+// printHosts writes the listing and its footer, which counts windows.
+func printHosts(w io.Writer, hosts []hostState) {
+	windows, running := printRows(w, groupRows(hosts))
+	where := fmt.Sprintf("%d hosts", len(hosts))
+	if len(hosts) == 1 {
+		where = hosts[0].name
+	}
+	footer(w, where, windows, running)
+}
+
+func footer(w io.Writer, where string, windows, running int) {
+	fmt.Fprintf(w, "%d windows on %s, %d running an agent; ? = reported long ago, ~ = inferred from tmux, not reported\n", windows, where, running)
+}
+
+// lsRow is one line of a listing: a host or workspace heading, a thread, or
+// a window. Exactly one of the four pointers is set.
 type lsRow struct {
-	thread *proto.ThreadView
-	agent  *proto.AgentView
-	indent bool
+	host      *hostState
+	workspace *model.Workspace
+	thread    *proto.ThreadView
+	agent     *proto.AgentView
+	depth     int    // indentation: one level per heading above it, one more for a window inside a thread
+	where     string // the workspace's name, written before the row's own when no heading says it (the attention queue)
 }
 
-// groupRows orders windows by workspace, then thread, then window. Every
-// open thread of a workspace comes first, by name, with its windows beneath
-// it in the order given; windows outside any thread follow in the order
-// given. A window whose thread is closed or unknown counts as outside one.
-func groupRows(st proto.State, agents []proto.AgentView) []lsRow {
+// name is the first column: the row's name under its indentation.
+func (r lsRow) name() string {
+	var n string
+	switch {
+	case r.host != nil:
+		n = r.host.name
+	case r.workspace != nil:
+		n = r.workspace.Name
+	case r.thread != nil:
+		n = r.thread.Name
+	default:
+		n = r.agent.Name
+	}
+	if r.where != "" {
+		n = r.where + "/" + n
+	}
+	return strings.Repeat("  ", r.depth) + n
+}
+
+// groupRows orders the listing by host, then workspace, then thread, then
+// window. A level with one member draws no heading: one host, no host row;
+// one workspace, no workspace row. A stopped workspace keeps its row, which
+// is what says it is stopped, and so does one with nothing beneath it.
+func groupRows(hosts []hostState) []lsRow {
+	var rows []lsRow
+	for i := range hosts {
+		h := &hosts[i]
+		depth := 0
+		if len(hosts) > 1 {
+			rows = append(rows, lsRow{host: h})
+			depth = 1
+		}
+		if h.err != nil {
+			continue
+		}
+		rows = append(rows, workspaceRows(h.state, depth)...)
+	}
+	return rows
+}
+
+// workspaceRows is one host's listing from depth. Every open thread of a
+// workspace comes first, by name, with its windows beneath it in the order
+// given; windows outside any thread follow in the order given. A window
+// whose thread is closed or unknown counts as outside one.
+func workspaceRows(st proto.State, depth int) []lsRow {
 	open := openThreads(st)
 	inThread := map[string][]*proto.AgentView{}
 	var loose []*proto.AgentView
-	for i := range agents {
-		a := &agents[i]
+	for i := range st.Agents {
+		a := &st.Agents[i]
 		if _, ok := open[a.ThreadID]; ok {
 			inThread[a.ThreadID] = append(inThread[a.ThreadID], a)
 		} else {
 			loose = append(loose, a)
 		}
 	}
+	workspaces := workspaceOrder(st)
 	var rows []lsRow
-	for _, ws := range workspaceOrder(st, agents) {
+	for i := range workspaces {
+		ws := &workspaces[i]
+		var inner []lsRow
 		var threads []*proto.ThreadView
 		for _, t := range open {
-			if t.WorkspaceID == ws {
+			if t.WorkspaceID == ws.ID {
 				threads = append(threads, t)
 			}
 		}
 		sort.Slice(threads, func(i, j int) bool { return threads[i].Name < threads[j].Name })
 		for _, t := range threads {
-			rows = append(rows, lsRow{thread: t})
+			inner = append(inner, lsRow{thread: t})
 			for _, a := range inThread[t.ID] {
-				rows = append(rows, lsRow{agent: a, indent: true})
+				inner = append(inner, lsRow{agent: a, depth: 1})
 			}
 		}
 		for _, a := range loose {
-			if a.WorkspaceID == ws {
-				rows = append(rows, lsRow{agent: a})
+			if a.WorkspaceID == ws.ID {
+				inner = append(inner, lsRow{agent: a})
 			}
+		}
+		d := depth
+		if len(workspaces) > 1 || len(inner) == 0 || workspaceStopped(*ws) {
+			rows = append(rows, lsRow{workspace: ws, depth: d})
+			d++
+		}
+		for _, r := range inner {
+			r.depth += d
+			rows = append(rows, r)
 		}
 	}
 	return rows
@@ -454,55 +569,95 @@ func openThreads(st proto.State) map[string]*proto.ThreadView {
 	return open
 }
 
-// workspaceOrder is the state's workspace order, then any workspace id a
-// thread or window names that the state does not list.
-func workspaceOrder(st proto.State, agents []proto.AgentView) []string {
-	var ids []string
+// workspaceOrder is the state's workspaces in its order, then one for any
+// workspace id a thread or window names that the state does not list.
+func workspaceOrder(st proto.State) []model.Workspace {
+	var out []model.Workspace
 	seen := map[string]bool{}
-	add := func(id string) {
+	add := func(id, name string) {
 		if !seen[id] {
 			seen[id] = true
-			ids = append(ids, id)
+			out = append(out, model.Workspace{ID: id, Name: name})
 		}
 	}
 	for _, w := range st.Workspaces {
-		add(w.ID)
+		seen[w.ID] = true
+		out = append(out, w)
 	}
 	for _, t := range st.Threads {
 		if t.Open() {
-			add(t.WorkspaceID)
+			add(t.WorkspaceID, threadWorkspace(t))
 		}
 	}
-	for _, a := range agents {
-		add(a.WorkspaceID)
+	for _, a := range st.Agents {
+		add(a.WorkspaceID, a.Workspace)
 	}
-	return ids
+	return out
 }
 
-// printRows writes the listing table and its footer. The footer counts the
-// windows in the rows, not the threads.
-func printRows(w io.Writer, st proto.State, rows []lsRow) {
+// printRows writes the listing table and returns how many windows it holds
+// and how many of them run an agent.
+func printRows(w io.Writer, rows []lsRow) (windows, running int) {
 	tw := tabwriter.NewWriter(w, 2, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "WORKSPACE\tAGENT\tSTATE\tSINCE\tATTENTION\tLIFECYCLE\tDIR")
-	windows, running := 0, 0
+	fmt.Fprintln(tw, "NAME\tSTATE\tSINCE\tATTENTION\tLIFECYCLE\tDIR")
 	for _, r := range rows {
-		if t := r.thread; t != nil {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\tthread\t%s\n", threadWorkspace(*t), t.Name, threadState(*t), age(t.CreatedAt), t.Attention, t.Dir)
-			continue
-		}
-		a := r.agent
-		ws, name := a.Workspace, a.Name
-		if r.indent {
-			ws, name = "", "  "+name
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", ws, name, agentState(*a), since(*a), a.Attention, a.Lifecycle, a.Dir)
-		windows++
-		if a.Profile != "" || a.Observation.Source == model.SourceHook {
-			running++
+		switch {
+		case r.host != nil:
+			state, dir := "", ""
+			if r.host.err != nil {
+				state, dir = "unreachable", r.host.err.Error()
+			}
+			fmt.Fprintf(tw, "%s\t%s\t\t\thost\t%s\n", r.name(), state, dir)
+		case r.workspace != nil:
+			fmt.Fprintf(tw, "%s\t%s\t\t\tworkspace\t%s\n", r.name(), workspaceState(*r.workspace), workspaceWhere(*r.workspace))
+		case r.thread != nil:
+			t := r.thread
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\tthread\t%s\n", r.name(), threadState(*t), age(t.CreatedAt), t.Attention, t.Dir)
+		default:
+			a := r.agent
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.name(), agentState(*a), since(*a), a.Attention, a.Lifecycle, a.Dir)
+			windows++
+			if a.Profile != "" || a.Observation.Source == model.SourceHook {
+				running++
+			}
 		}
 	}
 	tw.Flush()
-	fmt.Fprintf(w, "%d windows on %s, %d running an agent; ? = reported long ago, ~ = inferred from tmux, not reported\n", windows, st.Host, running)
+	return windows, running
+}
+
+// workspaceState is a workspace row's state: stopped for a host workspace
+// whose session is gone, a managed workspace's own state, and nothing for
+// one that runs, whose rows say what it does.
+func workspaceState(w model.Workspace) string {
+	switch {
+	case w.Kind == "managed":
+		return w.State
+	case w.Kind == "host" && !w.Running:
+		return "stopped"
+	}
+	return ""
+}
+
+// workspaceStopped is true for a host workspace whose session is gone and
+// a managed one that is not ready.
+func workspaceStopped(w model.Workspace) bool {
+	switch w.Kind {
+	case "host":
+		return !w.Running
+	case "managed":
+		return w.State != "" && w.State != "ready"
+	}
+	return false
+}
+
+// workspaceWhere is the folder of a workspace, or the container of a
+// managed one.
+func workspaceWhere(w model.Workspace) string {
+	if w.Location != "" {
+		return w.Location
+	}
+	return w.Container
 }
 
 // agentState is the state column: the activity, ? when reported long ago,
@@ -581,16 +736,18 @@ func cmdAttention(ctx context.Context, c *client.Client) error {
 	}
 	rows := attentionRows(st)
 	if len(rows) == 0 {
-		fmt.Println("nobody needs you")
+		fmt.Fprintln(stdout, "nobody needs you")
 		return nil
 	}
-	printRows(os.Stdout, st, rows)
+	windows, running := printRows(stdout, rows)
+	footer(stdout, st.Host, windows, running)
 	return nil
 }
 
 // attentionRows is the queue: threads that need a person first, the one
 // with the oldest ask on top, each with its own windows that need one
-// beneath it; then windows outside any thread, oldest first.
+// beneath it; then windows outside any thread, oldest first. The queue is
+// not grouped, so each thread and loose window says its workspace.
 func attentionRows(st proto.State) []lsRow {
 	var need []*proto.AgentView
 	for i := range st.Agents {
@@ -631,13 +788,13 @@ func attentionRows(st proto.State) []lsRow {
 	}
 	var rows []lsRow
 	for _, q := range threads {
-		rows = append(rows, lsRow{thread: q.thread})
+		rows = append(rows, lsRow{thread: q.thread, where: threadWorkspace(*q.thread)})
 		for _, a := range q.windows {
-			rows = append(rows, lsRow{agent: a, indent: true})
+			rows = append(rows, lsRow{agent: a, depth: 1})
 		}
 	}
 	for _, a := range loose {
-		rows = append(rows, lsRow{agent: a})
+		rows = append(rows, lsRow{agent: a, where: a.Workspace})
 	}
 	return rows
 }
@@ -735,20 +892,130 @@ func cmdLaunch(ctx context.Context, c *client.Client, resume bool, args []string
 	return nil
 }
 
-func cmdNew(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) < 1 {
-		return fmt.Errorf("usage: eg new NAME [GIT_URL]")
+// Workspaces. A workspace is a folder of repositories with a tmux session
+// of its name; see docs/hosts-and-workspaces.md. The supervisor resolves a
+// workspace ref (id or name).
+
+func cmdWorkspace(ctx context.Context, cfg config.Config, c *client.Client, args []string) error {
+	sub, rest := args[0], args[1:]
+	switch sub {
+	case "new":
+		return cmdWorkspaceNew(ctx, cfg, c, rest)
+	case "ls":
+		return cmdWorkspaceLs(ctx, c, rest)
+	case "start", "stop", "rm":
+		if len(rest) != 1 {
+			return fmt.Errorf("usage: eg workspace %s WORKSPACE", sub)
+		}
+		var w model.Workspace
+		if err := c.Call(ctx, "workspace."+sub, proto.WorkspaceRef{Workspace: rest[0]}, &w); err != nil {
+			return err
+		}
+		switch sub {
+		case "start":
+			fmt.Fprintf(stdout, "%s running at %s\n", w.Name, w.Location)
+		case "stop":
+			fmt.Fprintf(stdout, "%s stopped; %s is kept, and eg workspace start %s opens it again\n", w.Name, w.Location, w.Name)
+		case "rm":
+			fmt.Fprintf(stdout, "%s forgotten; %s is kept\n", w.Name, w.Location)
+		}
+		return nil
 	}
-	p := proto.CreateWorkspaceParams{Name: args[0]}
-	if len(args) > 1 {
-		p.GitURL = args[1]
+	return fmt.Errorf("unknown workspace command %q; eg workspace", sub)
+}
+
+const workspaceNewUsage = "usage: eg workspace new NAME [--dir DIR] [URL|PATH...]"
+
+// workspaceNewParams parses eg workspace new. On this machine a path, to
+// the folder or to a checkout, is made absolute here, since the supervisor's
+// working directory is not the person's; a URL goes as it is, and so does
+// everything bound for another host.
+func workspaceNewParams(args []string, local bool) (proto.WorkspaceNewParams, error) {
+	fs := flag.NewFlagSet("workspace new", flag.ContinueOnError)
+	dir := fs.String("dir", "", "the folder (default <[paths] work>/NAME)")
+	if err := fs.Parse(flagsFirst(args)); err != nil {
+		return proto.WorkspaceNewParams{}, err
 	}
-	var a proto.AgentView
-	if err := c.Call(ctx, "workspace.create", p, &a); err != nil {
+	rest := fs.Args()
+	if len(rest) < 1 {
+		return proto.WorkspaceNewParams{}, fmt.Errorf("%s", workspaceNewUsage)
+	}
+	p := proto.WorkspaceNewParams{Name: rest[0], Dir: *dir}
+	if local && p.Dir != "" {
+		p.Dir = absPath(p.Dir)
+	}
+	for _, r := range rest[1:] {
+		if local && !isGitURL(r) {
+			r = absPath(r)
+		}
+		p.Repos = append(p.Repos, r)
+	}
+	return p, nil
+}
+
+// isGitURL tells a URL git clones (scheme://, git@host:, host:path) from a
+// path on disk.
+func isGitURL(s string) bool {
+	if strings.Contains(s, "://") || strings.HasPrefix(s, "git@") {
+		return true
+	}
+	host, _, ok := strings.Cut(s, ":")
+	return ok && host != "" && !strings.ContainsAny(host, "/\\") && !strings.HasPrefix(host, ".")
+}
+
+func absPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return p
+}
+
+func cmdWorkspaceNew(ctx context.Context, cfg config.Config, c *client.Client, args []string) error {
+	h, err := cliHost(cfg)
+	if err != nil {
 		return err
 	}
-	fmt.Printf("%s/%s running in %s\n", a.Workspace, a.Name, a.Dir)
+	p, err := workspaceNewParams(args, h.Local())
+	if err != nil {
+		return err
+	}
+	var w model.Workspace
+	if err := c.Call(ctx, "workspace.new", p, &w); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "%s open at %s; eg thread new NAME -w %s starts an agent there\n", w.Name, w.Location, w.Name)
 	return nil
+}
+
+func cmdWorkspaceLs(ctx context.Context, c *client.Client, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("usage: eg workspace ls")
+	}
+	st, err := c.State(ctx)
+	if err != nil {
+		return err
+	}
+	printWorkspaces(stdout, st.Workspaces)
+	return nil
+}
+
+// printWorkspaces is one line per workspace: its name, whether it runs, and
+// where it is.
+func printWorkspaces(w io.Writer, workspaces []model.Workspace) {
+	if len(workspaces) == 0 {
+		fmt.Fprintln(w, "no workspaces; eg workspace new NAME [URL|PATH...] makes one")
+		return
+	}
+	tw := tabwriter.NewWriter(w, 2, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "NAME\tSTATE\tFOLDER")
+	for _, ws := range workspaces {
+		state := workspaceState(ws)
+		if state == "" {
+			state = "running"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", ws.Name, state, orDash(workspaceWhere(ws)))
+	}
+	tw.Flush()
 }
 
 func cmdPeek(ctx context.Context, c *client.Client, args []string) error {
@@ -815,6 +1082,8 @@ func cmdThread(ctx context.Context, c *client.Client, args []string) error {
 	switch sub {
 	case "new":
 		return cmdThreadNew(ctx, c, rest)
+	case "resume":
+		return cmdThreadResume(ctx, c, rest)
 	case "ls":
 		return cmdThreadLs(ctx, c, rest)
 	case "show":
@@ -841,13 +1110,16 @@ func (m *multi) Set(s string) error {
 	return nil
 }
 
-const threadNewUsage = "usage: eg thread new NAME [-w WORKSPACE] [-p PROJECT]... [-c COMPONENT]... [-m MESSAGE] [--profile P]"
+const threadNewUsage = "usage: eg thread new NAME [-w WORKSPACE] [-r REPO]... [-c COMPONENT]... [-m MESSAGE] [--profile P]"
 
-func threadNewParams(args []string) (proto.ThreadNewParams, error) {
+// threadNewParams parses eg thread new. -p, the old name of -r, still works
+// for a release and says so once on warn.
+func threadNewParams(args []string, warn io.Writer) (proto.ThreadNewParams, error) {
 	fs := flag.NewFlagSet("thread new", flag.ContinueOnError)
 	workspace := fs.String("w", "", "workspace (default main)")
-	var projects, components multi
-	fs.Var(&projects, "p", "a project under [paths] projects, on main (repeatable)")
+	var repos, projects, components multi
+	fs.Var(&repos, "r", "a repository in the workspace folder (repeatable; default all of them, required on main)")
+	fs.Var(&projects, "p", "the old name of -r")
 	fs.Var(&components, "c", "a recipe component, in a managed workspace (repeatable)")
 	message := fs.String("m", "", "the agent's first prompt")
 	profile := fs.String("profile", "", "profile")
@@ -858,11 +1130,15 @@ func threadNewParams(args []string) (proto.ThreadNewParams, error) {
 	if len(rest) != 1 {
 		return proto.ThreadNewParams{}, fmt.Errorf("%s", threadNewUsage)
 	}
-	return proto.ThreadNewParams{Workspace: *workspace, Name: rest[0], Projects: projects, Components: components, Profile: *profile, Message: *message}, nil
+	if len(projects) > 0 {
+		fmt.Fprintln(warn, "eg: -p is now -r REPO, a repository in the workspace folder")
+		repos = append(repos, projects...)
+	}
+	return proto.ThreadNewParams{Workspace: *workspace, Name: rest[0], Projects: repos, Components: components, Profile: *profile, Message: *message}, nil
 }
 
 func cmdThreadNew(ctx context.Context, c *client.Client, args []string) error {
-	p, err := threadNewParams(args)
+	p, err := threadNewParams(args, os.Stderr)
 	if err != nil {
 		return err
 	}
@@ -870,7 +1146,22 @@ func cmdThreadNew(ctx context.Context, c *client.Client, args []string) error {
 	if err := c.Call(ctx, "thread.new", p, &t); err != nil {
 		return err
 	}
-	fmt.Printf("%s/%s open in %s (%s)\n", threadWorkspace(t), t.Name, t.Dir, t.ID)
+	fmt.Fprintf(stdout, "%s/%s open in %s (%s)\n", threadWorkspace(t), t.Name, t.Dir, t.ID)
+	return nil
+}
+
+// cmdThreadResume picks a thread's conversation up again: its workspace is
+// started if it is stopped, and its agent resumes the session the thread
+// remembers.
+func cmdThreadResume(ctx context.Context, c *client.Client, args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: eg thread resume THREAD")
+	}
+	var t proto.ThreadView
+	if err := c.Call(ctx, "thread.resume", proto.ThreadResumeParams{ThreadRef: proto.ThreadRef{Thread: args[0]}}, &t); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "%s/%s resumed in %s (%s)\n", threadWorkspace(t), t.Name, t.Dir, t.ID)
 	return nil
 }
 
@@ -1197,23 +1488,41 @@ func termWidth() int {
 
 const threadUsage = `eg thread: one piece of work inside a workspace, on its own branch
 
-  eg thread new NAME [-w WORKSPACE] [-p PROJECT]... [-c COMPONENT]... [-m MESSAGE] [--profile P]
-                            open a thread: a worktree per component on branch NAME, a window
+  eg thread new NAME [-w WORKSPACE] [-r REPO]... [-c COMPONENT]... [-m MESSAGE] [--profile P]
+                            open a thread: a worktree per repository on branch NAME, a window
                             group named NAME, and an agent given MESSAGE as its first prompt
+  eg thread resume THREAD   start its workspace if it is stopped and resume its agent's conversation
   eg thread ls [-a]         open threads with their rolled-up state (-a: closed ones too)
   eg thread show THREAD     one thread in detail, with its windows
   eg thread log THREAD [N]  the last N entries of its agent's conversation (default 40)
   eg thread close THREAD    close it: its windows and worktrees go, the branch and transcript stay
 
-On main, -p names projects under ~/projects. In a managed workspace, -c names recipe
-components (default: all of them). THREAD is an id, a name, or workspace/name.
+-r names a repository in the workspace folder; without it a thread takes every repository
+there, except on main, whose folder is all of ~/projects, where -r is required. In a managed
+workspace, -c names recipe components (default: all of them). THREAD is an id, a name, or
+workspace/name.
+`
+
+const workspaceUsage = `eg workspace: a folder of repositories with a tmux session of its name, on a host
+
+  eg workspace new NAME [--dir DIR] [URL|PATH...]
+                            make the folder (default ~/work/NAME), clone each URL into it as a
+                            repository named after the URL, link each PATH to an existing checkout
+                            in, and open the session with one shell. No agent starts: a thread does.
+  eg workspace ls           every workspace: name, running or stopped, folder
+  eg workspace start NAME   open the session again at the folder
+  eg workspace stop NAME    kill the session; the folder and the record stay
+  eg workspace rm NAME      stop it and forget the record; the folder stays
+
+eg new is eg workspace new. A workspace is remembered until rm, and listed stopped while its
+session is gone; eg never deletes the folder. Every tmux session on the host is a workspace.
 `
 
 const usage = `eg: egdir's agent harness
 
   eg                      open the TUI
   eg daemon               run the supervisor in the foreground
-  eg ls [--json]          workspaces, threads, and agents with state
+  eg ls [-a] [--json]     workspaces, threads, and windows with state (-a: every host)
   eg show AGENT           one agent in detail, with recent events
   eg log AGENT [N]        the last N entries of the agent's conversation (default 40)
   eg attention            threads and agents that need a person
@@ -1221,7 +1530,11 @@ const usage = `eg: egdir's agent harness
   eg back [TTY]           return a tmux client to its overview (prefix+g)
   eg launch NAME [-p PROFILE] [-w WORKSPACE] [-d DIR] [-- extra args]
   eg resume NAME          launch NAME again, continuing its last session
-  eg new NAME [GIT_URL]   create ~/projects/NAME and launch an agent in it
+  eg workspace new NAME [--dir DIR] [URL|PATH...]
+                          a folder of repositories with a tmux session of its name (eg new is the same)
+  eg workspace ls         every workspace: name, running or stopped, folder
+  eg workspace start|stop|rm NAME
+                          open its session again, kill it, or forget it (eg workspace for more)
   eg interrupt AGENT      send the profile's interrupt key to the agent's pane
   eg send AGENT TEXT...   type a line into the agent
   eg peek AGENT [LINES]   the agent's screen
@@ -1235,7 +1548,8 @@ const usage = `eg: egdir's agent harness
   eg config               the effective configuration
   eg hooks                install the Claude Code hook on this machine, so local sessions report state
   eg stop                 stop this machine's on-demand supervisor (it also leaves by itself after idle_exit)
-  eg thread new NAME [-w WORKSPACE] [-p PROJECT]... [-c COMPONENT]... [-m MESSAGE] [--profile P]
+  eg thread new NAME [-w WORKSPACE] [-r REPO]... [-c COMPONENT]... [-m MESSAGE] [--profile P]
+  eg thread resume THREAD start its workspace if stopped and resume its agent's conversation
   eg thread ls [-a]       open threads with their rolled-up state
   eg thread show THREAD   one thread in detail, with its windows
   eg thread log THREAD [N]

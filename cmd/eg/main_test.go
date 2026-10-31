@@ -2,13 +2,24 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nornscode/egdir/internal/client"
 	"github.com/nornscode/egdir/internal/config"
 	"github.com/nornscode/egdir/internal/model"
 	"github.com/nornscode/egdir/internal/proto"
+	"github.com/nornscode/egdir/internal/store"
+	"github.com/nornscode/egdir/internal/supervisor"
+	"github.com/nornscode/egdir/internal/tmux"
 )
 
 // t0 is "now" for every listing in these tests, so ages are fixed.
@@ -33,8 +44,8 @@ func fakeState() proto.State {
 	return proto.State{
 		Host: "box",
 		Workspaces: []model.Workspace{
-			{ID: "main", Name: "main", Kind: "main", Session: "main"},
-			{ID: "ws1", Name: "norns-dev", Kind: "managed", State: "ready", Session: "work"},
+			{ID: "main", Name: "main", Kind: "host", Session: "main", Location: "/home/a/projects", Running: true},
+			{ID: "ws1", Name: "norns-dev", Kind: "managed", State: "ready", Session: "work", Container: "egdir-norns-dev"},
 		},
 		Threads: []proto.ThreadView{
 			{Thread: model.Thread{ID: "th_fix", WorkspaceID: "main", Name: "fix-login", Branch: "fix-login", Dir: "/home/a/threads/fix-login", Components: []string{"egdir"}, CreatedAt: t0.Add(-2 * time.Hour)},
@@ -59,20 +70,36 @@ func fakeState() proto.State {
 	}
 }
 
+// hosts wraps one state as the single host of a listing.
+func hosts(st proto.State) []hostState { return []hostState{{name: st.Host, state: st}} }
+
+// rowNames flattens rows to their first column, for order checks.
+func rowNames(rows []lsRow) string {
+	var names []string
+	for _, r := range rows {
+		names = append(names, r.name())
+	}
+	return strings.Join(names, "|")
+}
+
+// Two workspaces draw workspace headings; the one host draws none. Threads
+// come first with their windows beneath, then windows outside any thread.
 func TestLsGroupsByWorkspaceThreadWindow(t *testing.T) {
 	pinNow(t)
 	st := fakeState()
 	var buf bytes.Buffer
-	printAgents(&buf, st, st.Agents)
+	printHosts(&buf, hosts(st))
 	want := strings.Join([]string{
-		"WORKSPACE  AGENT           STATE    SINCE  ATTENTION  LIFECYCLE  DIR",
-		"main       fix-login       working  2h                thread     /home/a/threads/fix-login",
-		"             fix-login     working  5m                live       /home/a/threads/fix-login/egdir",
-		"             fix-login-sh  unknown  -                 shell      /home/a/threads/fix-login/egdir",
-		"main       claude          working  3m                live       /home/a/projects/egdir",
-		"norns-dev  migrate         waiting  30m    waiting    thread     /work/threads/migrate",
-		"             migrate       waiting  10m    waiting    live       /work/threads/migrate/norns",
-		"norns-dev  norns           idle     1h                live       /work/norns",
+		"NAME              STATE    SINCE  ATTENTION  LIFECYCLE  DIR",
+		"main                                         workspace  /home/a/projects",
+		"  fix-login       working  2h                thread     /home/a/threads/fix-login",
+		"    fix-login     working  5m                live       /home/a/threads/fix-login/egdir",
+		"    fix-login-sh  unknown  -                 shell      /home/a/threads/fix-login/egdir",
+		"  claude          working  3m                live       /home/a/projects/egdir",
+		"norns-dev         ready                      workspace  egdir-norns-dev",
+		"  migrate         waiting  30m    waiting    thread     /work/threads/migrate",
+		"    migrate       waiting  10m    waiting    live       /work/threads/migrate/norns",
+		"  norns           idle     1h                live       /work/norns",
 		"5 windows on box, 4 running an agent; ? = reported long ago, ~ = inferred from tmux, not reported",
 		"",
 	}, "\n")
@@ -84,32 +111,99 @@ func TestLsGroupsByWorkspaceThreadWindow(t *testing.T) {
 	}
 }
 
-func TestLsWithoutThreadsIsUnchanged(t *testing.T) {
+// One workspace draws no heading: its threads and windows start at the margin.
+func TestLsOneWorkspaceHasNoHeading(t *testing.T) {
+	st := fakeState()
+	st.Workspaces = st.Workspaces[:1]
+	st.Threads = st.Threads[:1]
+	st.Agents = st.Agents[:3]
+	rows := groupRows(hosts(st))
+	if got := rowNames(rows); got != "fix-login|  fix-login|  fix-login-sh|claude" {
+		t.Fatalf("rows: %s", got)
+	}
+	for _, r := range rows {
+		if r.workspace != nil || r.host != nil {
+			t.Fatalf("heading drawn for the only workspace on the only host: %+v", r)
+		}
+	}
+}
+
+// A stopped workspace keeps its row, saying so, even when it is the only
+// one; its open threads list beneath it with no windows.
+func TestLsShowsStoppedWorkspace(t *testing.T) {
 	pinNow(t)
 	st := fakeState()
+	st.Workspaces = []model.Workspace{{ID: "host:stack", Name: "stack", Kind: "host", Session: "stack", Location: "/Users/a/work/stack"}}
 	st.Threads = nil
-	for i := range st.Agents {
-		st.Agents[i].ThreadID = ""
+	st.Agents = nil
+	var buf bytes.Buffer
+	printHosts(&buf, hosts(st))
+	want := strings.Join([]string{
+		"NAME   STATE    SINCE  ATTENTION  LIFECYCLE  DIR",
+		"stack  stopped                    workspace  /Users/a/work/stack",
+		"0 windows on box, 0 running an agent; ? = reported long ago, ~ = inferred from tmux, not reported",
+		"",
+	}, "\n")
+	if got := buf.String(); got != want {
+		t.Fatalf("stopped workspace:\n%s\nwant:\n%s", got, want)
 	}
-	rows := groupRows(st, st.Agents)
-	var names []string
-	for _, r := range rows {
-		if r.thread != nil || r.indent {
-			t.Fatalf("thread row or indent without threads: %+v", r)
-		}
-		names = append(names, r.agent.Name)
+	st.Threads = []proto.ThreadView{{Thread: model.Thread{ID: "th_q", WorkspaceID: "host:stack", Name: "q", Dir: "/Users/a/work/stack/threads/q", CreatedAt: t0.Add(-time.Hour)}, Workspace: "stack"}}
+	rows := groupRows(hosts(st))
+	if got := rowNames(rows); got != "stack|  q" {
+		t.Fatalf("stopped workspace with a thread: %s", got)
 	}
-	if got := strings.Join(names, " "); got != "claude fix-login fix-login-sh migrate norns" {
-		t.Fatalf("order changed: %s", got)
+	if rows[1].thread == nil || threadState(*rows[1].thread) != "unknown" {
+		t.Fatalf("a thread with no windows has no state: %+v", rows[1])
+	}
+}
+
+// Two hosts draw host headings above the workspace ones, and a host that
+// did not answer is one line saying why.
+func TestLsGroupsByHost(t *testing.T) {
+	pinNow(t)
+	st := fakeState()
+	st.Workspaces = st.Workspaces[:1]
+	st.Threads = st.Threads[:1]
+	st.Agents = st.Agents[:3]
+	hs := []hostState{{name: "mac", state: st}, {name: "box", err: errors.New("ssh: connection refused")}}
+	rows := groupRows(hs)
+	if got := rowNames(rows); got != "mac|  fix-login|    fix-login|    fix-login-sh|  claude|box" {
+		t.Fatalf("rows: %s", got)
+	}
+	var buf bytes.Buffer
+	printHosts(&buf, hs)
+	lines := strings.Split(buf.String(), "\n")
+	if got := strings.Fields(lines[1]); strings.Join(got, " ") != "mac host" {
+		t.Errorf("host heading: %q", lines[1])
+	}
+	if got := strings.Fields(lines[6]); strings.Join(got, " ") != "box unreachable host ssh: connection refused" {
+		t.Errorf("unreachable host: %q", lines[6])
+	}
+	if !strings.HasPrefix(lines[7], "3 windows on 2 hosts, 2 running an agent;") {
+		t.Errorf("footer: %q", lines[7])
+	}
+	// Two hosts and two workspaces on one of them: both levels draw headings.
+	hs[0].state = fakeState()
+	if got := rowNames(groupRows(hs)); !strings.HasPrefix(got, "mac|  main|    fix-login|      fix-login|") || !strings.Contains(got, "|  norns-dev|    migrate|") {
+		t.Fatalf("two levels of headings: %s", got)
+	}
+}
+
+// A workspace a thread or window names that the state does not list still
+// gets its place, named as the thread or window names it.
+func TestLsUnlistedWorkspace(t *testing.T) {
+	st := fakeState()
+	st.Workspaces = st.Workspaces[:1]
+	if got := rowNames(groupRows(hosts(st))); !strings.Contains(got, "|norns-dev|  migrate|") {
+		t.Fatalf("rows: %s", got)
 	}
 }
 
 func TestLsWindowOfClosedThreadIsLoose(t *testing.T) {
 	st := fakeState()
 	st.Agents[1].ThreadID = "th_old"
-	rows := groupRows(st, st.Agents)
-	for _, r := range rows {
-		if r.agent != nil && r.agent.ID == "a2" && r.indent {
+	for _, r := range groupRows(hosts(st)) {
+		if r.agent != nil && r.agent.ID == "a2" && r.depth > 1 {
 			t.Fatal("window of a closed thread was indented under it")
 		}
 	}
@@ -122,19 +216,11 @@ func TestAttentionListsThreadsFirst(t *testing.T) {
 	// that threads still come first.
 	st.Agents[4].Activity, st.Agents[4].Attention = model.ActivityWaiting, model.AttentionWaiting
 	rows := attentionRows(st)
-	var got []string
-	for _, r := range rows {
-		switch {
-		case r.thread != nil:
-			got = append(got, "thread:"+r.thread.Name)
-		case r.indent:
-			got = append(got, "  "+r.agent.Name)
-		default:
-			got = append(got, r.agent.Name)
-		}
+	if got, want := rowNames(rows), "norns-dev/migrate|  migrate|norns-dev/norns"; got != want {
+		t.Fatalf("queue %q, want %q", got, want)
 	}
-	if want := "thread:migrate|  migrate|norns"; strings.Join(got, "|") != want {
-		t.Fatalf("queue %q, want %q", strings.Join(got, "|"), want)
+	if rows[0].thread == nil {
+		t.Fatal("the thread row comes first")
 	}
 	st = fakeState()
 	for i := range st.Agents {
@@ -240,7 +326,8 @@ func TestThreadAgent(t *testing.T) {
 }
 
 func TestThreadNewParams(t *testing.T) {
-	p, err := threadNewParams([]string{"fix-login", "-w", "norns-dev", "-p", "egdir", "-p", "norns,web", "-c", "api", "-m", "fix the login flow", "--profile", "claude"})
+	var warn bytes.Buffer
+	p, err := threadNewParams([]string{"fix-login", "-w", "norns-dev", "-r", "egdir", "-r", "norns,web", "-c", "api", "-m", "fix the login flow", "--profile", "claude"}, &warn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,13 +336,78 @@ func TestThreadNewParams(t *testing.T) {
 		p.Workspace != want.Workspace || p.Name != want.Name || p.Profile != want.Profile || p.Message != want.Message {
 		t.Fatalf("got %+v, want %+v", p, want)
 	}
-	if p, err := threadNewParams([]string{"-m", "hello", "quick"}); err != nil || p.Name != "quick" || p.Message != "hello" {
-		t.Fatalf("flags before the name: %+v %v", p, err)
+	if warn.Len() != 0 {
+		t.Fatalf("-r warned: %q", warn.String())
+	}
+	// Neither -r nor -c is needed; the supervisor insists only on main.
+	if p, err := threadNewParams([]string{"-m", "hello", "quick"}, &warn); err != nil || p.Name != "quick" || p.Message != "hello" || len(p.Projects)+len(p.Components) != 0 {
+		t.Fatalf("flags before the name, no repository: %+v %v", p, err)
+	}
+	// -p still works, says so once, and lands with -r.
+	p, err = threadNewParams([]string{"fix", "-p", "egdir", "-r", "norns"}, &warn)
+	if err != nil || strings.Join(p.Projects, ",") != "norns,egdir" {
+		t.Fatalf("-p: %+v %v", p, err)
+	}
+	if got := warn.String(); !strings.Contains(got, "-p is now -r") || strings.Count(got, "\n") != 1 {
+		t.Fatalf("warning: %q", got)
 	}
 	for _, args := range [][]string{{}, {"a", "b"}} {
-		if _, err := threadNewParams(args); err == nil || !strings.Contains(err.Error(), "usage: eg thread new") {
+		if _, err := threadNewParams(args, io.Discard); err == nil || !strings.Contains(err.Error(), "usage: eg thread new") {
 			t.Fatalf("%v: %v", args, err)
 		}
+	}
+}
+
+func TestWorkspaceNewParams(t *testing.T) {
+	cwd, _ := os.Getwd()
+	p, err := workspaceNewParams([]string{"stack", "--dir", "work/stack", "https://github.com/nornscode/egdir.git", "git@github.com:nornscode/norns.git", "box:repos/web.git", "../elsewhere/gamma", "/abs/delta"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Name != "stack" || p.Dir != filepath.Join(cwd, "work", "stack") {
+		t.Fatalf("name and dir: %+v", p)
+	}
+	want := []string{"https://github.com/nornscode/egdir.git", "git@github.com:nornscode/norns.git", "box:repos/web.git", filepath.Join(filepath.Dir(cwd), "elsewhere", "gamma"), "/abs/delta"}
+	if strings.Join(p.Repos, " ") != strings.Join(want, " ") {
+		t.Fatalf("repos:\n%v\nwant\n%v", p.Repos, want)
+	}
+	// Bound for another host, paths go as typed; the flag may follow the name.
+	p, err = workspaceNewParams([]string{"stack", "-dir", "work/stack", "../gamma"}, false)
+	if err != nil || p.Dir != "work/stack" || p.Repos[0] != "../gamma" {
+		t.Fatalf("remote: %+v %v", p, err)
+	}
+	if p, err := workspaceNewParams([]string{"solo"}, true); err != nil || p.Dir != "" || len(p.Repos) != 0 {
+		t.Fatalf("a bare name: %+v %v", p, err)
+	}
+	if _, err := workspaceNewParams(nil, true); err == nil || !strings.Contains(err.Error(), "usage: eg workspace new") {
+		t.Fatalf("no name: %v", err)
+	}
+	for s, want := range map[string]bool{"https://x/y.git": true, "git@x:y.git": true, "box:y.git": true, "./y.git": false, "/tmp/y.git": false, "y": false, "y.git": false} {
+		if isGitURL(s) != want {
+			t.Errorf("isGitURL(%q) = %v", s, !want)
+		}
+	}
+}
+
+func TestWorkspaceLs(t *testing.T) {
+	st := fakeState()
+	st.Workspaces = append(st.Workspaces, model.Workspace{ID: "host:stack", Name: "stack", Kind: "host", Session: "stack", Location: "/Users/a/work/stack"})
+	var buf bytes.Buffer
+	printWorkspaces(&buf, st.Workspaces)
+	want := strings.Join([]string{
+		"NAME       STATE    FOLDER",
+		"main       running  /home/a/projects",
+		"norns-dev  ready    egdir-norns-dev",
+		"stack      stopped  /Users/a/work/stack",
+		"",
+	}, "\n")
+	if got := buf.String(); got != want {
+		t.Fatalf("workspace ls:\n%s\nwant:\n%s", got, want)
+	}
+	buf.Reset()
+	printWorkspaces(&buf, nil)
+	if !strings.HasPrefix(buf.String(), "no workspaces; eg workspace new") {
+		t.Fatalf("empty: %q", buf.String())
 	}
 }
 
@@ -299,14 +451,32 @@ func TestLimitArg(t *testing.T) {
 	}
 }
 
-func TestUsageMentionsThreads(t *testing.T) {
-	for _, want := range []string{"eg thread new NAME", "eg thread ls", "eg thread show THREAD", "eg thread log THREAD [N]", "eg thread close THREAD", "eg log AGENT [N]"} {
+func TestUsageMentionsThreadsAndWorkspaces(t *testing.T) {
+	for _, want := range []string{"eg thread new NAME [-w WORKSPACE] [-r REPO]...", "eg thread resume THREAD", "eg thread ls", "eg thread show THREAD", "eg thread log THREAD [N]", "eg thread close THREAD", "eg log AGENT [N]"} {
 		if !strings.Contains(usage, want) {
 			t.Errorf("usage lacks %q", want)
 		}
 		if !strings.HasPrefix(want, "eg log") && !strings.Contains(threadUsage, want) {
 			t.Errorf("thread usage lacks %q", want)
 		}
+	}
+	for _, want := range []string{"eg workspace new NAME [--dir DIR] [URL|PATH...]", "eg workspace ls", "eg workspace start|stop|rm NAME"} {
+		if !strings.Contains(usage, want) {
+			t.Errorf("usage lacks %q", want)
+		}
+	}
+	for _, want := range []string{"eg workspace new NAME [--dir DIR] [URL|PATH...]", "eg workspace ls", "eg workspace start NAME", "eg workspace stop NAME", "eg workspace rm NAME"} {
+		if !strings.Contains(workspaceUsage, want) {
+			t.Errorf("workspace usage lacks %q", want)
+		}
+	}
+	for _, gone := range []string{"-p PROJECT", "GIT_URL", "~/projects/NAME"} {
+		if strings.Contains(usage, gone) || strings.Contains(threadUsage, gone) {
+			t.Errorf("usage still says %q", gone)
+		}
+	}
+	if !strings.Contains(usage, "eg new is the same") || !strings.Contains(workspaceUsage, "eg new is eg workspace new") {
+		t.Error("usage does not say eg new is eg workspace new")
 	}
 }
 
@@ -344,5 +514,186 @@ func TestCLIHostDefaultsToThisMachine(t *testing.T) {
 	cfg.Hosts = map[string]config.Host{"box": {SSH: "me@box"}}
 	if h, err := cliHost(cfg); err != nil || h.Name != "box" {
 		t.Fatal("with no local host the first host is the default:", h, err)
+	}
+}
+
+// The commands against a real supervisor on a private tmux server
+// (-L eg-test-cli), as a person would run them, with the daemon in this
+// process and the home directory pointed at a temp folder so the thread's
+// Claude links land there. Skipped without tmux or git.
+
+func TestCommandsAgainstDaemon(t *testing.T) {
+	for _, tool := range []string{"tmux", "git"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s not installed", tool)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	srv := tmux.Server{SocketName: "eg-test-cli"}
+	run := func(args ...string) {
+		_, _ = (tmux.ExecRunner{}).Run(ctx, srv.Argv(args...))
+	}
+	run("kill-server")
+	t.Cleanup(func() { run("kill-server") })
+	// A short path: the socket must stay under the Unix limit.
+	dir, err := os.MkdirTemp("", "egcli")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir, _ = filepath.EvalSymlinks(dir)
+	t.Setenv("HOME", filepath.Join(dir, "home"))
+
+	cfg := config.Default()
+	cfg.Hosts = map[string]config.Host{"here": {}}
+	cfg.Tmux.SocketName = srv.SocketName
+	cfg.Paths.Socket = filepath.Join(dir, "eg.sock")
+	cfg.Paths.Events = filepath.Join(dir, "events")
+	cfg.Paths.Workspaces = filepath.Join(dir, "workspaces")
+	cfg.Paths.Projects = filepath.Join(dir, "projects")
+	cfg.Paths.Threads = filepath.Join(dir, "threads")
+	cfg.Paths.Work = filepath.Join(dir, "work")
+	cfg.Profiles["sleeper"] = config.Profile{Command: []string{"sleep", "300"}, Resume: []string{"sleep", "300"}, Interrupt: []string{"C-c"}}
+	st, err := store.Open(filepath.Join(dir, "eg.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	svc := supervisor.New(cfg, st, log.New(io.Discard, "", 0))
+	go func() { _ = supervisor.NewDaemon(svc, cfg.Paths.Socket).Serve(ctx) }()
+	var c *client.Client
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if c, err = client.Dial(cfg.Paths.Socket); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("daemon did not listen: %v", err)
+		}
+	}
+	defer c.Close()
+	var buf bytes.Buffer
+	was := stdout
+	stdout = &buf
+	t.Cleanup(func() { stdout = was })
+	out := func(f func() error) string {
+		buf.Reset()
+		if err := f(); err != nil {
+			t.Fatalf("%v (after %q)", err, buf.String())
+		}
+		return buf.String()
+	}
+
+	alpha := bareRepo(t, dir, "alpha")
+	adopted := filepath.Join(dir, "elsewhere", "gamma")
+	gitIn(t, dir, "init", "-q", "-b", "main", adopted)
+	gitIn(t, adopted, "commit", "-q", "--allow-empty", "-m", "init")
+	folder := filepath.Join(dir, "work", "stack")
+
+	// new: the folder, a clone, a link, and a session with one shell.
+	got := out(func() error { return cmdWorkspaceNew(ctx, cfg, c, []string{"stack", alpha, adopted}) })
+	if !strings.HasPrefix(got, "stack open at "+folder+";") {
+		t.Fatalf("new: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "alpha", "README")); err != nil {
+		t.Fatalf("alpha not cloned: %v", err)
+	}
+	if target, err := os.Readlink(filepath.Join(folder, "gamma")); err != nil || target != adopted {
+		t.Fatalf("gamma not linked: %q %v", target, err)
+	}
+	got = out(func() error { return cmdWorkspaceLs(ctx, c, nil) })
+	if !strings.Contains(got, "stack  running  "+folder) {
+		t.Fatalf("workspace ls: %q", got)
+	}
+	// The only workspace draws no heading; its shell window is the one row.
+	got = out(func() error { return cmdLs(ctx, c, nil) })
+	if strings.Contains(got, "workspace") || !strings.Contains(got, "1 windows on ") {
+		t.Fatalf("ls with one running workspace:\n%s", got)
+	}
+
+	// A thread with no -r takes both repositories.
+	got = out(func() error { return cmdThreadNew(ctx, c, []string{"fix", "-w", "stack", "--profile", "sleeper"}) })
+	if !strings.HasPrefix(got, "stack/fix open in "+filepath.Join(folder, "threads", "fix")+" (th_") {
+		t.Fatalf("thread new: %q", got)
+	}
+	for _, repo := range []string{"alpha", "gamma"} {
+		if _, err := os.Stat(filepath.Join(folder, "threads", "fix", repo, ".git")); err != nil {
+			t.Fatalf("worktree of %s: %v", repo, err)
+		}
+	}
+	got = out(func() error { return cmdLs(ctx, c, nil) })
+	if !strings.Contains(got, "\nfix  ") || !strings.Contains(got, "\n  fix  ") {
+		t.Fatalf("ls with a thread:\n%s", got)
+	}
+
+	// stop keeps the folder and the record; ls says stopped.
+	got = out(func() error { return cmdWorkspace(ctx, cfg, c, []string{"stop", "stack"}) })
+	if !strings.HasPrefix(got, "stack stopped; "+folder+" is kept") {
+		t.Fatalf("stop: %q", got)
+	}
+	if _, err := (tmux.ExecRunner{}).Run(ctx, srv.Argv("has-session", "-t", "=stack")); err == nil {
+		t.Fatal("session still there after stop")
+	}
+	got = out(func() error { return cmdLs(ctx, c, nil) })
+	if !strings.HasPrefix(strings.Join(strings.Fields(strings.Split(got, "\n")[1]), " "), "stack stopped workspace "+folder) {
+		t.Fatalf("ls with a stopped workspace:\n%s", got)
+	}
+
+	// resume starts the workspace and the thread's agent again.
+	got = out(func() error { return cmdThreadResume(ctx, c, []string{"fix"}) })
+	if !strings.HasPrefix(got, "stack/fix resumed in "+filepath.Join(folder, "threads", "fix")+" (th_") {
+		t.Fatalf("resume: %q", got)
+	}
+	if _, err := (tmux.ExecRunner{}).Run(ctx, srv.Argv("has-session", "-t", "=stack")); err != nil {
+		t.Fatal("session not back after resume")
+	}
+	got = out(func() error { return cmdWorkspaceLs(ctx, c, nil) })
+	if !strings.Contains(got, "stack  running") {
+		t.Fatalf("workspace ls after resume: %q", got)
+	}
+
+	// rm forgets the record and kills the session; the folder stays.
+	got = out(func() error { return cmdWorkspace(ctx, cfg, c, []string{"rm", "stack"}) })
+	if !strings.HasPrefix(got, "stack forgotten; "+folder+" is kept") {
+		t.Fatalf("rm: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "alpha", "README")); err != nil {
+		t.Fatalf("rm touched the folder: %v", err)
+	}
+	got = out(func() error { return cmdWorkspaceLs(ctx, c, nil) })
+	if !strings.HasPrefix(got, "no workspaces") {
+		t.Fatalf("workspace ls after rm: %q", got)
+	}
+	if err := cmdWorkspace(ctx, cfg, c, []string{"start", "stack"}); err == nil {
+		t.Fatal("start of a forgotten workspace succeeded")
+	}
+}
+
+// bareRepo makes a repository with one commit and a bare clone of it, which
+// serves as a git URL.
+func bareRepo(t *testing.T, dir, name string) string {
+	t.Helper()
+	src := filepath.Join(dir, "src", name)
+	gitIn(t, dir, "init", "-q", "-b", "main", src)
+	if err := os.WriteFile(filepath.Join(src, "README"), []byte(name+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, src, "add", "README")
+	gitIn(t, src, "commit", "-q", "-m", "init")
+	bare := filepath.Join(dir, "remotes", name+".git")
+	gitIn(t, dir, "clone", "-q", "--bare", src, bare)
+	return bare
+}
+
+func gitIn(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=eg", "GIT_AUTHOR_EMAIL=eg@test", "GIT_COMMITTER_NAME=eg", "GIT_COMMITTER_EMAIL=eg@test", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
 	}
 }
