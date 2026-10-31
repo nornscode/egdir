@@ -71,8 +71,19 @@ func (m *Model) actions() []Action {
 		{"nav.bottom", "Go to bottom", always, func(m *Model) tea.Cmd { m.moveTo(len(m.rows) - 1); return nil }},
 		{"nav.page_down", "Page down", always, func(m *Model) tea.Cmd { m.move(m.listHeight() / 2); return nil }},
 		{"nav.page_up", "Page up", always, func(m *Model) tea.Cmd { m.move(-m.listHeight() / 2); return nil }},
-		{"agent.focus", "Focus agent terminal (full screen)", needsWindow, (*Model).focus},
-		{"agent.interact", "Interact: type into the agent (or shell) in the right pane", needsPane, (*Model).interactStart},
+		{"agent.focus", "Full screen: hand this whole terminal to the agent's pane", needsWindow, (*Model).focus},
+		{"agent.interact", "Interact: type into the agent (or shell) in the right pane", func(m *Model) (bool, string) {
+			if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].envHeader {
+				return true, ""
+			}
+			return needsPane(m)
+		}, func(m *Model) tea.Cmd {
+			if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].envHeader {
+				return m.toggleEnv()
+			}
+			return m.interactStart()
+		}},
+		{"env.toggle", "Fold or unfold the environment under the cursor", always, (*Model).toggleEnv},
 		{"agent.fit", "Resize the agent's pane to this panel even while others view it", needsLive, func(m *Model) tea.Cmd {
 			m.fitOnce = true
 			return m.watch()

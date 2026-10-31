@@ -29,6 +29,18 @@ profile = "claude"
 [remote]
 host = ""   # e.g. "amackera@10.0.0.143" or an ssh config Host
 
+# Several places at once: each gets its own group in the list, folded with z
+# or Enter on its row. No host means this machine (its supervisor starts on
+# demand; session names the tmux session that holds its projects). With this
+# table present, [remote] is ignored; the CLI talks to $EG_ENV or the first
+# remote one.
+# [environments.local]
+# session = "main"
+# [environments.box]
+# host = "amackera@10.0.0.143"
+# [environments.cloud]
+# host = "egdir"
+
 # Keys name actions. A key bound here replaces the default for that action only.
 # Two-key chords are written with a space ("g g"). Names follow Bubble Tea:
 # "enter", "esc", "tab", "up", "down", "ctrl+p", "pgdown", "home", "G".

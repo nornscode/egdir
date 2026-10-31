@@ -16,7 +16,8 @@ func newModel() *Model {
 	cfg := config.Default()
 	m := &Model{cfg: cfg, keys: bindings(cfg.Keys), width: 120, height: 30, input: textinput.New()}
 	m.input.Prompt = "> "
-	m.state = proto.State{
+	m.envs = []*env{{Env: Env{Name: "box"}}}
+	m.envs[0].state = proto.State{
 		Workspaces: []model.Workspace{{ID: "main", Name: "main", Kind: "main"}, {ID: "ws1", Name: "norns-dev", Kind: "managed", State: "ready"}},
 		Agents: []proto.AgentView{
 			{Agent: model.Agent{ID: "a1", WorkspaceID: "main", Name: "claude", Lifecycle: model.LifecycleLive}, Workspace: "main", Activity: model.ActivityWorking},
@@ -101,7 +102,7 @@ func TestModesAndPalette(t *testing.T) {
 	for _, r := range "norns" {
 		press(m, string(r))
 	}
-	if len(m.rows) != 2 || m.rows[1].agent.Name != "norns" {
+	if len(m.rows) != 3 || !m.rows[0].envHeader || m.rows[2].agent == nil || m.rows[2].agent.Name != "norns" {
 		t.Fatalf("filter rows: %+v", m.rows)
 	}
 	press(m, "esc")
@@ -112,7 +113,7 @@ func TestModesAndPalette(t *testing.T) {
 
 func TestUnavailableActionExplains(t *testing.T) {
 	m := newModel()
-	m.state.Agents[0].Lifecycle = model.LifecycleGone
+	m.envs[0].state.Agents[0].Lifecycle = model.LifecycleGone
 	m.showGone = true
 	m.rebuild()
 	m.selectID("a1")
@@ -126,15 +127,15 @@ func TestSelectionSurvivesEvents(t *testing.T) {
 	m := newModel()
 	press(m, "j") // egdir
 	ev := proto.Event{Seq: 9, Type: "agent.changed", Agent: &proto.AgentView{Agent: model.Agent{ID: "a0", WorkspaceID: "main", Name: "aaa", Lifecycle: model.LifecycleLive}, Workspace: "main", Activity: model.ActivityWorking}}
-	m.applyEvent(ev)
+	m.applyEvent(m.envs[0], ev)
 	if m.selected().ID != "a2" {
 		t.Fatalf("selection jumped to %s", m.selected().Name)
 	}
-	m.applyEvent(proto.Event{Seq: 10, Type: "agent.changed", Agent: &proto.AgentView{Agent: model.Agent{ID: "a2", WorkspaceID: "main", Name: "egdir", Lifecycle: model.LifecycleLive}, Workspace: "main", Activity: model.ActivityWaiting, Attention: model.AttentionWaiting}})
-	if m.selected().Activity != model.ActivityWaiting || m.state.Seq != 10 {
-		t.Fatalf("event not applied in place: %+v seq %d", m.selected(), m.state.Seq)
+	m.applyEvent(m.envs[0], proto.Event{Seq: 10, Type: "agent.changed", Agent: &proto.AgentView{Agent: model.Agent{ID: "a2", WorkspaceID: "main", Name: "egdir", Lifecycle: model.LifecycleLive}, Workspace: "main", Activity: model.ActivityWaiting, Attention: model.AttentionWaiting}})
+	if m.selected().Activity != model.ActivityWaiting || m.envs[0].state.Seq != 10 {
+		t.Fatalf("event not applied in place: %+v seq %d", m.selected(), m.envs[0].state.Seq)
 	}
-	m.applyEvent(proto.Event{Seq: 11, Type: "agent.removed", Agent: &proto.AgentView{Agent: model.Agent{ID: "a2"}}})
+	m.applyEvent(m.envs[0], proto.Event{Seq: 11, Type: "agent.removed", Agent: &proto.AgentView{Agent: model.Agent{ID: "a2"}}})
 	if m.selected() == nil || m.selected().ID == "a2" {
 		t.Fatal("removed agent still selected")
 	}
@@ -166,7 +167,7 @@ func indexOf(s, sub string) int {
 func TestInteractModeKeysGoToTheAgentAndLeaveKeyReturns(t *testing.T) {
 	m := newModel()
 	var sent []proto.KeysParams
-	m.send = func(p proto.KeysParams) error { sent = append(sent, p); return nil }
+	m.send = func(_ *env, p proto.KeysParams) error { sent = append(sent, p); return nil }
 	press(m, "i")
 	if m.mode != modeInteract {
 		t.Fatalf("i should enter interact mode, got %v", m.mode)
@@ -182,7 +183,7 @@ func TestInteractModeKeysGoToTheAgentAndLeaveKeyReturns(t *testing.T) {
 		t.Fatalf("keys sent: %+v", sent)
 	}
 	// Clicking another row switches where keys go.
-	m.click(tea.Mouse{X: 2, Y: 5, Button: tea.MouseLeft}) // row 4: egdir, below the pinned group and the main header
+	m.click(tea.Mouse{X: 2, Y: 6, Button: tea.MouseLeft}) // row 5: egdir, below the pinned group, the env header, and the main header
 	press(m, "x")
 	if last := sent[len(sent)-1]; last.Agent == before || last.Text != "x" {
 		t.Fatalf("after clicking another row keys still went to %s: %+v", before, last)
@@ -198,7 +199,7 @@ func TestInteractModeKeysGoToTheAgentAndLeaveKeyReturns(t *testing.T) {
 
 func TestInteractNeedsLiveAgent(t *testing.T) {
 	m := newModel()
-	m.state.Agents[0].Lifecycle = model.LifecycleGone
+	m.envs[0].state.Agents[0].Lifecycle = model.LifecycleGone
 	m.showGone = true
 	m.rebuild()
 	m.selectID("a1")
@@ -217,8 +218,8 @@ func TestFirstLoadSelectsWhoNeedsYouElseALiveAgent(t *testing.T) {
 	}
 	m2 := newModel()
 	m2.selectedID = ""
-	m2.state.Agents[2].Attention = model.AttentionNone
-	m2.state.Agents[0].Lifecycle = model.LifecycleGone
+	m2.envs[0].state.Agents[2].Attention = model.AttentionNone
+	m2.envs[0].state.Agents[0].Lifecycle = model.LifecycleGone
 	m2.rebuild()
 	if m2.selected().Name != "egdir" {
 		t.Fatalf("with nobody waiting, first live agent: got %s", m2.selected().Name)
@@ -239,11 +240,11 @@ func TestDeltaFramesPatchTheScreen(t *testing.T) {
 
 func TestServersAndTunnelsAreRowsAndGoneIsHidden(t *testing.T) {
 	m := newModel()
-	m.state.Extras = map[string]proto.Extras{"ws1": {
+	m.envs[0].state.Extras = map[string]proto.Extras{"ws1": {
 		Services: []proto.Service{{Port: 4000, Proc: "python3", PID: 35, HostPort: 32778}},
 		Tunnels:  []proto.Tunnel{{PID: 9, Command: "ssh -N -L 4000:localhost:32778 box", Ports: []int{4000, 32778}}},
 	}}
-	m.state.Agents[1].Lifecycle = model.LifecycleGone
+	m.envs[0].state.Agents[1].Lifecycle = model.LifecycleGone
 	m.rebuild()
 	var servers, tunnels, notes int
 	for _, r := range m.rows {

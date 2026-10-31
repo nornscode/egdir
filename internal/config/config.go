@@ -15,13 +15,14 @@ import (
 )
 
 type Config struct {
-	Paths      Paths               `toml:"paths"`
-	Supervisor Supervisor          `toml:"supervisor"`
-	Tmux       Tmux                `toml:"tmux"`
-	Remote     Remote              `toml:"remote"`
-	Keys       map[string][]string `toml:"keys"`
-	Profiles   map[string]Profile  `toml:"profiles"`
-	Defaults   Defaults            `toml:"defaults"`
+	Paths        Paths                  `toml:"paths"`
+	Supervisor   Supervisor             `toml:"supervisor"`
+	Tmux         Tmux                   `toml:"tmux"`
+	Remote       Remote                 `toml:"remote"`
+	Environments map[string]Environment `toml:"environments"`
+	Keys         map[string][]string    `toml:"keys"`
+	Profiles     map[string]Profile     `toml:"profiles"`
+	Defaults     Defaults               `toml:"defaults"`
 }
 
 type Paths struct {
@@ -49,6 +50,13 @@ type Tmux struct {
 // Remote names the box to drive from this machine. Empty means "this is the box".
 type Remote struct {
 	Host string `toml:"host"` // user@host or an ssh config Host; $EG_HOST overrides
+}
+
+// Environment is one place agents live: this machine (no host) or a box
+// reached over ssh. Each has its own supervisor; the TUI shows them all.
+type Environment struct {
+	Host    string `toml:"host"`    // user@host or an ssh config Host; empty means this machine
+	Session string `toml:"session"` // the tmux session that holds projects there (local only; default [tmux] main_session)
 }
 
 type Profile struct {
@@ -82,7 +90,7 @@ var Actions = []string{
 	"agent.focus", "agent.interact", "agent.fit", "agent.last", "agent.next_attention", "agent.interrupt", "agent.ack", "agent.send",
 	"agent.launch", "agent.resume", "agent.forget", "workspace.create",
 	"view.filter", "view.attention", "view.gone", "view.refresh", "view.preview", "view.list_narrower", "view.list_wider",
-	"palette.open", "help.toggle", "app.quit",
+	"palette.open", "help.toggle", "app.quit", "env.toggle",
 }
 
 func DefaultKeys() map[string][]string {
@@ -94,7 +102,7 @@ func DefaultKeys() map[string][]string {
 		"agent.launch": {"c"}, "agent.resume": {"R"}, "agent.forget": {"D"}, "workspace.create": {"C"},
 		"view.filter": {"/"}, "view.attention": {"A"}, "view.gone": {"."}, "view.refresh": {"r"}, "view.preview": {"p"},
 		"view.list_narrower": {"<", "H"}, "view.list_wider": {">", "L"},
-		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"},
+		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "env.toggle": {"z"},
 	}
 }
 
@@ -216,6 +224,12 @@ func merge(cfg *Config, f Config, meta toml.MetaData) {
 	if set("remote", "host") {
 		cfg.Remote.Host = f.Remote.Host
 	}
+	for name, e := range f.Environments {
+		if cfg.Environments == nil {
+			cfg.Environments = map[string]Environment{}
+		}
+		cfg.Environments[name] = e
+	}
 	for action, keys := range f.Keys {
 		cfg.Keys[action] = keys
 		// A key the file gives to this action is taken away from the defaults of every other.
@@ -290,7 +304,51 @@ func (c Config) Validate() error {
 	if c.Tmux.MainSession == "" {
 		return errors.New("[tmux] main_session cannot be empty")
 	}
+	for name := range c.Environments {
+		if strings.ContainsAny(name, " /:") || name == "" {
+			return fmt.Errorf("[environments.%s]: names cannot be empty or contain spaces, '/' or ':'", name)
+		}
+	}
 	return nil
+}
+
+// Envs lists the environments to show, local first then by name. With no
+// [environments] table, [remote] host alone means one environment named
+// "box", and nothing at all means this machine, named "local".
+func (c Config) Envs() []NamedEnvironment {
+	var out []NamedEnvironment
+	if len(c.Environments) > 0 {
+		for name, e := range c.Environments {
+			out = append(out, NamedEnvironment{Name: name, Environment: e})
+		}
+		sort.Slice(out, func(i, j int) bool {
+			li, lj := out[i].Host == "", out[j].Host == ""
+			if li != lj {
+				return li
+			}
+			return out[i].Name < out[j].Name
+		})
+		return out
+	}
+	if c.Remote.Host != "" {
+		return []NamedEnvironment{{Name: "box", Environment: Environment{Host: c.Remote.Host}}}
+	}
+	return []NamedEnvironment{{Name: "local"}}
+}
+
+type NamedEnvironment struct {
+	Name string
+	Environment
+}
+
+// LocalEnv is the environment for this machine, if one is configured.
+func (c Config) LocalEnv() (NamedEnvironment, bool) {
+	for _, e := range c.Envs() {
+		if e.Host == "" {
+			return e, true
+		}
+	}
+	return NamedEnvironment{}, false
 }
 
 func contains(xs []string, s string) bool {

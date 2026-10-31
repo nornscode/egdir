@@ -77,6 +77,16 @@ clears it by hand. When the box moves to the
 cloud, only `[remote] host` changes. Workspace ports still come back with
 `bin/egdir-remote tunnel NAME`.
 
+## Environments
+
+The list is grouped by environment: this machine, a box, a cloud box, each
+with its own supervisor and its own row at the top of its group, folded or
+unfolded with `z` or Enter. Selecting the row shows the machine: load,
+memory, disk, processes, uptime, containers. Configure them as
+`[environments.NAME]` tables (`examples/eg.toml`); without that table,
+`[remote] host` is one environment called `box`, and nothing at all is
+this machine, `local`. Who needs you is pinned above all of them.
+
 ## What else it shows
 
 The header carries the box's load, memory, disk for the projects
@@ -96,7 +106,7 @@ by name with its keys, and an action that does not apply says why.
 |----------------|----------------------------------------------------------|
 | `j` `k`        | move (headers are skipped); `g g` `G` top and bottom      |
 | `enter`, `i`, or click | interact: type into the agent in the right pane; `ctrl+]` leaves |
-| `f`            | attach: hand this whole terminal to the agent's pane       |
+| `f`            | full screen: hand this whole terminal to the agent's pane  |
 | `tab`          | focus the agent you focused last                          |
 | `n`            | jump to the next agent that needs you                     |
 | `A`            | show only agents that need you                            |

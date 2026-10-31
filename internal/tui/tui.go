@@ -48,13 +48,34 @@ const (
 	promptNew
 )
 
-// row is one line of the list: a workspace header, an agent (any window),
-// a server or tunnel, or a note such as "2 gone".
+// Env is one place agents live, with its own supervisor: this machine, a
+// box over ssh, a cloud box. The TUI shows them all, each under its name.
+type Env struct {
+	Name   string
+	Client *client.Client // nil while unreachable
+	Box    *remote.Target // nil for this machine
+	Err    string         // why it is unreachable, if it is
+	Redial func() (*client.Client, error)
+}
+
+// env is an Env plus what the TUI knows about it.
+type env struct {
+	Env
+	idx       int
+	state     proto.State
+	collapsed bool
+	client    proto.ClientInfo // the tmux client we run in, for the local env
+}
+
+// row is one line of the list: an environment header, a workspace header,
+// an agent (any window), a server or tunnel, or a note such as "2 gone".
 type row struct {
-	header string
-	agent  *proto.AgentView
-	item   *item
-	note   string
+	env       *env
+	envHeader bool
+	header    string
+	agent     *proto.AgentView
+	item      *item
+	note      string
 }
 
 // item is a selectable non-window entry: a listening server or a tunnel.
@@ -66,17 +87,14 @@ type item struct {
 	tunnel  proto.Tunnel
 }
 
-func (r row) selectable() bool { return r.agent != nil || r.item != nil }
+func (r row) selectable() bool { return r.agent != nil || r.item != nil || r.envHeader }
 
 type Model struct {
-	cfg    config.Config
-	c      *client.Client
-	box    *remote.Target   // the box we drive from here, or nil when this is the box
-	client proto.ClientInfo // the tmux client we run in, if any
-	keys   map[string]string
+	cfg  config.Config
+	envs []*env
+	keys map[string]string
 
 	width, height int
-	state         proto.State
 	rows          []row
 	cursor        int
 	selectedID    string
@@ -104,47 +122,81 @@ type Model struct {
 	dragging bool // the divider is being dragged
 	fitOnce  bool // next watch resizes the pane to the panel even with other viewers (agent.fit)
 	redial   func() (*client.Client, error)
-	send     func(proto.KeysParams) error // how keystrokes leave; tests swap it
+	send     func(*env, proto.KeysParams) error // how keystrokes leave; tests swap it
 }
 
 // Messages.
 type (
-	stateMsg proto.State
-	eventMsg proto.Event
+	stateMsg struct {
+		env int
+		st  proto.State
+	}
+	eventMsg struct {
+		env int
+		ev  proto.Event
+	}
 	redialed struct {
+		env int
 		c   *client.Client
 		err error
 	}
 	previewMsg struct {
 		id, text string
 	}
-	flashMsg   string
-	errMsg     struct{ err error }
-	tickMsg    time.Time
-	execMsg    proto.FocusResult
-	execDone   struct{ session string }
-	disconnect struct{}
+	flashMsg string
+	errMsg   struct{ err error }
+	tickMsg  time.Time
+	execMsg  struct {
+		env int
+		res proto.FocusResult
+	}
+	execDone struct {
+		env     int
+		session string
+	}
+	disconnect struct{ env int }
 )
 
-// Run shows the overview until the person quits. redial reopens the
-// supervisor connection after it drops (a laptop that slept, a restarted
-// daemon).
-func Run(cfg config.Config, c *client.Client, box *remote.Target, redial func() (*client.Client, error)) error {
+// Run shows the overview until the person quits. Each Env has its own
+// supervisor; one that is unreachable is shown as such and redialed.
+func Run(cfg config.Config, envs []Env) error {
 	ti := textinput.New()
 	ti.Prompt = "> "
 	ti.SetStyles(textinput.DefaultDarkStyles())
-	m := &Model{cfg: cfg, c: c, box: box, keys: bindings(cfg.Keys), input: ti, showPreview: true, redial: redial, listPref: loadPrefs().ListWidth}
-	m.send = func(p proto.KeysParams) error { return m.c.Notify("agent.keys", p) }
-	if box == nil {
-		m.client = tmuxClient(cfg)
+	m := &Model{cfg: cfg, keys: bindings(cfg.Keys), input: ti, showPreview: true, listPref: loadPrefs().ListWidth}
+	for i, e := range envs {
+		ev := &env{Env: e, idx: i}
+		if e.Box == nil {
+			ev.client = tmuxClient(cfg)
+		}
+		m.envs = append(m.envs, ev)
+	}
+	m.send = func(e *env, p proto.KeysParams) error {
+		if e.Client == nil {
+			return fmt.Errorf("%s is unreachable", e.Name)
+		}
+		return e.Client.Notify("agent.keys", p)
 	}
 	_, err := tea.NewProgram(m).Run()
-	if m.client.TTY != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		_ = c.Call(ctx, "client.leave", proto.BackParams{TTY: m.client.TTY}, nil)
-		cancel()
+	for _, e := range m.envs {
+		if e.client.TTY != "" && e.Client != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_ = e.Client.Call(ctx, "client.leave", proto.BackParams{TTY: e.client.TTY}, nil)
+			cancel()
+		}
 	}
 	return err
+}
+
+// env is the environment of the selected row, else the first one.
+func (m *Model) env() *env {
+	if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].env != nil {
+		return m.rows[m.cursor].env
+	}
+	if len(m.envs) > 0 {
+		return m.envs[0]
+	}
+	return nil
 }
 
 // tmuxClient identifies the tmux client we run in: its tty and our window.
@@ -168,16 +220,32 @@ func tmuxClient(cfg config.Config) proto.ClientInfo {
 }
 
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(m.reload(false), m.listen(), tick())
+	cmds := []tea.Cmd{tick()}
+	for _, e := range m.envs {
+		cmds = append(cmds, m.reloadEnv(e, false), m.listenEnv(e))
+	}
+	return tea.Batch(cmds...)
 }
 
 // tick redraws once a second so ages in the list stay current.
 
 func tick() tea.Cmd { return tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) }) }
 
-// reload fetches the whole state (and subscribes on first load).
+// reload fetches every environment's state.
 func (m *Model) reload(force bool) tea.Cmd {
-	c := m.c
+	var cmds []tea.Cmd
+	for _, e := range m.envs {
+		cmds = append(cmds, m.reloadEnv(e, force))
+	}
+	return tea.Batch(cmds...)
+}
+
+// reloadEnv fetches one environment's state (and subscribes to its changes).
+func (m *Model) reloadEnv(e *env, force bool) tea.Cmd {
+	c, idx := e.Client, e.idx
+	if c == nil {
+		return nil
+	}
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -192,19 +260,22 @@ func (m *Model) reload(force bool) tea.Cmd {
 		if _, err := c.Subscribe(ctx, st.Seq); err != nil {
 			return errMsg{err}
 		}
-		return stateMsg(st)
+		return stateMsg{idx, st}
 	}
 }
 
-// listen waits for one event from the supervisor.
-func (m *Model) listen() tea.Cmd {
-	c := m.c
+// listenEnv waits for one event from an environment's supervisor.
+func (m *Model) listenEnv(e *env) tea.Cmd {
+	c, idx := e.Client, e.idx
+	if c == nil {
+		return nil
+	}
 	return func() tea.Msg {
 		select {
 		case ev := <-c.Events:
-			return eventMsg(ev)
+			return eventMsg{idx, ev}
 		case <-c.Done():
-			return disconnect{}
+			return disconnect{idx}
 		}
 	}
 }
@@ -215,25 +286,48 @@ func (m *Model) listen() tea.Cmd {
 // for and nothing waits.
 func (m *Model) watch() tea.Cmd {
 	a := m.selected()
+	e := m.env()
 	want := ""
-	if a != nil && hasPane(a) && (m.showPreview || m.mode == modeInteract) {
+	if a != nil && e != nil && e.Client != nil && hasPane(a) && (m.showPreview || m.mode == modeInteract) {
 		want = a.ID
 	}
-	if want == m.watching && !m.fitOnce {
+	key := want
+	if want != "" {
+		key = e.Name + "/" + want
+	}
+	if key == m.watching && !m.fitOnce {
 		return nil
 	}
-	m.watching = want
+	// Stop the stream on the environment we leave, start it on the one we watch.
+	var cmds []tea.Cmd
+	if prevEnv, _, ok := strings.Cut(m.watching, "/"); ok && prevEnv != "" && (want == "" || prevEnv != e.Name) {
+		for _, pe := range m.envs {
+			if pe.Name == prevEnv && pe.Client != nil {
+				pc := pe.Client
+				cmds = append(cmds, func() tea.Msg {
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					_ = pc.Call(ctx, "screen.watch", proto.WatchParams{}, nil)
+					return nil
+				})
+			}
+		}
+	}
+	m.watching = key
 	if a != nil && a.ID != m.screenFor {
 		m.screen = proto.ScreenResult{}
 	}
+	if want == "" {
+		return tea.Batch(cmds...)
+	}
 	p := proto.WatchParams{AgentRef: proto.AgentRef{Agent: want}}
-	if m.width >= 100 && want != "" {
+	if m.width >= 100 {
 		p.Width, p.Height = m.panelSize()
 	}
 	force := m.fitOnce
 	m.fitOnce = false
-	c := m.c
-	return func() tea.Msg {
+	c := e.Client
+	cmds = append(cmds, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if force && p.Agent != "" {
@@ -243,7 +337,8 @@ func (m *Model) watch() tea.Cmd {
 			return errMsg{err}
 		}
 		return nil
-	}
+	})
+	return tea.Batch(cmds...)
 }
 
 // hasPane says whether there is a pane to show: live, at a shell, or dead but kept.
@@ -313,6 +408,15 @@ func (m *Model) interactStart() tea.Cmd {
 	return tea.Batch(m.watch(), m.call("agent.ack", proto.AgentRef{Agent: a.ID}, nil, ""))
 }
 
+// toggleEnv collapses or expands the environment under the cursor.
+func (m *Model) toggleEnv() tea.Cmd {
+	if e := m.env(); e != nil {
+		e.collapsed = !e.collapsed
+		m.rebuild()
+	}
+	return nil
+}
+
 // sendKey writes one keystroke to the agent without waiting for a reply.
 // It is a write to a local socket, done here so keys keep their order; the
 // echo comes back as the next pushed frame.
@@ -325,17 +429,21 @@ func (m *Model) sendKey(text, key string) {
 	if key != "" {
 		p.Keys = []string{key}
 	}
-	if m.send == nil {
+	if m.send == nil || m.env() == nil {
 		return
 	}
-	if err := m.send(p); err != nil {
+	if err := m.send(m.env(), p); err != nil {
 		m.flash, m.flashAt = "error: "+err.Error(), time.Now()
 	}
 }
 
 // call runs a supervisor method off the UI thread and flashes the outcome.
 func (m *Model) call(method string, params any, out any, okf string) tea.Cmd {
-	c := m.c
+	e := m.env()
+	if e == nil || e.Client == nil {
+		return func() tea.Msg { return errMsg{fmt.Errorf("environment unreachable")} }
+	}
+	c := e.Client
 	name := ""
 	if a := m.selected(); a != nil {
 		name = a.Name
@@ -367,7 +475,11 @@ func (m *Model) focus() tea.Cmd {
 		return nil
 	}
 	m.lastFocused = a.ID
-	c, id, ci := m.c, a.ID, m.client
+	e := m.env()
+	if e == nil || e.Client == nil {
+		return nil
+	}
+	c, id, ci, idx := e.Client, a.ID, e.client, e.idx
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -378,7 +490,7 @@ func (m *Model) focus() tea.Cmd {
 		if res.Switched {
 			return flashMsg("in " + res.Target + "; prefix+" + m.cfg.Tmux.ReturnKey + " comes back")
 		}
-		return execMsg(res)
+		return execMsg{idx, res}
 	}
 }
 
@@ -392,56 +504,72 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.watching = "" // the panel changed shape; watch again at the new size
 		return m, m.watch()
 	case stateMsg:
-		m.state = proto.State(msg)
+		if msg.env < len(m.envs) {
+			m.envs[msg.env].state = msg.st
+			m.envs[msg.env].Err = ""
+		}
 		m.rebuild()
 		return m, m.watch()
 	case eventMsg:
-		if msg.Type == "machine" {
-			if msg.Machine != nil {
-				m.state.Machine = msg.Machine
-			}
-			if msg.Containers != nil {
-				m.state.Containers = msg.Containers
-			}
-			if msg.Extras != nil && !extrasEqual(m.state.Extras, msg.Extras) {
-				m.state.Extras = msg.Extras
-				m.rebuild()
-			}
-			return m, m.listen()
-		}
-		if msg.Type == "screen" && msg.Screen != nil {
-			if a := m.selected(); a != nil && a.ID == msg.Screen.Agent {
-				if m.applyFrame(*msg.Screen) {
-					return m, tea.Batch(m.listen(), m.rewatch())
-				}
-			}
-			return m, m.listen()
-		}
-		m.applyEvent(proto.Event(msg))
-		if msg.Type == "resync" {
-			return m, tea.Batch(m.reload(false), m.listen())
-		}
-		return m, tea.Batch(m.listen(), m.watch())
-	case disconnect:
-		m.flash, m.flashAt = "supervisor connection lost; reconnecting", time.Now()
-		if m.redial == nil {
+		if msg.env >= len(m.envs) {
 			return m, nil
 		}
-		redial := m.redial
+		e, ev := m.envs[msg.env], msg.ev
+		if ev.Type == "machine" {
+			if ev.Machine != nil {
+				e.state.Machine = ev.Machine
+			}
+			if ev.Containers != nil {
+				e.state.Containers = ev.Containers
+			}
+			if ev.Extras != nil && !extrasEqual(e.state.Extras, ev.Extras) {
+				e.state.Extras = ev.Extras
+				m.rebuild()
+			}
+			return m, m.listenEnv(e)
+		}
+		if ev.Type == "screen" && ev.Screen != nil {
+			if a := m.selected(); a != nil && a.ID == ev.Screen.Agent && m.env() == e {
+				if m.applyFrame(*ev.Screen) {
+					return m, tea.Batch(m.listenEnv(e), m.rewatch())
+				}
+			}
+			return m, m.listenEnv(e)
+		}
+		m.applyEvent(e, ev)
+		if ev.Type == "resync" {
+			return m, tea.Batch(m.reloadEnv(e, false), m.listenEnv(e))
+		}
+		return m, tea.Batch(m.listenEnv(e), m.watch())
+	case disconnect:
+		if msg.env >= len(m.envs) {
+			return m, nil
+		}
+		e := m.envs[msg.env]
+		e.Err = "connection lost; reconnecting"
+		m.flash, m.flashAt = e.Name+": connection lost; reconnecting", time.Now()
+		if e.Redial == nil {
+			return m, nil
+		}
+		redial, idx := e.Redial, e.idx
 		return m, func() tea.Msg {
 			c, err := redial()
-			return redialed{c, err}
+			return redialed{idx, c, err}
 		}
 	case redialed:
-		if msg.err != nil {
-			m.flash, m.flashAt = "supervisor unreachable: "+msg.err.Error()+"; retrying", time.Now()
-			return m, tea.Tick(3*time.Second, func(time.Time) tea.Msg { return disconnect{} })
+		if msg.env >= len(m.envs) {
+			return m, nil
 		}
-		m.c = msg.c
-		m.send = func(p proto.KeysParams) error { return m.c.Notify("agent.keys", p) }
+		e := m.envs[msg.env]
+		if msg.err != nil {
+			e.Err = "unreachable: " + msg.err.Error()
+			idx := e.idx
+			return m, tea.Tick(5*time.Second, func(time.Time) tea.Msg { return disconnect{idx} })
+		}
+		e.Client, e.Err = msg.c, ""
 		m.watching = ""
-		m.flash, m.flashAt = "reconnected", time.Now()
-		return m, tea.Batch(m.reload(false), m.listen())
+		m.flash, m.flashAt = e.Name+": reconnected", time.Now()
+		return m, tea.Batch(m.reloadEnv(e, false), m.listenEnv(e))
 	case tea.MouseClickMsg:
 		mo := msg.Mouse()
 		if mo.Button == tea.MouseLeft && m.width >= 100 && (mo.X == m.listWidth() || mo.X == m.listWidth()-1) && mo.Y > 0 && mo.Y < m.height-1 {
@@ -476,23 +604,28 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickMsg:
 		return m, tick()
 	case execMsg:
-		res := proto.FocusResult(msg)
-		if len(res.Argv) == 0 {
+		res := msg.res
+		if len(res.Argv) == 0 || msg.env >= len(m.envs) {
 			return m, nil
 		}
+		e := m.envs[msg.env]
 		argv := res.Argv
-		if m.box != nil {
-			argv = m.box.Wrap(argv)
-			m.box.SetLastFocus(res.Session)
+		if e.Box != nil {
+			argv = e.Box.Wrap(argv)
+			e.Box.SetLastFocus(res.Session)
 		}
 		cmd := exec.Command(argv[0], argv[1:]...)
-		return m, tea.ExecProcess(cmd, func(err error) tea.Msg { return execDone{res.Session} })
+		return m, tea.ExecProcess(cmd, func(err error) tea.Msg { return execDone{msg.env, res.Session} })
 	case execDone:
-		if m.box != nil {
-			m.box.SetLastFocus("")
+		if msg.env >= len(m.envs) {
+			return m, nil
 		}
-		if msg.session != "" {
-			c := m.c
+		e := m.envs[msg.env]
+		if e.Box != nil {
+			e.Box.SetLastFocus("")
+		}
+		if msg.session != "" && e.Client != nil {
+			c := e.Client
 			return m, func() tea.Msg {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
@@ -778,149 +911,101 @@ func (m *Model) scroll() int {
 }
 
 // applyEvent folds one change into the state without losing the selection.
-func (m *Model) applyEvent(ev proto.Event) {
+func (m *Model) applyEvent(e *env, ev proto.Event) {
+	st := &e.state
 	switch ev.Type {
 	case "agent.changed":
 		if ev.Agent == nil {
 			return
 		}
 		replaced := false
-		for i := range m.state.Agents {
-			if m.state.Agents[i].ID == ev.Agent.ID {
-				m.state.Agents[i] = *ev.Agent
+		for i := range st.Agents {
+			if st.Agents[i].ID == ev.Agent.ID {
+				st.Agents[i] = *ev.Agent
 				replaced = true
 			}
 		}
 		if !replaced {
-			m.state.Agents = append(m.state.Agents, *ev.Agent)
+			st.Agents = append(st.Agents, *ev.Agent)
 		}
 	case "agent.removed":
 		if ev.Agent == nil {
 			return
 		}
-		out := m.state.Agents[:0]
-		for _, a := range m.state.Agents {
+		out := st.Agents[:0]
+		for _, a := range st.Agents {
 			if a.ID != ev.Agent.ID {
 				out = append(out, a)
 			}
 		}
-		m.state.Agents = out
+		st.Agents = out
 	case "workspace.changed":
 		if ev.Workspace == nil {
 			return
 		}
 		found := false
-		for i := range m.state.Workspaces {
-			if m.state.Workspaces[i].ID == ev.Workspace.ID {
-				m.state.Workspaces[i], found = *ev.Workspace, true
+		for i := range st.Workspaces {
+			if st.Workspaces[i].ID == ev.Workspace.ID {
+				st.Workspaces[i], found = *ev.Workspace, true
 			}
 		}
 		if !found {
-			m.state.Workspaces = append(m.state.Workspaces, *ev.Workspace)
+			st.Workspaces = append(st.Workspaces, *ev.Workspace)
 		}
 	case "workspace.removed":
 		if ev.Workspace == nil {
 			return
 		}
-		out := m.state.Workspaces[:0]
-		for _, w := range m.state.Workspaces {
+		out := st.Workspaces[:0]
+		for _, w := range st.Workspaces {
 			if w.ID != ev.Workspace.ID {
 				out = append(out, w)
 			}
 		}
-		m.state.Workspaces = out
+		st.Workspaces = out
 	}
-	if ev.Seq > m.state.Seq {
-		m.state.Seq = ev.Seq
+	if ev.Seq > st.Seq {
+		st.Seq = ev.Seq
 	}
 	m.rebuild()
 }
 
-// rebuild recomputes rows from state, keeping the selected agent selected.
+// rebuild recomputes rows from every environment's state, keeping the
+// selected agent selected.
 func (m *Model) rebuild() {
-	ws := append([]model.Workspace{}, m.state.Workspaces...)
-	sort.SliceStable(ws, func(i, j int) bool {
-		if (ws[i].Kind == "main") != (ws[j].Kind == "main") {
-			return ws[i].Kind == "main"
-		}
-		return ws[i].Name < ws[j].Name
-	})
 	q := strings.ToLower(strings.TrimSpace(m.filter))
 	var rows []row
-	// Who needs you, oldest ask first: pinned above everything.
+	// Who needs you, anywhere, oldest ask first: pinned above everything.
 	if !m.attentionOnly && q == "" {
-		var need []*proto.AgentView
-		for i := range m.state.Agents {
-			if a := &m.state.Agents[i]; a.Attention != model.AttentionNone {
-				need = append(need, a)
+		type need struct {
+			e *env
+			a *proto.AgentView
+		}
+		var needs []need
+		for _, e := range m.envs {
+			for i := range e.state.Agents {
+				if a := &e.state.Agents[i]; a.Attention != model.AttentionNone {
+					needs = append(needs, need{e, a})
+				}
 			}
 		}
-		sort.SliceStable(need, func(i, j int) bool { return need[i].Observation.At.Before(need[j].Observation.At) })
-		if len(need) > 0 {
+		sort.SliceStable(needs, func(i, j int) bool { return needs[i].a.Observation.At.Before(needs[j].a.Observation.At) })
+		if len(needs) > 0 {
 			rows = append(rows, row{header: "needs you"})
-			for _, a := range need {
-				rows = append(rows, row{agent: a})
+			for _, n := range needs {
+				rows = append(rows, row{env: n.e, agent: n.a})
 			}
 		}
 	}
-	for _, w := range ws {
-		var agents []*proto.AgentView
-		gone := 0
-		for i := range m.state.Agents {
-			a := &m.state.Agents[i]
-			if a.WorkspaceID != w.ID {
-				continue
-			}
-			if m.attentionOnly && a.Attention == model.AttentionNone {
-				continue
-			}
-			if q != "" && !matches(q, w.Name+" "+a.Name+" "+string(a.Activity)+" "+string(a.Attention)+" "+a.Dir) {
-				continue
-			}
-			if a.Lifecycle == model.LifecycleGone && !m.showGone && a.Attention == model.AttentionNone && q == "" {
-				gone++
-				continue
-			}
-			agents = append(agents, a)
-		}
-		sort.SliceStable(agents, func(i, j int) bool {
-			gi, gj := agents[i].Lifecycle == model.LifecycleGone, agents[j].Lifecycle == model.LifecycleGone
-			if gi != gj {
-				return gj
-			}
-			return agents[i].Name < agents[j].Name
-		})
-		extras := m.state.Extras[w.ID]
-		if len(agents) == 0 && gone == 0 && (q != "" || m.attentionOnly) {
+	for _, e := range m.envs {
+		rows = append(rows, row{env: e, envHeader: true})
+		if e.collapsed {
 			continue
 		}
-		head := w.Name
-		if w.Kind == "managed" {
-			head += "  " + w.State
-			if cs, ok := m.state.Containers[w.Container]; ok {
-				head += fmt.Sprintf("  %.0f%% %s", cs.CPU, strings.TrimSuffix(strings.TrimSuffix(cs.Mem, "iB"), "B"))
-			}
-		}
-		rows = append(rows, row{header: head})
-		for _, a := range agents {
-			rows = append(rows, row{agent: a})
-		}
-		if q == "" && !m.attentionOnly {
-			for _, svc := range extras.Services {
-				svc := svc
-				rows = append(rows, row{item: &item{kind: "server", ws: w.ID, wsName: w.Name, service: svc}})
-			}
-			for _, tn := range extras.Tunnels {
-				tn := tn
-				rows = append(rows, row{item: &item{kind: "tunnel", ws: w.ID, wsName: w.Name, tunnel: tn}})
-			}
-			if gone > 0 {
-				rows = append(rows, row{note: fmt.Sprintf("%d gone  (%s shows)", gone, m.cfg.KeyFor("view.gone"))})
-			}
-		}
+		rows = append(rows, m.envRows(e, q)...)
 	}
 	m.rows = rows
-	// Keep the selection on the same agent; else the nearest agent row.
+	// Keep the selection on the same agent; else the nearest selectable row.
 	if m.selectedID != "" {
 		for i, r := range rows {
 			if r.agent != nil && r.agent.ID == m.selectedID {
@@ -937,6 +1022,79 @@ func (m *Model) rebuild() {
 	if a := m.selected(); a != nil {
 		m.selectedID = a.ID
 	}
+}
+
+// envRows lists one environment's workspaces, windows, servers, and tunnels.
+func (m *Model) envRows(e *env, q string) []row {
+	ws := append([]model.Workspace{}, e.state.Workspaces...)
+	sort.SliceStable(ws, func(i, j int) bool {
+		if (ws[i].Kind == "main") != (ws[j].Kind == "main") {
+			return ws[i].Kind == "main"
+		}
+		return ws[i].Name < ws[j].Name
+	})
+	var rows []row
+	if e.Err != "" && len(ws) == 0 {
+		rows = append(rows, row{env: e, note: e.Err})
+		return rows
+	}
+	for _, w := range ws {
+		var agents []*proto.AgentView
+		gone := 0
+		for i := range e.state.Agents {
+			a := &e.state.Agents[i]
+			if a.WorkspaceID != w.ID {
+				continue
+			}
+			if m.attentionOnly && a.Attention == model.AttentionNone {
+				continue
+			}
+			if q != "" && !matches(q, e.Name+" "+w.Name+" "+a.Name+" "+string(a.Activity)+" "+string(a.Attention)+" "+a.Dir) {
+				continue
+			}
+			if a.Lifecycle == model.LifecycleGone && !m.showGone && a.Attention == model.AttentionNone && q == "" {
+				gone++
+				continue
+			}
+			agents = append(agents, a)
+		}
+		sort.SliceStable(agents, func(i, j int) bool {
+			gi, gj := agents[i].Lifecycle == model.LifecycleGone, agents[j].Lifecycle == model.LifecycleGone
+			if gi != gj {
+				return gj
+			}
+			return agents[i].Name < agents[j].Name
+		})
+		extras := e.state.Extras[w.ID]
+		if len(agents) == 0 && gone == 0 && (q != "" || m.attentionOnly) {
+			continue
+		}
+		head := w.Name
+		if w.Kind == "managed" {
+			head += "  " + w.State
+			if cs, ok := e.state.Containers[w.Container]; ok {
+				head += fmt.Sprintf("  %.0f%% %s", cs.CPU, strings.TrimSuffix(strings.TrimSuffix(cs.Mem, "iB"), "B"))
+			}
+		}
+		rows = append(rows, row{env: e, header: head})
+		for _, a := range agents {
+			rows = append(rows, row{env: e, agent: a})
+		}
+		if q == "" && !m.attentionOnly {
+			for _, svc := range extras.Services {
+				svc := svc
+				rows = append(rows, row{env: e, item: &item{kind: "server", ws: w.ID, wsName: w.Name, service: svc}})
+			}
+			for _, tn := range extras.Tunnels {
+				tn := tn
+				rows = append(rows, row{env: e, item: &item{kind: "tunnel", ws: w.ID, wsName: w.Name, tunnel: tn}})
+			}
+			if gone > 0 {
+				rows = append(rows, row{env: e, note: fmt.Sprintf("%d gone  (%s shows)", gone, m.cfg.KeyFor("view.gone"))})
+			}
+		}
+	}
+	return rows
 }
 
 func firstInteresting(rows []row) int {
@@ -1029,7 +1187,7 @@ func (m *Model) afterMove() {
 		if a.ID != m.screenFor {
 			m.screen = proto.ScreenResult{}
 		}
-	} else if m.selectedItem() != nil {
+	} else {
 		m.selectedID = ""
 	}
 }
@@ -1046,10 +1204,20 @@ func (m *Model) selectID(id string) {
 
 func (m *Model) attentionCount() int {
 	n := 0
-	for _, a := range m.state.Agents {
-		if a.Attention != model.AttentionNone {
-			n++
+	for _, e := range m.envs {
+		for _, a := range e.state.Agents {
+			if a.Attention != model.AttentionNone {
+				n++
+			}
 		}
+	}
+	return n
+}
+
+func (m *Model) agentCount() int {
+	n := 0
+	for _, e := range m.envs {
+		n += len(e.state.Agents)
 	}
 	return n
 }
@@ -1136,11 +1304,18 @@ func (m *Model) View() tea.View {
 
 func (m *Model) viewHeader() string {
 	n := m.attentionCount()
-	host := m.state.Host
-	if m.box != nil {
-		host += dim.Render(" via ssh")
+	var names []string
+	for _, e := range m.envs {
+		label := e.Name
+		if e.state.Host != "" {
+			label += " " + e.state.Host
+		}
+		if e.Err != "" {
+			label += " (unreachable)"
+		}
+		names = append(names, label)
 	}
-	left := bold.Render(" eg ") + dim.Render(host) + fmt.Sprintf("  %d agents", len(m.state.Agents))
+	left := bold.Render(" eg ") + dim.Render(strings.Join(names, " · ")) + fmt.Sprintf("  %d agents", m.agentCount())
 	if n > 0 {
 		left += "  " + attnSt.Render(fmt.Sprintf("%d need you", n))
 	}
@@ -1151,11 +1326,13 @@ func (m *Model) viewHeader() string {
 		left += dim.Render("  /" + m.filter)
 	}
 	right := dim.Render(time.Now().Format("15:04:05") + " ")
-	if mc := m.state.Machine; mc != nil && mc.MemTotal > 0 {
-		stats := fmt.Sprintf("load %.2f  mem %s/%s  disk %s/%s  %d procs  up %s  ",
-			mc.Load1, fmtBytes(mc.MemUsed), fmtBytes(mc.MemTotal), fmtBytes(mc.DiskUsed), fmtBytes(mc.DiskTotal), mc.Procs, model.FormatAge(mc.Uptime))
-		if m.width-ansi.StringWidth(left)-ansi.StringWidth(right) > len(stats)+2 {
-			right = dim.Render(stats) + right
+	if e := m.env(); e != nil {
+		if mc := e.state.Machine; mc != nil && mc.MemTotal > 0 {
+			stats := fmt.Sprintf("%s: load %.2f  mem %s/%s  disk %s/%s  %d procs  up %s  ", e.Name,
+				mc.Load1, fmtBytes(mc.MemUsed), fmtBytes(mc.MemTotal), fmtBytes(mc.DiskUsed), fmtBytes(mc.DiskTotal), mc.Procs, model.FormatAge(mc.Uptime))
+			if m.width-ansi.StringWidth(left)-ansi.StringWidth(right) > len(stats)+2 {
+				right = dim.Render(stats) + right
+			}
 		}
 	}
 	gap := m.width - ansi.StringWidth(left) - ansi.StringWidth(right)
@@ -1254,6 +1431,8 @@ func (m *Model) viewList(w, h int) string {
 			lines = append(lines, m.renderItem(r.item, w, i == m.cursor))
 		case r.note != "":
 			lines = append(lines, dim.Render(ansi.Truncate("     · "+r.note, w, "…")))
+		case r.envHeader:
+			lines = append(lines, m.renderEnv(r.env, w, i == m.cursor))
 		default:
 			st := headerSt
 			if r.header == "needs you" {
@@ -1321,6 +1500,87 @@ func (m *Model) renderAgent(a *proto.AgentView, w int, selected bool) string {
 	return " " + mark + " " + st.Render(glyph) + " " + name + " " + st.Render(stateCol) + " " + dim.Render(ageCol)
 }
 
+// renderEnv draws an environment's header row.
+func (m *Model) renderEnv(e *env, w int, selected bool) string {
+	arrow := "▾"
+	if e.collapsed {
+		arrow = "▸"
+	}
+	label := arrow + " " + e.Name
+	if e.state.Host != "" {
+		label += "  " + e.state.Host
+	}
+	n := len(e.state.Agents)
+	need := 0
+	for _, a := range e.state.Agents {
+		if a.Attention != model.AttentionNone {
+			need++
+		}
+	}
+	right := fmt.Sprintf("%d", n)
+	if need > 0 {
+		right = fmt.Sprintf("%d!", need)
+	}
+	if e.Err != "" {
+		right = "off"
+	}
+	pad := max(1, w-ansi.StringWidth(label)-ansi.StringWidth(right))
+	plain := label + strings.Repeat(" ", pad) + right
+	if selected {
+		return cursorSt.Render(ansi.Truncate(plain, w, "…"))
+	}
+	out := bold.Render(label) + strings.Repeat(" ", pad)
+	if need > 0 {
+		return out + attnSt.Render(right)
+	}
+	return out + dim.Render(right)
+}
+
+// viewEnv is the detail pane for an environment: the machine itself.
+func (m *Model) viewEnv(e *env, w, h int) string {
+	var b strings.Builder
+	title := " " + e.Name
+	if e.state.Host != "" {
+		title += "  " + e.state.Host
+	}
+	if e.Box != nil {
+		title += dim.Render("  via ssh " + e.Box.Host)
+	} else {
+		title += dim.Render("  this machine")
+	}
+	b.WriteString(bold.Render(title) + "\n")
+	if e.Err != "" {
+		b.WriteString(errSt.Render(" "+e.Err) + "\n")
+	}
+	if mc := e.state.Machine; mc != nil && mc.MemTotal > 0 {
+		b.WriteString(fmt.Sprintf(" load      %.2f\n mem       %s of %s\n disk      %s of %s\n procs     %d\n up        %s\n",
+			mc.Load1, fmtBytes(mc.MemUsed), fmtBytes(mc.MemTotal), fmtBytes(mc.DiskUsed), fmtBytes(mc.DiskTotal), mc.Procs, model.FormatAge(mc.Uptime)))
+	}
+	b.WriteString(fmt.Sprintf(" agents    %d in %d workspaces\n", len(e.state.Agents), len(e.state.Workspaces)))
+	if len(e.state.Containers) > 0 {
+		b.WriteString(" containers\n")
+		names := make([]string, 0, len(e.state.Containers))
+		for n := range e.state.Containers {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			cs := e.state.Containers[n]
+			b.WriteString(fmt.Sprintf("   %-40s %5.1f%% cpu  %s\n", ansi.Truncate(n, 40, "…"), cs.CPU, cs.Mem))
+		}
+	}
+	b.WriteString("\n" + dim.Render(" Enter folds or unfolds this environment in the list"))
+	out := strings.Split(b.String(), "\n")
+	for len(out) < h {
+		out = append(out, "")
+	}
+	for i, l := range out[:h] {
+		t := ansi.Truncate(l, w, "…")
+		out[i] = t + strings.Repeat(" ", max(0, w-ansi.StringWidth(t)))
+	}
+	return strings.Join(out[:h], "\n")
+}
+
 // renderItem draws a server or tunnel row.
 func (m *Model) renderItem(it *item, w int, selected bool) string {
 	var plain string
@@ -1386,6 +1646,9 @@ func (m *Model) viewItem(it *item, w, h int) string {
 }
 
 func (m *Model) viewDetail(w, h int) string {
+	if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].envHeader {
+		return m.viewEnv(m.rows[m.cursor].env, w, h)
+	}
 	if it := m.selectedItem(); it != nil {
 		return m.viewItem(it, w, h)
 	}
@@ -1579,7 +1842,7 @@ func (m *Model) viewHelp() string {
 	b.WriteString("\n" + bold.Render(" in the right pane ("+m.keysFor("agent.interact")+", or click it)") + "\n")
 	b.WriteString(" every key goes to the agent; " + leaveKey + " returns to the list\n")
 	b.WriteString("\n" + bold.Render(" inside an agent (attached full screen)") + "\n")
-	if m.box != nil {
+	if e := m.env(); e != nil && e.Box != nil {
 		b.WriteString(" prefix+" + m.cfg.Tmux.ReturnKey + " in your own tmux, bound to `eg back`, or the box's prefix+d: back to this overview\n")
 	} else {
 		b.WriteString(" prefix+" + m.cfg.Tmux.ReturnKey + "          back to this overview (runs `eg back`)\n")
@@ -1616,7 +1879,7 @@ func (m *Model) viewFooter() string {
 	hint := func(id, label string) string {
 		return bold.Render(m.cfg.KeyFor(id)) + dim.Render(" "+label)
 	}
-	parts := []string{hint("nav.down", "move"), hint("agent.interact", "type into"), hint("agent.focus", "attach"), hint("agent.next_attention", "next!"), hint("agent.last", "last"),
+	parts := []string{hint("nav.down", "move"), hint("agent.interact", "type into"), hint("agent.focus", "full screen"), hint("agent.next_attention", "next!"), hint("agent.last", "last"),
 		hint("agent.send", "send"), hint("agent.interrupt", "interrupt"), hint("agent.ack", "ack"), hint("palette.open", "palette"), hint("help.toggle", "help"), hint("app.quit", "quit")}
 	return ansi.Truncate(" "+strings.Join(parts, "  "), m.width, "…")
 }

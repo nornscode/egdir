@@ -69,8 +69,12 @@ func run(args []string) error {
 	case "", "tui":
 		return runTUI(cfg)
 	case "daemon":
-		if cfg.Remote.Host != "" {
-			return fmt.Errorf("[remote] host is set to %s; the daemon runs there, not here (unset EG_HOST to run one locally)", cfg.Remote.Host)
+		local, ok := cfg.LocalEnv()
+		if !ok {
+			return fmt.Errorf("no local environment is configured (only %s); the daemon runs there, not here", cliEnv(cfg).Host)
+		}
+		if local.Session != "" {
+			cfg.Tmux.MainSession = local.Session
 		}
 		return runDaemon(cfg)
 	case "config":
@@ -126,16 +130,43 @@ func run(args []string) error {
 	return fmt.Errorf("unknown command %q; eg help", cmd)
 }
 
-// box is the remote target when this machine drives another, else nil.
+// cliEnv is the environment CLI commands talk to: $EG_ENV by name, else the
+// first remote one, else the local one.
+func cliEnv(cfg config.Config) config.NamedEnvironment {
+	envs := cfg.Envs()
+	if want := os.Getenv("EG_ENV"); want != "" {
+		for _, e := range envs {
+			if e.Name == want {
+				return e
+			}
+		}
+	}
+	for _, e := range envs {
+		if e.Host != "" {
+			return e
+		}
+	}
+	return envs[0]
+}
+
+// box is the remote target of an environment, else nil.
 func box(cfg config.Config) *remote.Target {
-	if cfg.Remote.Host == "" {
+	return boxOf(cliEnv(cfg))
+}
+
+func boxOf(e config.NamedEnvironment) *remote.Target {
+	if e.Host == "" {
 		return nil
 	}
-	return &remote.Target{Host: cfg.Remote.Host}
+	return &remote.Target{Host: e.Host}
 }
 
 func connect(cfg config.Config) (*client.Client, error) {
-	if t := box(cfg); t != nil {
+	return connectEnv(cfg, cliEnv(cfg))
+}
+
+func connectEnv(cfg config.Config, e config.NamedEnvironment) (*client.Client, error) {
+	if t := boxOf(e); t != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if err := t.Connect(ctx); err != nil {
@@ -166,12 +197,29 @@ func runDaemon(cfg config.Config) error {
 }
 
 func runTUI(cfg config.Config) error {
-	c, err := connect(cfg)
-	if err != nil {
-		return err
+	var envs []tui.Env
+	var errs []string
+	for _, e := range cfg.Envs() {
+		e := e
+		c, err := connectEnv(cfg, e)
+		if err != nil {
+			errs = append(errs, e.Name+": "+err.Error())
+			envs = append(envs, tui.Env{Name: e.Name, Box: boxOf(e), Err: err.Error(), Redial: func() (*client.Client, error) { return connectEnv(cfg, e) }})
+			continue
+		}
+		envs = append(envs, tui.Env{Name: e.Name, Client: c, Box: boxOf(e), Redial: func() (*client.Client, error) { return connectEnv(cfg, e) }})
 	}
-	defer c.Close()
-	return tui.Run(cfg, c, box(cfg), func() (*client.Client, error) { return connect(cfg) })
+	if len(envs) == len(errs) {
+		return fmt.Errorf("no environment answered: %s", strings.Join(errs, "; "))
+	}
+	defer func() {
+		for _, e := range envs {
+			if e.Client != nil {
+				e.Client.Close()
+			}
+		}
+	}()
+	return tui.Run(cfg, envs)
 }
 
 func simple(ctx context.Context, c *client.Client, method string, args []string, usage string) error {
@@ -470,5 +518,7 @@ const usage = `eg: egdir's agent harness
 
 AGENT is an id, workspace/name, or a window name. Config: ~/.config/egdir/eg.toml ($EG_CONFIG).
 From a laptop, set [remote] host (or $EG_HOST) to the box: the supervisor runs there and
-every command above drives it over ssh.
+every command above drives it over ssh. [environments.NAME] tables list several places
+(this machine with no host, boxes with one); the TUI shows them all, the CLI talks to
+$EG_ENV or the first remote one.
 `
