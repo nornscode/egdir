@@ -15,46 +15,6 @@ import (
 	"github.com/nornscode/egdir/internal/tmux"
 )
 
-// reconcileLocal reads every session of the box's own tmux: the configured
-// one is "main", where projects live and launches go; every other session
-// (eg's private viewers excepted) is a workspace of kind "session", read and
-// typed into like any other.
-func (s *Service) reconcileLocal(ctx context.Context) {
-	// Its id stays "main" (what the CLI and Fulla address); its name is the session's own.
-	w := &model.Workspace{ID: "main", Name: s.cfg.Tmux.MainSession, Kind: "main", Session: s.cfg.Tmux.MainSession, Location: s.cfg.Paths.Projects}
-	// Threads first, so the windows matched below land in them on the same pass.
-	s.reconcileThreads(ctx, w)
-	s.reconcileWorkspace(ctx, w, s.local)
-	sessions, err := s.local.Sessions(ctx)
-	if err != nil {
-		return
-	}
-	seen := map[string]bool{}
-	for _, name := range sessions {
-		if name == s.cfg.Tmux.MainSession || strings.HasPrefix(name, "eg-") {
-			continue
-		}
-		id := "session:" + name
-		seen[id] = true
-		s.reconcileWorkspace(ctx, &model.Workspace{ID: id, Name: name, Kind: "session", Session: name}, s.local)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for id, w := range s.workspaces {
-		if w.Kind == "session" && !seen[id] {
-			for aid, a := range s.agents {
-				if a.WorkspaceID == id {
-					delete(s.agents, aid)
-					s.hub.Publish(proto.Event{Type: "agent.removed", At: s.now(), Agent: &proto.AgentView{Agent: *a, Workspace: w.Name}})
-				}
-			}
-			delete(s.workspaces, id)
-			_ = s.store.DeleteWorkspace(ctx, id)
-			s.hub.Publish(proto.Event{Type: "workspace.removed", At: s.now(), Workspace: w})
-		}
-	}
-}
-
 // managedRecord is what box/runtime.py writes per workspace. Only these
 // fields are read; *.secret and *.compose.json files are never opened.
 type managedRecord struct {
@@ -136,15 +96,7 @@ func (s *Service) reconcileManaged(ctx context.Context) {
 	defer s.mu.Unlock()
 	for id, w := range s.workspaces {
 		if w.Kind == "managed" && !seen[id] {
-			for aid, a := range s.agents {
-				if a.WorkspaceID == id {
-					delete(s.agents, aid)
-					s.hub.Publish(proto.Event{Type: "agent.removed", At: s.now(), Agent: &proto.AgentView{Agent: *a, Workspace: w.Name}})
-				}
-			}
-			delete(s.workspaces, id)
-			_ = s.store.DeleteWorkspace(ctx, id)
-			s.hub.Publish(proto.Event{Type: "workspace.removed", At: s.now(), Workspace: w})
+			s.forgetLocked(ctx, w)
 		}
 	}
 }
@@ -192,11 +144,9 @@ func (s *Service) reconcileWorkspace(ctx context.Context, w *model.Workspace, se
 	if s.unreachable[w.ID] {
 		delete(s.unreachable, w.ID)
 	}
-	if !ok && (w.Kind == "main" || w.Kind == "session") {
-		// No such session: nothing to show, but keep what we know as gone.
-		if _, known := s.workspaces[w.ID]; !known {
-			return
-		}
+	if w.Kind == "host" {
+		// No such session: the workspace is stopped and its windows are gone.
+		w.Running = ok
 	}
 	s.putWorkspace(ctx, w)
 	byWindow, byName := map[string]*model.Agent{}, map[string]*model.Agent{}
@@ -348,6 +298,7 @@ func (s *Service) record(ctx context.Context, e store.EventRecord) {
 // hookFile is what box/egdir-notify writes per window.
 type hookFile struct {
 	Host             string `json:"host"`
+	Workspace        string `json:"workspace"` // the pane's tmux session, or $EGDIR_WORKSPACE; empty on files from before it was written
 	Window           string `json:"window"`
 	At               string `json:"at"`
 	Event            string `json:"event"`
@@ -374,7 +325,8 @@ func (h hookFile) params(workspace string) (proto.ReportParams, bool) {
 // pollHookFiles re-reads every events/<window>.json. Re-reporting the same
 // event is harmless: the dedupe key drops it. This is the fallback path when
 // the hook's socket push did not reach us (we were down, or it is a box that
-// predates the push).
+// predates the push). The file names its session as the workspace; a file
+// without one is main's, as every file was before the hook wrote it.
 func (s *Service) pollHookFiles(ctx context.Context) {
 	entries, err := os.ReadDir(s.cfg.Paths.Events)
 	if err != nil {
@@ -392,7 +344,7 @@ func (s *Service) pollHookFiles(ctx context.Context) {
 		if json.Unmarshal(data, &h) != nil {
 			continue
 		}
-		if p, ok := h.params("main"); ok {
+		if p, ok := h.params(h.Workspace); ok {
 			_ = s.Report(ctx, p)
 		}
 	}

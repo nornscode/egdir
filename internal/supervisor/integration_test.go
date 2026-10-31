@@ -39,6 +39,8 @@ func testService(t *testing.T, srv tmux.Server, dir string) (*Service, *store.St
 	cfg.Paths.Events = filepath.Join(dir, "events")
 	cfg.Paths.Workspaces = filepath.Join(dir, "workspaces")
 	cfg.Paths.Projects = filepath.Join(dir, "projects")
+	cfg.Paths.Threads = filepath.Join(dir, "threads")
+	cfg.Paths.Work = filepath.Join(dir, "work")
 	cfg.Profiles["sleeper"] = config.Profile{Command: []string{"sleep", "300"}, Interrupt: []string{"C-c"}}
 	st, err := store.Open(filepath.Join(dir, "eg.db"))
 	if err != nil {

@@ -151,6 +151,14 @@ func (s *Service) Start(ctx context.Context) error {
 	s.mu.Lock()
 	for i := range ws {
 		w := ws[i]
+		switch w.Kind {
+		case "main":
+			w.Kind = "host" // recorded before the kinds became host and managed
+		case "session":
+			// Its id changed with its kind; discovery records the session again.
+			_ = s.store.DeleteWorkspace(ctx, w.ID)
+			continue
+		}
 		s.workspaces[w.ID] = &w
 	}
 	for i := range ags {
@@ -227,8 +235,8 @@ func (s *Service) State() proto.State {
 	}
 	sort.Slice(st.Workspaces, func(i, j int) bool {
 		a, b := st.Workspaces[i], st.Workspaces[j]
-		if (a.Kind == "main") != (b.Kind == "main") {
-			return a.Kind == "main"
+		if (a.ID == "main") != (b.ID == "main") {
+			return a.ID == "main"
 		}
 		return a.Name < b.Name
 	})
@@ -271,12 +279,12 @@ func (s *Service) view(a *model.Agent) proto.AgentView {
 	v.Ask = askOf(*a, v.Activity)
 	pid := s.panePIDs[a.ID]
 	if w := s.workspaces[a.WorkspaceID]; w != nil && pid > 0 && a.Lifecycle == model.LifecycleLive {
-		if w.Kind == "main" {
+		if w.Kind == "host" {
 			v.Proc = treeStats(s.procs, pid)
 		}
-		// Ports this window serves: listeners owned by its process tree (main) or by its pane process (container).
+		// Ports this window serves: listeners owned by its process tree (host) or by its pane process (container).
 		tree := map[int]bool{pid: true}
-		if w.Kind == "main" {
+		if w.Kind == "host" {
 			for p := range treePIDs(s.procs, pid) {
 				tree[p] = true
 			}
@@ -307,7 +315,7 @@ func (s *Service) pollSlowStats(ctx context.Context) {
 	type job struct{ id, dir string }
 	var jobs []job
 	for _, a := range s.agents {
-		if w := s.workspaces[a.WorkspaceID]; w != nil && w.Kind == "main" && a.Dir != "" && a.Lifecycle != model.LifecycleGone {
+		if w := s.workspaces[a.WorkspaceID]; w != nil && w.Kind == "host" && a.Dir != "" && a.Lifecycle != model.LifecycleGone {
 			jobs = append(jobs, job{a.ID, a.Dir})
 		}
 	}

@@ -36,7 +36,7 @@ func transcriptService(t *testing.T) (*Service, string) {
 	t.Cleanup(func() { userHome = old })
 	svc, st := testService(t, tmux.Server{SocketName: "eg-test-unused-" + strings.ReplaceAll(t.Name(), "/", "-")}, dir)
 	t.Cleanup(func() { st.Close() })
-	svc.workspaces["main"] = &model.Workspace{ID: "main", Name: "main", Kind: "main", Session: "main"}
+	svc.workspaces["main"] = &model.Workspace{ID: "main", Name: "main", Kind: "host", Session: "main", Running: true}
 	return svc, home
 }
 

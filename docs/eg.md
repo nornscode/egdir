@@ -331,14 +331,18 @@ the same id and either `result` or `error: {code, message}`. Codes are
 numbers step by one, and a `resync` event (or a `since` older than the
 server's ring) means "call `state` again". A slow client gets a `resync`
 marker, never a stalled supervisor. Event types are `agent.changed`,
-`agent.removed`, `workspace.changed`, `thread.changed`, `thread.removed`,
-`transcript` (new entries of one agent's conversation), `extras`, and
-`resync`. Methods: `state`, `agent.get`, `agent.history`, `agent.launch`,
-`agent.focus`, `focus.release`, `client.back`, `client.leave`,
-`agent.interrupt`, `agent.send`, `agent.peek`, `agent.ack`, `agent.reset`,
-`agent.forget`, `window.kill`, `window.rename`, `window.move`,
-`workspace.create`, `thread.new`, `thread.close`, `thread.list`,
-`transcript.read`, `event.report`, `reconcile`, `ping`, `daemon.stop`.
+`agent.removed`, `workspace.changed` (the workspace with its folder as
+`location` and `running`), `workspace.removed`, `thread.changed`,
+`thread.removed`, `transcript` (new entries of one agent's conversation),
+`extras`, and `resync`. Methods: `state`, `agent.get`, `agent.history`,
+`agent.launch`, `agent.focus`, `focus.release`, `client.back`,
+`client.leave`, `agent.interrupt`, `agent.send`, `agent.peek`, `agent.ack`,
+`agent.reset`, `agent.forget`, `window.kill`, `window.rename`,
+`window.move`, `workspace.new {name, dir, repos}`, `workspace.start`,
+`workspace.stop`, `workspace.rm` (each `{workspace}`), `thread.new`,
+`thread.close`, `thread.resume`, `thread.list`, `transcript.read`,
+`event.report`, `reconcile`, `ping`, `daemon.stop`. `workspace.create` is
+gone and answers `bad_request` naming `workspace.new`.
 Agents are addressed by id, `workspace/name`, or a unique name. Nothing
 streams a rendered pane; `agent.peek` is a one-shot capture, and a live
 view is an attach.
