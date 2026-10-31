@@ -236,14 +236,15 @@ class ThreadTests(unittest.TestCase):
         main = tmux_lines((1700000000, 0, "node", "fix-login", "/home/anson/threads/fix-login/norns"),
                           (1700000000, 0, "bash", "fix-login-sh", "/home/anson/threads/fix-login/norns"),
                           (1700000000, 1, "node", "egdir", "/home/anson/projects/egdir"))
-        with patch.object(r.subprocess, "run", return_value=main):
+        with patch.object(r.subprocess, "run", side_effect=fake_tmux(sessions={}, windows={"main": main})):
             rows = r.main_windows()
         self.assertEqual([(row["name"], row["thread"], row["state"]) for row in rows],
                          [("fix-login", "fix-login", "-"), ("fix-login-sh", "fix-login", "shell"), ("egdir", "", "-")])
         r.save({"name": "demo", "id": "egdir-ws-demo-1", "container": "c", "state": "ready", "recipe": "pair"})
         work = tmux_lines((1700000000, 0, "node", "tidy", "/workspace/threads/tidy/web"),
                           (1700000000, 0, "node", "claude", "/workspace/web"))
-        with patch.object(r.subprocess, "run", return_value=work), patch.object(r, "recorded_events", return_value={}):
+        with patch.object(r.subprocess, "run", side_effect=fake_tmux(sessions={}, docker=work)), \
+                patch.object(r, "recorded_events", return_value={}):
             rows = r.window_rows(r.load("demo"))
             self.assertEqual([row["thread"] for row in rows], ["tidy", ""])
             with patch("sys.stdout", new_callable=io.StringIO) as out:
@@ -253,10 +254,143 @@ class ThreadTests(unittest.TestCase):
         self.assertEqual(len(lines[0]), 7)
 
     def test_thread_rows_name_the_workspace(self):
-        rows = r.thread_rows(workspaces=[{"id": "egdir-ws-demo-1", "name": "demo"}])
+        rows = r.thread_rows(workspaces=[{"id": "egdir-ws-demo-1", "name": "demo"}], sessions={})
         self.assertEqual(rows, [("fix-login", "main", "fix-login", "open", "/home/anson/threads/fix-login"),
                                 ("old", "main", "old", "closed", "/home/anson/threads/old"),
                                 ("tidy", "demo", "tidy", "open", "/workspace/threads/tidy")])
+
+
+def fake_tmux(sessions, windows=None, docker=None):
+    """A subprocess.run stand-in: `tmux list-sessions` answers from sessions (name -> folder),
+    `tmux list-windows -t NAME` from windows (name -> CompletedProcess), and anything run
+    through docker (a managed workspace's tmux) with docker. Nothing else is expected."""
+    def run(argv, **kwargs):
+        argv = list(argv)
+        if argv[:2] == ["tmux", "list-sessions"]:
+            text = "".join(f"{sname}|{folder}\n" for sname, folder in sessions.items())
+            return subprocess.CompletedProcess(argv, 0 if sessions else 1, stdout=text, stderr="")
+        if argv[:2] == ["tmux", "list-windows"]:
+            sname = argv[argv.index("-t") + 1]
+            if (windows or {}).get(sname) is None:
+                return subprocess.CompletedProcess(argv, 1, stdout="", stderr=f"can't find session: {sname}\n")
+            return windows[sname]
+        if argv[0] == "docker" and docker is not None:
+            return docker
+        raise AssertionError(f"unexpected command {argv}")
+    return run
+
+
+class HostSessionTests(unittest.TestCase):
+    """Every tmux session on the box is a workspace: its windows show in `egdir status` as
+    session:window, its folder's threads/ directories are threads, and tail and send reach it."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        for name, attr in (("workspaces", "STATE"), ("threads", "THREADS")):
+            (self.root / name).mkdir()
+            patcher = patch.object(r, attr, self.root / name)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.home = patch.object(r.Path, "home", return_value=self.root / "home")
+        self.home.start()
+        self.addCleanup(self.home.stop)
+        self.work = self.root / "home/work/norns"
+        (self.work / "threads/fix-login/norns").mkdir(parents=True)
+        (self.work / "threads/q").mkdir()
+        (self.work / "norns").mkdir()
+        (self.root / "home/projects/egdir").mkdir(parents=True)
+        self.sessions = {"main": str(self.root / "home/projects"), "norns": str(self.work), "eg-1": str(self.root / "home")}
+        self.windows = {
+            "main": tmux_lines((1700000000, 0, "node", "egdir", str(self.root / "home/projects/egdir"))),
+            "norns": tmux_lines((1700000000, 0, "node", "fix-login", str(self.work / "threads/fix-login/norns")),
+                                (1700000000, 1, "bash", "shell", str(self.work)),
+                                (1700000000, 0, "node", "egdir", str(self.work / "norns"))),
+            "eg-1": tmux_lines((1700000000, 0, "node", "egdir", str(self.root / "home/projects/egdir"))),
+        }
+
+    def event(self, window, **body):
+        (self.root / "events").mkdir(exist_ok=True)
+        (self.root / f"events/{window}.json").write_text(json.dumps({"event": "Stop", "state": "idle", **body}))
+
+    def status(self):
+        with patch.object(r.subprocess, "run", side_effect=fake_tmux(self.sessions, self.windows)), \
+                patch("sys.stdout", new_callable=io.StringIO) as out:
+            r.status_rows()
+        return [line.split("\t") for line in out.getvalue().splitlines()]
+
+    def test_status_lists_every_session_with_state_thread_and_dir(self):
+        self.event("fix-login", workspace="norns", state="waiting", message="Claude needs your permission to use Bash")
+        self.event("egdir", workspace="main", event="Stop", state="idle")
+        lines = self.status()
+        self.assertEqual([(cells[0], cells[1], cells[2], cells[3]) for cells in lines], [
+            ("egdir", "idle", "-", "~/projects/egdir"),
+            ("norns:fix-login", "waiting", "fix-login", "~/work/norns/threads/fix-login/norns"),
+            ("norns:shell", "shell", "-", "~/work/norns"),
+            ("norns:egdir", "-", "-", "~/work/norns/norns"),  # main's event file is not this window's
+        ])
+        self.assertEqual(lines[1][6], "Stop Claude needs your permission to use Bash")
+        self.assertEqual(lines[2][5], "yes")
+        self.assertEqual([len(cells) for cells in lines], [7] * 4)
+
+    def test_an_event_file_without_a_workspace_still_counts(self):
+        self.event("egdir", state="working")
+        lines = self.status()
+        self.assertEqual([(cells[0], cells[1]) for cells in lines if cells[0].endswith("egdir")],
+                         [("egdir", "working"), ("norns:egdir", "working")])
+
+    def test_threads_come_from_records_and_workspace_folders(self):
+        (r.THREADS / "tidy.json").write_text(json.dumps({
+            "id": "th_1", "workspace_id": "ws_9", "name": "tidy", "branch": "tidy-up",
+            "dir": str(self.work / "threads/fix-login"), "components": ["norns"]}))
+        (r.THREADS / "old.json").write_text(json.dumps({
+            "id": "th_2", "workspace_id": "main", "name": "old", "dir": str(self.root / "home/threads/old"),
+            "closed_at": "2026-10-30T09:00:00Z"}))
+        rows = r.thread_rows(workspaces=[], sessions={k: v for k, v in self.sessions.items() if k != "eg-1"})
+        self.assertEqual(rows, [
+            ("old", "main", "old", "closed", str(self.root / "home/threads/old")),
+            ("q", "norns", "q", "open", str(self.work / "threads/q")),
+            ("tidy", "norns", "tidy-up", "open", str(self.work / "threads/fix-login")),
+        ])
+        # A window in a recorded thread takes the record's name; one in an unrecorded directory, the directory's.
+        known = r.session_threads("norns", self.sessions, r.threads())
+        self.assertEqual(r.thread_of(str(self.work / "threads/fix-login/norns"), "norns", known), "tidy")
+        self.assertEqual(r.thread_of(str(self.work / "threads/q/norns"), "norns", known), "q")
+        self.assertEqual(r.thread_of(str(self.work / "norns"), "norns", known), "")
+        known = r.session_threads("main", self.sessions, r.threads())
+        self.assertEqual([record["name"] for record in known], ["old"])
+        self.assertEqual(r.thread_of(str(self.root / "home/threads/old/norns"), "main", known), "")  # closed
+
+    def test_tail_and_send_resolve_a_managed_workspace_first_then_a_session(self):
+        r.save({"name": "norns", "id": "egdir-ws-norns-1", "container": "c", "state": "ready", "recipe": "norns"})
+        with patch.object(r.subprocess, "run", side_effect=fake_tmux(self.sessions, self.windows)):
+            self.assertIsNone(r.host_session("norns", "tail"))
+            self.assertIsNone(r.host_session("egdir-ws-norns-1", "send"))
+            self.assertEqual(r.host_session("main", "tail"), "main")
+            with self.assertRaisesRegex(ValueError, "no workspace or tmux session named other"):
+                r.host_session("other", "send")
+            self.assertIsNone(r.host_session("other", "inspect"))
+        (r.STATE / "norns.json").unlink()
+        with patch.object(r.subprocess, "run", side_effect=fake_tmux(self.sessions, self.windows)):
+            self.assertEqual(r.host_session("norns", "tail"), "norns")
+
+    def test_host_main_addresses_the_named_session(self):
+        calls = []
+
+        def run(argv, **kwargs):
+            argv = list(argv)
+            if argv[:2] == ["tmux", "send-keys"]:
+                calls.append(argv)
+                return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+            return fake_tmux(self.sessions, self.windows)(argv, **kwargs)
+        args = type("Args", (), {"command": "send", "window": "fix-login", "text": ["fix", "the tests"]})()
+        with patch.object(r.subprocess, "run", side_effect=run):
+            r.host_main(args, "norns")
+            with self.assertRaisesRegex(ValueError, "no window 'nope' in norns"):
+                r.host_main(type("Args", (), {"command": "send", "window": "nope", "text": ["x"]})(), "norns")
+        self.assertEqual(calls, [["tmux", "send-keys", "-t", "norns:fix-login", "-l", "--", "fix the tests"],
+                                 ["tmux", "send-keys", "-t", "norns:fix-login", "Enter"]])
 
 
 if __name__ == "__main__":

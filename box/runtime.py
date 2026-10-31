@@ -32,7 +32,7 @@ INCOMING = ROOT / "incoming"
 OUTGOING = ROOT / "outgoing"
 RECIPES = ROOT / "runtime/recipes"
 LABEL = "dev.egdir.workspace"
-MAIN = "main"  # the box's own tmux session, addressable like a workspace for tail, send, windows, attach
+MAIN = "main"  # the host workspace at ~/projects; every other tmux session is a host workspace too
 NAME = r"[a-z][a-z0-9-]{0,39}"
 DBNAME = r"[a-z][a-z0-9_]{0,62}"
 HOME = "/home/workspace"
@@ -139,16 +139,71 @@ def thread_of(path, workspace_id, records):
     return best
 
 
-def thread_rows(found=None, workspaces=None):
-    """One row per thread for `egdir threads`: name, workspace, branch, open or closed, dir.
-    A managed workspace shows by name; any other id, main included, as itself."""
-    names = {w.get("id"): w["name"] for w in (records() if workspaces is None else workspaces)}
+# Host workspaces: every tmux session on the box is one, named after its folder
+# (#{session_path}), with its repositories side by side and threads/ beside them.
+# `main` is the one at ~/projects. eg's own grouped sessions (eg-*) share main's
+# windows and are not workspaces.
+
+def host_sessions():
+    """Every tmux session on the box as name -> folder, eg's own excepted; {} when tmux is not running."""
+    result = subprocess.run(["tmux", "list-sessions", "-F", "#{session_name}|#{session_path}"], capture_output=True, text=True)
+    found = {}
+    for line in result.stdout.splitlines() if result.returncode == 0 else []:
+        sname, _, path = line.partition("|")
+        if sname and not sname.startswith("eg-"):
+            found[sname] = path
+    return found
+
+
+def folder_threads(sessions, found):
+    """Threads a workspace folder holds under threads/ that no record describes yet: one open
+    thread per directory, named after it, belonging to the folder's session."""
+    recorded = {PurePosixPath(record["dir"]) for record in found}
     rows = []
-    for record in threads() if found is None else found:
-        workspace = record.get("workspace_id") or "main"
-        rows.append((record["name"], names.get(workspace, workspace), record.get("branch") or record["name"],
-                     "closed" if record.get("closed_at") else "open", record["dir"]))
+    for sname, folder in sorted(sessions.items()):
+        try:
+            dirs = sorted(p for p in (Path(folder) / "threads").iterdir() if p.is_dir())
+        except OSError:
+            continue
+        for path in dirs:
+            if PurePosixPath(path.as_posix()) not in recorded:
+                rows.append({"name": path.name, "dir": path.as_posix(), "workspace_id": sname})
     return rows
+
+
+def session_holding(path, sessions):
+    """The session whose folder's threads/ holds path, or ""."""
+    target = PurePosixPath(path)
+    for sname, folder in sessions.items():
+        root = PurePosixPath(folder) / "threads"
+        if root in target.parents:
+            return sname
+    return ""
+
+
+def session_threads(sname, sessions, found):
+    """The threads of host session sname: records addressed to it or held by its folder,
+    and the folder's unrecorded thread directories, all tagged with the session."""
+    folder = {sname: sessions[sname]} if sname in sessions else {}
+    mine = [record for record in found
+            if record.get("workspace_id") == sname or session_holding(record["dir"], folder) == sname]
+    return [{**record, "workspace_id": sname} for record in mine] + folder_threads(folder, found)
+
+
+def thread_rows(found=None, workspaces=None, sessions=None):
+    """One row per thread for `egdir threads`: name, workspace, branch, open or closed, dir.
+    A managed workspace shows by name, a host workspace by its session; any other id as itself.
+    Threads are the supervisor's records plus the threads/ directories of each session's folder."""
+    names = {w.get("id"): w["name"] for w in (records() if workspaces is None else workspaces)}
+    sessions = host_sessions() if sessions is None else sessions
+    found = threads() if found is None else found
+    rows = []
+    for record in [*found, *folder_threads(sessions, found)]:
+        workspace = record.get("workspace_id") or "main"
+        label = names.get(workspace) or session_holding(record["dir"], sessions) or workspace
+        rows.append((record["name"], label, record.get("branch") or record["name"],
+                     "closed" if record.get("closed_at") else "open", record["dir"]))
+    return sorted(rows, key=lambda row: (row[0], row[1]))
 
 
 def secret_path(record):
@@ -723,39 +778,51 @@ def window_rows(record):
     return rows
 
 
+def status_line(label, row, fallback):
+    """One tab-separated line for `egdir status`: label, state, thread or -, path, idle age, bell, last event."""
+    idle = int(time.time()) - row["activity"]
+    age = f"{idle}s" if idle < 60 else f"{idle // 60}m" if idle < 3600 else f"{idle // 3600}h"
+    last = f"{row['event']} {(row['message'] or '')[:60]}".strip() if row["event"] else fallback
+    return f"{label}\t{row['state']}\t{row['thread'] or '-'}\t{row['path']}\t{age}\t{'yes' if row['bell'] else '-'}\t{last}"
+
+
 def status_rows():
-    """One tab-separated line per window of each running workspace, for `egdir status`:
-    workspace:window, state, thread or -, path, idle age, bell, last event."""
-    now = int(time.time())
+    """Every window on the box for `egdir status`, one tab-separated line each: main's windows by
+    name, every other host session's as session:window, then each running managed workspace's as
+    workspace:window. Columns: label, state, thread or -, path, idle age, bell, last event."""
+    home = str(Path.home())
+    for sname, path in sorted(host_sessions().items(), key=lambda item: (item[0] != MAIN, item[0])):
+        for row in main_windows(sname):
+            shown = "~" + row["path"][len(home):] if row["path"] == home or row["path"].startswith(home + "/") else row["path"]
+            print(status_line(row["name"] if sname == MAIN else f"{sname}:{row['name']}", {**row, "path": shown}, "-"))
     for record in records():
         if record.get("state") not in ("ready", "failed"):
             continue
         for row in window_rows(record):
-            idle = now - row["activity"]
-            age = f"{idle}s" if idle < 60 else f"{idle // 60}m" if idle < 3600 else f"{idle // 3600}h"
-            last = f"{row['event']} {(row['message'] or '')[:60]}".strip() if row["event"] else f"workspace {record['name']}"
-            print(f"{record['name']}:{row['name']}\t{row['state']}\t{row['thread'] or '-'}\t{row['path']}\t{age}\t"
-                  f"{'yes' if row['bell'] else '-'}\t{last}")
+            print(status_line(f"{record['name']}:{row['name']}", row, f"workspace {record['name']}"))
 
 
-def main_windows():
-    """Windows of the box's own tmux session `main`, with state, for a UI that shows both."""
-    result = subprocess.run(["tmux", "list-windows", "-t", "main", "-F",
+def main_windows(sname=MAIN):
+    """Windows of a host tmux session, `main` by default, with state and thread, for a UI that shows both.
+    State is the hook's event file for the window; a file another session's window wrote does not count."""
+    result = subprocess.run(["tmux", "list-windows", "-t", sname, "-F",
                              "#{window_activity}|#{window_bell_flag}|#{pane_current_command}|#{window_name}|#{pane_current_path}"],
                             capture_output=True, text=True)
     rows = []
-    events_dir = STATE / "events"
-    known = threads()
+    events_dir = STATE.parent / "events"
+    known = session_threads(sname, host_sessions(), threads()) if result.returncode == 0 and result.stdout else []
     for line in result.stdout.splitlines() if result.returncode == 0 else []:
         activity, bell, command, wname, path = line.split("|", 4)
         try:
             event = json.loads((events_dir / f"{wname}.json").read_text())
         except (OSError, ValueError):
             event = {}
+        if event.get("workspace") not in (None, "", sname):
+            event = {}
         rows.append({"name": wname, "path": path, "activity": int(activity), "bell": bell == "1",
                      "command": command, "state": window_state(command, event.get("state")),
                      "event": event.get("event"), "message": event.get("message"),
-                     "thread": thread_of(path, MAIN, known)})
+                     "thread": thread_of(path, sname, known)})
     return rows
 
 
@@ -766,19 +833,30 @@ def snapshot():
                            for record in records()]}
 
 
+def host_session(value, command):
+    """The host tmux session a tail, send, windows, or attach target names, or None for a managed
+    workspace. A managed workspace of that name wins; then a session of that name; main always."""
+    if command not in ("tail", "send", "windows", "attach"):
+        return None
+    if record_path(value).is_file() or any(record["id"] == value for record in records()):
+        return None
+    if value == MAIN or value in host_sessions():
+        return value
+    raise ValueError(f"no workspace or tmux session named {value}")
 
-def host_main(args):
-    """tail, send, windows, and attach against the box's session `main` instead of a workspace."""
+
+def host_main(args, sname=MAIN):
+    """tail, send, windows, and attach against a host tmux session, `main` by default, instead of a workspace."""
     if args.command == "windows":
-        print(json.dumps(main_windows()))
+        print(json.dumps(main_windows(sname)))
         return
-    present = [row["name"] for row in main_windows()]
+    present = [row["name"] for row in main_windows(sname)]
     if args.command == "attach":
-        target = f"{MAIN}:{args.window}" if getattr(args, "window", None) else MAIN
+        target = f"{sname}:{args.window}" if getattr(args, "window", None) else sname
         os.execvp("tmux", ["tmux", "attach", "-t", target])
     if args.window not in present:
-        raise ValueError(f"no window '{args.window}' in {MAIN} (windows: {', '.join(present) or 'none'})")
-    target = f"{MAIN}:{args.window}"
+        raise ValueError(f"no window '{args.window}' in {sname} (windows: {', '.join(present) or 'none'})")
+    target = f"{sname}:{args.window}"
     if args.command == "tail":
         text = output("tmux", "capture-pane", "-p", "-t", target, "-S", f"-{args.lines}")
         print("\n".join(text.rstrip("\n").splitlines()[-args.lines:]))
@@ -862,12 +940,15 @@ def main():
     sub.add_parser("threads", help="thread records: name, workspace, branch, open or closed, dir")
     thread_of_parser = sub.add_parser("thread-of", help="the thread whose directory holds a path, or -")
     thread_of_parser.add_argument("path")
-    thread_of_parser.add_argument("--workspace", default=MAIN, help="workspace id the path belongs to (default main)")
+    thread_of_parser.add_argument("--workspace", default=MAIN, help="workspace id or host session the path belongs to (default main)")
     sub.add_parser("snapshot", help="JSON: the main session's windows and every workspace with its windows")
     for command in ("create", "inspect", "attach", "start", "stop", "destroy", "port", "logs", "export", "inbox", "claude",
                     "windows", "tail", "send"):
         p = sub.add_parser(command)
-        p.add_argument("name", type=name)
+        if command in ("tail", "send", "windows", "attach"):
+            p.add_argument("name", help="a managed workspace, else a tmux session on the box")
+        else:
+            p.add_argument("name", type=name)
         if command in ("tail", "send"):
             p.add_argument("window", help="tmux window inside the workspace (egdir runtime windows NAME)")
         if command == "attach":
@@ -912,7 +993,10 @@ def main():
             for row in rows:
                 print("  ".join([*(cell.ljust(widths[i]) for i, cell in enumerate(row[:4])), row[4]]))
         elif args.command == "thread-of":
-            print(thread_of(args.path, args.workspace, threads()) or "-")
+            known, found = host_sessions(), threads()
+            if args.workspace == MAIN or args.workspace in known:
+                found = session_threads(args.workspace, known, found)
+            print(thread_of(args.path, args.workspace, found) or "-")
         elif args.command == "snapshot":
             print(json.dumps(snapshot()))
         elif args.command == "create":
@@ -920,8 +1004,8 @@ def main():
         elif args.command == "list":
             rows = [status(record) for record in records()]
             print(json.dumps(rows, indent=2) if args.json else table(rows))
-        elif args.name == MAIN and args.command in ("tail", "send", "windows", "attach"):
-            host_main(args)
+        elif host_session(args.name, args.command):
+            host_main(args, args.name)
         else:
             record = load(args.name)
             if args.command == "inspect":
