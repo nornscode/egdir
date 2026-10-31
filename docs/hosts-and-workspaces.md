@@ -108,6 +108,21 @@ Three changes, planned together because they share a vocabulary:
   stopped starts the session and resumes the agent in one step. Today
   only the window's agent record holds the id and it goes with the
   window.
+- **Memory follows the repository.** Claude Code keeps per-project memory,
+  transcripts, and local settings under a folder named after the working
+  directory, so an agent in `<workspace>/threads/q/egdir` would start
+  with none of what the agent in `<workspace>/egdir` learned: no
+  `MEMORY.md`, no approved permissions. Confirmed on 2026-10-31: the
+  thread `all-the-workspaces` has its own `~/.claude/projects/…` folder
+  holding one transcript and no `memory`. So opening a thread gives each
+  worktree the repository's memory: `~/.claude/projects/<worktree
+  encoded>/memory` is a symlink to the repository checkout's `memory`
+  (created when missing), and the checkout's `.claude/settings.local.json`
+  and `CLAUDE.local.md`, when they exist, are symlinked into the worktree
+  (both are gitignored, so nothing is committed). Transcripts stay per
+  thread, since they are the thread's conversation. The encoding is
+  `transcript.Encode`, already in the tree. Inside a managed container
+  the same links are made by `docker exec`.
 - Components default to every git repository that is a direct child of
   the workspace folder (symlinks included). `-r REPO` (host; `-p` kept
   for a release with a warning) and `-c` (managed) narrow the set and
@@ -212,7 +227,10 @@ thread directory, the remembered session id), `internal/proto/proto.go`
   the record.
 - Threads: default components from the folder's child repositories;
   directory `<folder>/threads/<name>/<component>`; `main` keeps
-  `[paths] threads`. `Report` with a session id stores it on the thread
+  `[paths] threads`. On open, per component, the memory symlink and the
+  two local-settings symlinks as decided under "Memory follows the
+  repository"; reopening a thread repairs a missing link and never
+  replaces a real directory or file. `Report` with a session id stores it on the thread
   as well as the agent; `thread.resume {thread}` starts the workspace if
   stopped and launches the profile's `resume_session` argv in the
   thread's agent window.
@@ -223,8 +241,10 @@ Tests: the private tmux server. A session made by hand is discovered
 with its folder; `workspace.create` with two repos (local bare repos as
 URLs) yields a folder, two clones, a session with one shell window, and
 a workspace event; `thread.new` in it with no `-p` makes two worktrees
-under `threads/`; `workspace.close` kills the session and leaves the
-folder. Done when those pass and `eg ls` lists a hand-made session as a
+under `threads/`, each with a `memory` symlink in its Claude project
+folder (`userHome` overridden in the test) and the settings symlinks when
+the checkout has the files; `workspace.stop` kills the session and leaves
+the folder. Done when those pass and `eg ls` lists a hand-made session as a
 workspace with its folder.
 
 ### C. CLI
