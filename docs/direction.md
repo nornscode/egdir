@@ -1,16 +1,28 @@
 # Direction: the terminal-first HumanLayer
 
-Egdir aims to be what [HumanLayer](https://humanlayer.dev) is, for people
-who work in a terminal. A team runs coding agents on its own machines, in
-isolated multi-repo workspaces, with sessions it can read, steer, and
-review, and with work that keeps running after the laptop closes.
-Everything is tmux, conventions, and one CLI. No part of it needs a mouse.
+Egdir aims to be what [HumanLayer](https://humanlayer.dev) and
+[T3 Code](https://github.com/pingdotgg/t3code) are, for people who work in
+a terminal. A team runs coding agents on its own machines, in isolated
+multi-repo workspaces, with work organized as threads it can read, steer,
+and review, and that keeps running after the laptop closes. Everything is
+tmux, conventions, and one CLI. No part of it needs a mouse, and none of
+it is an app.
+
+T3 Code's tagline is "Your agents deserve better than a terminal." Egdir
+is the other answer to the same problem. The terminal is where the agent
+already lives, beside git, the shell, the database client, and every
+other tool it and you use. The thing to fix is not the terminal. It is
+the lack of structure around it: a unit of work, state you can trust
+without reading the screen, and a box that is reachable and fast from
+anywhere. T3 Code is a good app, and several of its ideas are lifted here
+on purpose. The difference is only that some of us would rather stay in
+the terminal than open an app.
 
 This page says what "best" means. The implementation status and sequence
 are in [workspaces.md](workspaces.md). The runtime commands are in
 [remote-prototype.md](remote-prototype.md).
 
-## The two references
+## The three references
 
 HumanLayer (October 2026) organizes work as tasks, sessions, artifacts, and
 worktrees, synced between a daemon on each host and a desktop, web, and
@@ -23,10 +35,61 @@ herdr is a tmux-like multiplexer where every pane knows whether its agent
 is working, blocked, done, or idle. A sidebar shows the states, hooks
 detect them, and a socket API lets agents drive it.
 
-Egdir takes HumanLayer's object model and workflow and herdr's agent
-awareness, and keeps real tmux underneath. There is no terminal renderer,
-no sidebar process, and no second protocol. If you can drive tmux you can
-drive egdir, and so can an agent.
+T3 Code (October 2026, MIT, by Theo Browne and Julius Marminge) is a local
+control plane for coding agents. A Node server runs Claude Code, Codex,
+Cursor, and others as subprocesses, translates each one's native protocol
+into one set of events, and stores them as threads and turns in SQLite.
+Web, desktop, and mobile clients render from that event stream and
+reconnect by replaying what they missed, over a LAN, Tailscale, or its own
+tunnel. Each turn ends in a hidden git ref so the app can diff and
+restore. It is fast, and its unit of work, the thread, is the right one.
+
+Egdir takes HumanLayer's object model and workflow, T3 Code's threads and
+its separation of state from screen, and herdr's agent awareness, and
+keeps real tmux underneath. There is no terminal renderer, no sidebar
+process, and no second protocol. If you can drive tmux you can drive
+egdir, and so can an agent.
+
+## Principle: start empty, grow by use
+
+`eg` opens as an empty screen with one prompt. Nothing is listed because
+nothing exists yet. Type what you want done, and a thread appears with its
+agent working under it. Start another and there are two. A thread that
+runs a server gains a line for it. One that asks a question moves to the
+top. Close a thread and its lines leave with it. When the last one closes
+the screen is a prompt again.
+
+Every element on the screen is there because a person or an agent caused
+it. Nothing is there in case it is useful. There are no empty panels, no
+placeholder columns, no dashboard waiting for data, and no element that
+exists on first launch except the prompt. The screen is a record of what
+is happening, and when nothing is happening it is a prompt.
+
+What follows from this:
+
+- **The prompt is the only permanent element.** A sentence starts a
+  thread. A sentence with a thread selected goes to that thread's agent.
+  A command runs, the same commands the palette and the CLI know.
+- **A feature earns its place by being caused by use.** The machine
+  stats, the graphs, and the per-container CPU were removed on
+  2026-10-30 by this rule. Nothing a person did put them on the screen.
+  The test for anything new is the same: what action or event makes this
+  line appear, and what makes it leave?
+- **Detail lives one key away, not on the screen.** A thread's row is a
+  name, a state, and what it is waiting on. Enter goes to the real pane.
+  `prefix g` comes back. The board does not summarize what the pane
+  already shows.
+- **Growth is bounded by the work.** The screen is as complex as the set
+  of open threads and nothing more. Twenty threads is twenty rows. Chrome
+  does not scale with features; rows scale with work.
+- **Reopening shows what exists.** Closing the TUI and opening it again
+  shows the same threads, from state on disk, because the agents never
+  stopped. The empty screen is not a reset. It is the true state of a box
+  with nothing running.
+
+The minimal TUI is not sparse for its own sake. It is the smallest screen
+that is honest about what is running, and it gets larger only as the
+work does.
 
 ## Pillars
 
@@ -49,10 +112,15 @@ drive egdir, and so can an agent.
    container of that stack on a Linux box, with a stable id, stop and
    start, logs, export of only the agent's changes, and a destroy that
    asks you to type the name.
-5. **CLI.** `egdir` on the box and `bin/egdir-remote` from a laptop have
+5. **Threads.** A thread is one piece of work inside a workspace: a
+   worktree per repository it touches, an agent session, a window group,
+   and whatever services it borrows or owns. It opens in seconds and it
+   is the unit the board shows, the attention queue counts, and a person
+   thinks in. See "Threads" below.
+6. **CLI.** `egdir` on the box and `bin/egdir-remote` from a laptop have
    the same verbs. Fulla drives the box with `egdir_exec`. Nothing is
    reachable only through a UI.
-6. **Color schemes.** The picker and palette use the terminal's own colors
+7. **Color schemes.** The picker and palette use the terminal's own colors
    and a small set of semantic pairs for ready, stopped, failed, and
    attention. Themes belong in tmux.conf. Egdir ships one and respects
    yours.
@@ -105,8 +173,90 @@ from that. A turn that ends in an API error, such as an expired login,
 fires no Stop hook, so the window stays `working` until the next prompt.
 The idle column shows how long it has been quiet.
 
+## What T3 Code says
+
+Read on 2026-10-30 from its repository and `AGENTS.md`. The points egdir
+takes from it, with credit:
+
+- **The thread is the unit.** A thread is a durable conversation plus its
+  worktree, project, and change history. A turn is one user-to-agent
+  cycle, including the follow-up work such as the checkpoint. Everything
+  in the interface hangs off a thread, not off a process or a window. The
+  thread, not the agent, is what you come back to.
+- **State is data, not a screen.** The server never shows the agent's own
+  TUI. It drives the CLI through its structured mode and keeps an event
+  log, so a client on any device renders the same thread, resumes after a
+  bad link by replaying events, and knows "asked a question" as a typed
+  event rather than a guess from the last line of a pane. This is the
+  idea that matters most here. Egdir's early attempts mirrored panes over
+  the network with `capture-pane`, and that is the part that has not
+  worked. Thread state and content come from hooks and the transcript
+  JSONL, which sync as files. The real pane stays one key away.
+- **Fast is a feature.** Opening a thread is a git worktree, so it takes
+  seconds. That sets the bar: a thread in egdir opens in the time a
+  worktree takes, and the board redraws in a frame.
+- **Worktrees share ports, databases, and container names** unless you
+  separate them. T3 Code names this and leaves it to the user. Egdir can
+  do better because the workspace already owns the stack; see below.
+- **"Complexity belongs at the adapter boundary. Orchestration stays
+  pure, UI stays dumb."** Egdir agrees with the sentence and draws the
+  boundary elsewhere. T3 Code runs the agent headless and reimplements
+  its permission prompts, slash commands, and resume. Egdir runs the real
+  agent in a real tmux pane, so a new Claude Code feature works the day it
+  ships and the adapter is a hook script. Its state comes from the agent's
+  own hooks and transcript, the same source T3 Code's adapter parses.
+
+What egdir does not take: the app. Web, Electron, and React Native
+clients, an RPC layer, and a renderer for each provider's events are the
+price of leaving the terminal. Egdir's clients are a tmux client, a
+shell, and Fulla's tools, which all speak the same verbs.
+
+## Threads
+
+Two nouns, two speeds.
+
+A **workspace** is heavy and warm. One container holds the stack a recipe
+describes: every repository, the private Postgres server, the port range,
+the env, and a tmux session. It takes minutes to create, is created
+rarely, and stays running. It is the environment.
+
+A **thread** is light and is the unit of work. It lives inside a
+workspace and holds:
+
+- a worktree for each component it touches, on its own branch, created
+  from the workspace's checkout;
+- one agent session, launched from a profile with the thread id in its
+  environment and state file, resumable by its Claude session uuid;
+- a tmux window group named after the thread: the agent, a shell, and a
+  window per service the thread runs itself;
+- services it borrows from the workspace by default, the running app and
+  the shared database, and services it owns when it opts in: its own app
+  instance on a port the workspace allocates, and a database cloned from
+  the workspace's with a Postgres template, which takes seconds;
+- a state that rolls up from its parts: the agent's hook state, each
+  owned service's observed health, and the shell as just a shell;
+- a record in `eg`'s SQLite, a branch in git, and a state file on disk,
+  so `ls`, `grep`, `git`, and a Claude session all understand it without
+  egdir running.
+
+A thread opens in the time a worktree takes. A thread's work leaves as a
+branch, a patch from `workspace export`, or a pull request. Closing a
+thread removes its worktrees and windows and keeps its branch and its
+transcript.
+
+The board groups by workspace, then thread, then the thread's windows.
+The attention queue lists threads that need a person, which is the
+question the board exists to answer. Entering a thread lands in its agent
+pane; `prefix g` comes back.
+
+The first slice is `eg thread new WORKSPACE NAME`: the worktrees, the
+window group, the agent launched with the thread id, the row in SQLite,
+and the board grouping rows under it. No event sourcing and no new
+protocol. Owned services, cloned databases, and closing come after.
+
 ## Gaps to close, in order
 
+0. Threads, as the first slice above. Everything below hangs off them.
 1. Install egdir on the workspace box, so `fulla-host` runs there.
 2. Done. Window state from hooks shows in `egdir status`, in `windows`,
    and on the picker rows, and `claude NAME` installs the same hook
