@@ -2,3 +2,4 @@
 *.rendered.yaml
 __pycache__/
 /eg
+.claude/worktrees/
