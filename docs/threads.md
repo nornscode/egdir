@@ -1,9 +1,9 @@
 # Threads and the conversation view: the plan
 
-Status: in progress. As of 2026-10-30 late, A (contract), C (CLI), E
-(transcript), and F (runtime) are on main; B (supervisor threads) and D
-(TUI) are in flight; G (remove the mirror) waits for D. `eg log AGENT`
-already prints a live conversation. The reasoning is in
+Status: phase 1 done, 2026-10-31. All seven slices are on main: threads
+open, close, and reconcile; `eg ls` and the TUI group by thread; the
+panel is the conversation from the transcript; a shell shows a peek; the
+pane mirror is gone. Phase 2 is at the end of this page. The reasoning is in
 [direction.md](direction.md): "Threads", "What T3 Code says", and
 "Principle: start empty, grow by use". This page is the implementation
 plan and the brief for whoever takes a slice, person or agent.
