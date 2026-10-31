@@ -268,7 +268,13 @@ func printAgents(w io.Writer, st proto.State, agents []proto.AgentView) {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", a.Workspace, a.Name, state, since(a), a.Attention, a.Lifecycle, a.Dir)
 	}
 	tw.Flush()
-	fmt.Fprintf(w, "%d agents on %s; ? = reported long ago, ~ = inferred from tmux, not reported\n", len(agents), st.Host)
+	running := 0
+	for _, a := range agents {
+		if a.Profile != "" || a.Observation.Source == model.SourceHook {
+			running++
+		}
+	}
+	fmt.Fprintf(w, "%d windows on %s, %d running an agent; ? = reported long ago, ~ = inferred from tmux, not reported\n", len(agents), st.Host, running)
 	if mc := st.Machine; mc != nil && mc.MemTotal > 0 {
 		fmt.Fprintf(w, "load %.2f  mem %.1fG/%.1fG  disk %.0fG/%.0fG  %d procs  up %s\n", mc.Load1,
 			float64(mc.MemUsed)/(1<<30), float64(mc.MemTotal)/(1<<30), float64(mc.DiskUsed)/(1<<30), float64(mc.DiskTotal)/(1<<30), mc.Procs, model.FormatAge(mc.Uptime))

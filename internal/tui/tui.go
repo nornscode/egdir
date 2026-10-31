@@ -1252,12 +1252,25 @@ func (m *Model) attentionCount() int {
 	return n
 }
 
-func (m *Model) agentCount() int {
-	n := 0
+// counts is windows and, among them, agents: windows running a known
+// agent profile or that have reported through a hook.
+func (m *Model) counts() (windows, agents int) {
 	for _, e := range m.envs {
-		n += len(e.state.Agents)
+		for _, a := range e.state.Agents {
+			if a.Lifecycle == model.LifecycleGone {
+				continue
+			}
+			windows++
+			if isAgent(a) {
+				agents++
+			}
+		}
 	}
-	return n
+	return windows, agents
+}
+
+func isAgent(a proto.AgentView) bool {
+	return a.Profile != "" || a.Observation.Source == model.SourceHook
 }
 
 // nextAttention moves to the next agent after the cursor that needs a person,
@@ -1353,7 +1366,8 @@ func (m *Model) viewHeader() string {
 		}
 		names = append(names, label)
 	}
-	left := bold.Render(" eg ") + dim.Render(strings.Join(names, " · ")) + fmt.Sprintf("  %d agents", m.agentCount())
+	windows, agents := m.counts()
+	left := bold.Render(" eg ") + dim.Render(strings.Join(names, " · ")) + fmt.Sprintf("  %d agents in %d windows", agents, windows)
 	if n > 0 {
 		left += "  " + attnSt.Render(fmt.Sprintf("%d need you", n))
 	}
@@ -1548,9 +1562,12 @@ func (m *Model) renderEnv(e *env, w int, selected bool) string {
 	if e.state.Host != "" {
 		label += "  " + e.state.Host
 	}
-	n := len(e.state.Agents)
-	need := 0
+	n, need := 0, 0
 	for _, a := range e.state.Agents {
+		if a.Lifecycle == model.LifecycleGone {
+			continue
+		}
+		n++
 		if a.Attention != model.AttentionNone {
 			need++
 		}
@@ -1594,7 +1611,16 @@ func (m *Model) viewEnv(e *env, w, h int) string {
 		b.WriteString(fmt.Sprintf(" load      %.2f\n mem       %s of %s\n disk      %s of %s\n procs     %d\n up        %s\n",
 			mc.Load1, fmtBytes(mc.MemUsed), fmtBytes(mc.MemTotal), fmtBytes(mc.DiskUsed), fmtBytes(mc.DiskTotal), mc.Procs, model.FormatAge(mc.Uptime)))
 	}
-	b.WriteString(fmt.Sprintf(" agents    %d in %d workspaces\n", len(e.state.Agents), len(e.state.Workspaces)))
+	windows, agents := 0, 0
+	for _, a := range e.state.Agents {
+		if a.Lifecycle != model.LifecycleGone {
+			windows++
+			if isAgent(a) {
+				agents++
+			}
+		}
+	}
+	b.WriteString(fmt.Sprintf(" windows   %d in %d workspaces, %d running an agent\n", windows, len(e.state.Workspaces), agents))
 	if len(e.state.Containers) > 0 {
 		b.WriteString(" containers\n")
 		names := make([]string, 0, len(e.state.Containers))
