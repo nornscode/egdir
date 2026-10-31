@@ -57,11 +57,30 @@ it finished a turn nobody has looked at yet.
 What a waiting agent wants from a person: permission to run a tool, or an
 answer to a question.
 
+## Recipe
+
+A workspace's description of its stack: which components it holds, how
+each is set up and run, and which databases they share. One recipe makes
+the same stack as a folder on a laptop or as a container on a box. A
+repository with no run command is a component and nothing more.
+
+## Component
+
+One entry in a recipe: a repository, and, when the recipe gives it a run
+command, the service that repository provides.
+
 ## Service
 
-Something a workspace or thread runs that listens: an app server, a
-database, a queue. Borrowed when shared with the workspace, owned when
-the thread runs its own.
+A component that runs and listens: an app server, a worker, a database.
+A workspace's services are **borrowed** by its threads by default. A
+thread that runs its own copy of a service, on its own port with its own
+cloned database, **owns** it.
+
+## Template
+
+The known state of a workspace's database, taken after setup, that a
+thread's owned database is cloned from. Refreshing it is a deliberate
+act, a snapshot.
 
 ## Tunnel
 

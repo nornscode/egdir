@@ -1,9 +1,10 @@
 # Services, databases, tunnels, and the box's main: the plan
 
-Status: proposed, 2026-10-31. Phase 3, after [threads.md](threads.md) and
-[hosts-and-workspaces.md](hosts-and-workspaces.md). Decisions marked
-*proposed* are open until the design review settles them; the rest
-follow from phases 1 and 2. Terms are in [GLOSSARY.md](../GLOSSARY.md).
+Status: in progress, 2026-10-31; slice A open as thread `svc-A`. Phase 3,
+after [threads.md](threads.md) and
+[hosts-and-workspaces.md](hosts-and-workspaces.md). Every decision below
+was settled in a design review the same day. Terms are in
+[GLOSSARY.md](../GLOSSARY.md).
 
 What phase 3 is for: a thread today borrows everything from its
 workspace. Two threads on one stack share one app server, one database,
@@ -18,7 +19,7 @@ requests.
 
 ### The recipe is the workspace's description, on both kinds
 
-- *Proposed.* A host workspace is described by `egdir.json` at the root
+- A host workspace is described by `egdir.json` at the root
   of its folder, in the same schema as the runtime's recipes
   (`runtime/recipes/*.json`): `components` with `source`, `setup`, `run`,
   `port`, `ready`, `env`; `databases`; `image` and `dockerfile` are read
@@ -31,6 +32,11 @@ requests.
   and `port` is what makes it a service. The file is the workspace's and
   is not committed to any repository in it.
 - A workspace with no `egdir.json` keeps working as it does now.
+- A component's `env` may say `${NAME}`. On a host, `workspace up` fills
+  those from `~/.config/egdir/env` on that host, the same file the
+  runtime reads on the box, never from a repository. Values go into the
+  service's process environment only: never into eg's store, its events,
+  or a row.
 
 ### Workspace services
 
@@ -41,7 +47,7 @@ requests.
   down` stops them. Rows appear under the workspace while a service
   runs, name and port and whether `ready` answers, and leave when it
   stops. Listeners nobody declared keep showing as they do today.
-- *Proposed.* Ports come from one counter per host, persisted in eg's
+- Ports come from one counter per host, persisted in eg's
   store, starting at `[ports] base` (default 4000): every service a
   workspace or thread starts takes the next free port, and a recipe's
   `port` is the port inside a container only. On a host the recipe's
@@ -49,7 +55,7 @@ requests.
 
 ### Databases on a host
 
-- *Proposed.* A recipe's `databases` need a Postgres. On a host with
+- A recipe's `databases` need a Postgres. On a host with
   Docker, the workspace runs its own Postgres container
   (`egdir-ws-<name>-db`, the same image and labels the managed runtime
   uses), started by `workspace up` and stopped by `workspace down`.
@@ -57,16 +63,34 @@ requests.
   the workspace creates its databases on, prefixed with the workspace
   name. Either way components see `${DB_URL_<db>}`, `DB_HOST`, `DB_PORT`,
   `DB_USER`, `DB_PASSWORD`, exactly as inside a container.
+- The container's data is a named volume. `workspace rm` removes the
+  container and keeps the volume, as it keeps the folder, and names the
+  `docker volume rm` that would drop it. Dev databases hold data people
+  care about.
+- `workspace stop` ends the session, and with it every service window,
+  and stops the Postgres container. `workspace start` reopens the session
+  only; services and the database come back with `workspace up`, which
+  is its own act.
+- Postgres will not clone a database that has connections, and the
+  workspace's app holds one. So `workspace up` creates `<db>_template`
+  right after the recipe's `setup` has run, with migrations and seed
+  applied, and threads clone from that. `eg workspace snapshot` refreshes
+  the template from the live database, stopping the services for the
+  seconds the copy takes. A thread starts from a known state, and
+  refreshing that state is deliberate.
 
 ### Thread-owned services
 
-- *Proposed.* A thread borrows the workspace's services until told
+- A thread borrows the workspace's services until told
   otherwise. `eg thread serve THREAD [COMPONENT...]` gives the thread its
   own copy of a service: a port from the counter, each database the
   component's env names cloned by `CREATE DATABASE <db>_<thread> TEMPLATE
-  <db>` (seconds, on the workspace's Postgres), and the component's `run`
-  started in the thread's worktree in a window `<thread>-<component>`
-  with `PORT` and the URLs pointing at the clones. The row appears under
+  <db>_template` (seconds, on the workspace's Postgres), and the
+  component's `run` started in the thread's worktree in a window
+  `<thread>-<component>` with `PORT` and the URLs pointing at the clones.
+  `serve` runs `run` and not `setup`: migrations for the thread's own
+  schema changes are the agent's job, and `setup` with its dependency
+  fetch would make `serve` take minutes. The row appears under
   the thread. `eg thread close` stops owned services and drops the cloned
   databases. Nothing is owned that nobody asked for.
 - State: a thread's rollup includes its owned services: a service whose
@@ -74,7 +98,7 @@ requests.
 
 ### Tunnels
 
-- *Proposed.* On a laptop, `t` on a service row (or `eg tunnel
+- On a laptop, `t` on a service row (or `eg tunnel
   WORKSPACE/COMPONENT`, `eg tunnel THREAD`) opens `ssh -L` to the
   service's port on its host and shows the local port on the row. The
   tunnel lives while eg does, or until `t` again. Managed workspaces keep
@@ -83,11 +107,12 @@ requests.
 
 ### Export as a pull request
 
-- *Proposed.* `eg thread pr THREAD` pushes the thread's branch in each
+- `eg thread pr THREAD` pushes the thread's branch in each
   repository it changed and opens one draft pull request per repository
   with `gh`, titled after the thread, with the agent's last message as
-  the body for the person to edit. The PR URLs are stored on the thread
-  and shown on its row (`↗`). `egdir workspace export --thread` stays
+  the body for the person to edit, against the repository's default
+  branch. The PR URLs are stored on the thread and shown on its row
+  (`↗`). `egdir workspace export --thread` stays
   for the patch form.
 
 ### Moving the box's main
@@ -97,8 +122,19 @@ requests.
   `workspace new` with paths. The person decides which checkouts form a
   stack; eg does not guess. `main` stays as long as it has windows, and
   the box's hooks, `egdir`, and Fulla keep addressing it.
+- `adopt` leaves `main`'s windows alone. Agents already running there
+  stay until they end; new work on the stack starts as threads in the
+  new workspace. Moving a running agent into a session where every agent
+  is in a thread would recreate the exception phase 2 removed.
 - When `main` is empty of agents, its row is just a stopped workspace
   like any other, and `session` can leave the box's `[hosts]` entry.
+
+### Service rows
+
+- A running service is a row under its workspace or thread: name, port,
+  and a ready mark. Enter on it attaches to its window, which is its
+  log. `t` tunnels it. `workspace.up`, `workspace.down`, and
+  `workspace.snapshot` are palette and CLI actions with no key.
 
 ### Transcripts
 
