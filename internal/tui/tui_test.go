@@ -228,7 +228,7 @@ func TestPromptStartsAThreadWithADerivedName(t *testing.T) {
 func TestPromptOnMainAsksForTheProject(t *testing.T) {
 	m, f := testModel(proto.State{
 		Workspaces: []model.Workspace{{ID: "main", Name: "main", Kind: "main"}},
-		Agents: []proto.AgentView{{Agent: model.Agent{ID: "a1", WorkspaceID: "main", Name: "egdir", Dir: m0projects() + "/egdir/sub", Lifecycle: model.LifecycleLive}, Workspace: "main", Activity: model.ActivityIdle}},
+		Agents:     []proto.AgentView{{Agent: model.Agent{ID: "a1", WorkspaceID: "main", Name: "egdir", Dir: m0projects() + "/egdir/sub", Lifecycle: model.LifecycleLive}, Workspace: "main", Activity: model.ActivityIdle}},
 	})
 	m.lastFocused = "a1"
 	m.cursor = 0 // the environment heading: nothing targeted
