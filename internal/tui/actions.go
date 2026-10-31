@@ -76,6 +76,20 @@ func needsRows(m *Model) (bool, string) {
 	return true, ""
 }
 
+// needsWorkspace: a running workspace for a new window, under the cursor
+// or the only one there is.
+func needsWorkspace(m *Model) (bool, string) {
+	e, id := m.promptWorkspace()
+	ws := m.workspace(e, id)
+	if ws == nil {
+		return false, "no workspace selected"
+	}
+	if stopped(*ws) {
+		return false, ws.Name + " is stopped"
+	}
+	return true, ""
+}
+
 func (m *Model) actions() []Action {
 	return []Action{
 		{"nav.down", "Move down", always, func(m *Model) tea.Cmd { m.move(1); return nil }},
@@ -126,7 +140,7 @@ func (m *Model) actions() []Action {
 		{"agent.ack", "Acknowledge attention", needsTarget, func(m *Model) tea.Cmd {
 			return m.call(m.env(), "agent.ack", m.selectedRef(), nil, m.target().Name+" acknowledged")
 		}},
-		{"agent.launch", "New window in this workspace: an agent (claude, codex) or a shell", always, func(m *Model) tea.Cmd { return m.openPrompt(promptLaunch) }},
+		{"agent.launch", "New window in this workspace: an agent (claude, codex) or a shell", needsWorkspace, func(m *Model) tea.Cmd { return m.openPrompt(promptLaunch) }},
 		{"agent.resume", "Resume: reopen the window as it ran before (an agent continues its last session)", func(m *Model) (bool, string) {
 			a := m.selected()
 			if a == nil {
@@ -140,9 +154,51 @@ func (m *Model) actions() []Action {
 			a := m.selected()
 			return m.call(m.env(), "agent.launch", map[string]any{"workspace": a.WorkspaceID, "name": a.Name, "resume": true, "profile": a.Profile}, nil, a.Name+" resumed")
 		}},
-		{"workspace.create", "New project: directory + agent", always, func(m *Model) tea.Cmd { return m.openPrompt(promptNew) }},
-		{"window.close", "Close the window (asks first); a gone window's record is forgotten; on a thread's row, close the thread", func(m *Model) (bool, string) {
+		{"workspace.new", "New workspace: a name, its folder or a git URL, repositories to put in it", always, func(m *Model) tea.Cmd { return m.openPrompt(promptNew) }},
+		{"workspace.start", "Start the workspace: open its session at its folder again", func(m *Model) (bool, string) {
+			ws := m.selectedWorkspace()
+			if ws == nil {
+				return false, "no workspace selected"
+			}
+			if !stopped(*ws) {
+				return false, ws.Name + " is running"
+			}
+			return true, ""
+		}, (*Model).startWorkspace},
+		{"workspace.stop", "Stop the workspace (asks first): its session closes; the folder and its threads stay", func(m *Model) (bool, string) {
+			ws := m.selectedWorkspace()
+			if ws == nil {
+				return false, "no workspace selected"
+			}
+			if stopped(*ws) {
+				return false, ws.Name + " is stopped"
+			}
+			return true, ""
+		}, func(m *Model) tea.Cmd { return m.openPrompt(promptStopWorkspace) }},
+		{"workspace.rm", "Forget the workspace (asks first): its session closes and eg drops its record; the folder stays", func(m *Model) (bool, string) {
+			if m.selectedWorkspace() == nil {
+				return false, "no workspace selected"
+			}
+			return true, ""
+		}, func(m *Model) tea.Cmd { return m.openPrompt(promptRmWorkspace) }},
+		{"thread.resume", "Resume the thread: start its workspace if stopped and continue its agent's conversation", func(m *Model) (bool, string) {
+			th := m.selectedThread()
+			if th == nil {
+				return false, "no thread selected"
+			}
+			if m.target() != nil {
+				return false, th.Name + " has an agent window"
+			}
+			return true, ""
+		}, (*Model).resumeThread},
+		{"window.close", "Close the window (asks first); a gone window's record is forgotten; on a thread's row, close the thread; on a workspace's row, stop it", func(m *Model) (bool, string) {
 			if m.selectedThread() != nil {
+				return true, ""
+			}
+			if ws := m.selectedWorkspace(); ws != nil && m.selected() == nil {
+				if stopped(*ws) {
+					return false, ws.Name + " is stopped"
+				}
 				return true, ""
 			}
 			return needsAgent(m)
@@ -150,17 +206,15 @@ func (m *Model) actions() []Action {
 			if m.selectedThread() != nil {
 				return m.closeThread()
 			}
+			if m.selected() == nil && m.selectedWorkspace() != nil {
+				return m.openPrompt(promptStopWorkspace)
+			}
 			if a := m.selected(); a.Lifecycle == model.LifecycleGone || a.Lifecycle == model.LifecycleUnknown {
 				return m.call(m.env(), "agent.forget", m.selectedRef(), nil, a.Name+" forgotten")
 			}
 			return m.openPrompt(promptKill)
 		}},
-		{"window.shell", "New shell in this workspace", func(m *Model) (bool, string) {
-			if m.env() == nil {
-				return false, "no host"
-			}
-			return true, ""
-		}, (*Model).newShell},
+		{"window.shell", "New shell in this workspace", needsWorkspace, (*Model).newShell},
 		{"window.rename", "Rename the window", func(m *Model) (bool, string) {
 			if m.selected() == nil {
 				return false, "no window selected"
@@ -196,15 +250,28 @@ func (m *Model) actions() []Action {
 	}
 }
 
+// aliases maps action ids a [keys] table may still name to the actions the
+// TUI has now: workspace.create became workspace.new on 2026-10-31.
+var aliases = map[string]string{"workspace.create": "workspace.new"}
+
 // keysFor lists the keys bound to an action, for help and the palette.
 func (m *Model) keysFor(id string) string {
-	return strings.Join(m.cfg.Keys[id], " ")
+	ks := append([]string{}, m.cfg.Keys[id]...)
+	for from, to := range aliases {
+		if to == id {
+			ks = append(ks, m.cfg.Keys[from]...)
+		}
+	}
+	return strings.Join(ks, " ")
 }
 
 // bindings inverts the keymap: key -> action id.
 func bindings(keys map[string][]string) map[string]string {
 	out := map[string]string{}
 	for action, ks := range keys {
+		if to, ok := aliases[action]; ok {
+			action = to
+		}
 		for _, k := range ks {
 			out[k] = action
 		}

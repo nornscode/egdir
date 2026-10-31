@@ -37,15 +37,17 @@ var (
 	}
 )
 
-// Geometry. The prompt is the one line that is always there. The header
-// and footer come with the first row and leave with the last; an ask card
-// sits above the prompt while the selected agent has one open.
+// Geometry. The prompt and the footer are the two lines that are always
+// there: the footer names ? and q and carries a fresh flash, and nothing
+// else; every other key is learned from ?. The header comes with the first
+// row and leaves with the last; an ask card sits above the prompt while the
+// selected agent has one open.
 
 func (m *Model) flashing() bool { return m.flash != "" && time.Since(m.flashAt) < 6*time.Second }
 
 func (m *Model) showHeader() bool { return len(m.rows) > 0 }
 
-func (m *Model) showFooter() bool { return len(m.rows) > 0 || m.flashing() || m.mode != modeNav }
+func (m *Model) showFooter() bool { return true }
 
 func (m *Model) bodyTop() int {
 	if m.showHeader() {
@@ -148,14 +150,27 @@ func (m *Model) viewHeader() string {
 	return left + strings.Repeat(" ", gap) + right
 }
 
-// viewPrompt is the prompt line. Its prompt names where Enter sends: the
-// selected agent or thread, or nothing, which starts a thread.
+// viewPrompt is the prompt line. Its prompt says what Enter does when that
+// matters: the selected agent or thread the line goes to, the workspace a
+// thread starts in, or a bare > when nothing is selected.
 func (m *Model) viewPrompt() string {
 	p := "> "
-	if th := m.selectedThread(); th != nil {
+	switch {
+	case m.selectedThread() != nil:
+		th := m.selectedThread()
 		p = th.Name + " > "
-	} else if a := m.selected(); a != nil {
-		p = a.Name + " > "
+		if ws := m.selectedWorkspace(); ws != nil && stopped(*ws) {
+			p = th.Name + " (stopped) > "
+		}
+	case m.selected() != nil:
+		p = m.selected().Name + " > "
+	case m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].wsID != "":
+		if ws := m.selectedWorkspace(); ws != nil {
+			p = "new thread in " + ws.Name + " > "
+			if stopped(*ws) {
+				p = ws.Name + " (stopped) > "
+			}
+		}
 	}
 	m.line.Prompt = p
 	return ansi.Truncate(m.line.View(), m.width, "")
@@ -208,12 +223,7 @@ func (m *Model) viewList(w, h int) string {
 		case r.envHeader:
 			lines = append(lines, m.renderEnv(r.env, cw, i == m.cursor))
 		default:
-			line := ansi.Truncate(" "+r.header, cw, "…")
-			if i == m.cursor {
-				lines = append(lines, cursorSt.Render(line+strings.Repeat(" ", max(0, cw-ansi.StringWidth(line)))))
-			} else {
-				lines = append(lines, headerSt.Render(line))
-			}
+			lines = append(lines, m.renderWorkspace(r, cw, i == m.cursor))
 		}
 	}
 	for len(lines) < h {
@@ -227,8 +237,34 @@ func (m *Model) viewList(w, h int) string {
 	return strings.Join(lines, "\n")
 }
 
+// renderWorkspace is a workspace's heading: its name and its rolled-up
+// state, nothing else. A stopped workspace is dim.
+func (m *Model) renderWorkspace(r row, w int, selected bool) string {
+	name := " " + r.header
+	state := r.state
+	stateW := ansi.StringWidth(state)
+	nameW := max(4, w-stateW-2)
+	name = ansi.Truncate(name, nameW, "…")
+	plain := name + strings.Repeat(" ", max(1, w-ansi.StringWidth(name)-stateW)) + state
+	if selected {
+		return cursorSt.Render(ansi.Truncate(plain, w, "…"))
+	}
+	if r.dim {
+		return dim.Render(plain)
+	}
+	st := colors[r.act]
+	if strings.HasSuffix(state, "!") {
+		st = attnSt
+	}
+	if r.act == "" || r.act == model.ActivityUnknown {
+		st = dim
+	}
+	return headerSt.Render(name) + strings.Repeat(" ", max(1, w-ansi.StringWidth(name)-stateW)) + st.Render(state)
+}
+
 // renderThread is a thread's row: its name, rolled-up state, what it waits
-// on, and its age. A folded thread shows how many windows it holds.
+// on, and its age. A folded thread shows how many windows it holds. A thread
+// of a stopped workspace is dim, with no state to show.
 func (m *Model) renderThread(r row, w int, selected bool) string {
 	th := r.thread
 	st, glyph := colors[th.Activity], glyphs[th.Activity]
@@ -260,15 +296,21 @@ func (m *Model) renderThread(r row, w int, selected bool) string {
 	if r.header == "folded" {
 		name, what = "▸ "+name, fmt.Sprintf("%d windows", th.Agents)
 	}
+	if r.dim {
+		mark, glyph, what, st = " ", "·", "", dim
+	}
 	const ageW = 3
 	nameW := min(ansi.StringWidth(name), max(8, w-5-1-ageW-1-8))
 	name = ansi.Truncate(name, nameW, "…")
 	whatW := max(0, w-5-nameW-1-ageW-1)
 	whatCol := fmt.Sprintf("%-*s", whatW, ansi.Truncate(what, whatW, "…"))
 	ageCol := fmt.Sprintf("%*s", ageW, age)
+	plain := " " + mark + " " + glyph + " " + name + " " + whatCol + " " + ageCol
 	if selected {
-		plain := " " + mark + " " + glyph + " " + name + " " + whatCol + " " + ageCol
 		return cursorSt.Render(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
+	}
+	if r.dim {
+		return dim.Render(plain)
 	}
 	if mark == "!" {
 		mark = attnSt.Render(mark)
@@ -670,13 +712,17 @@ func (m *Model) viewWorkspace(e *env, wsID string, w, h int) string {
 	if ws == nil {
 		lines = append(lines, " (gone)")
 	} else {
-		lines = append(lines, bold.Render(" "+ws.Name)+dim.Render("  "+ws.Kind+" on "+e.Name), "")
+		state := "running"
+		if stopped(*ws) {
+			state = "stopped"
+		}
+		lines = append(lines, bold.Render(" "+ws.Name)+dim.Render("  "+ws.Kind+" on "+e.Name+"  "+state), "")
 		if ws.Kind == "managed" {
 			lines = append(lines, fmt.Sprintf(" state     %s", ws.State), fmt.Sprintf(" container %s", ws.Container))
 		} else {
 			lines = append(lines, " session   "+ws.Session)
 			if ws.Location != "" {
-				lines = append(lines, " projects  "+ws.Location)
+				lines = append(lines, " folder    "+ws.Location)
 			}
 		}
 		n, need, threads := 0, 0, 0
@@ -696,7 +742,11 @@ func (m *Model) viewWorkspace(e *env, wsID string, w, h int) string {
 		ex := e.state.Extras[wsID]
 		lines = append(lines, fmt.Sprintf(" threads   %d", threads), fmt.Sprintf(" windows   %d (%d need you)", n, need), fmt.Sprintf(" servers   %d", len(ex.Services)), fmt.Sprintf(" tunnels   %d", len(ex.Tunnels)))
 	}
-	lines = append(lines, "", dim.Render(" Enter or "+m.keysFor("host.toggle")+" folds or unfolds this workspace; a line at the prompt starts a thread here"))
+	hint := " Enter or " + m.keysFor("host.toggle") + " folds or unfolds this workspace; a line at the prompt starts a thread here"
+	if ws != nil && stopped(*ws) {
+		hint = " Enter starts this workspace again; Enter on one of its threads starts it and resumes that thread's agent"
+	}
+	lines = append(lines, "", dim.Render(hint))
 	return fit(lines, w, h)
 }
 
@@ -824,8 +874,11 @@ func (m *Model) viewHelp(h int) string {
 		b.WriteString(fmt.Sprintf(" %-16s %-60s %s\n", m.keysFor(id), ansi.Truncate(titles[id], 60, "…"), dim.Render(id)))
 	}
 	b.WriteString("\n" + bold.Render(" the prompt") + "\n")
-	b.WriteString(" " + m.keysFor("prompt.focus") + " focuses it; Enter sends the line to the selected agent or thread, or with nothing selected starts a thread named from its first three words\n")
-	b.WriteString(" esc clears the line, then returns to the list; : on an empty line opens the palette; up and down pick another target without leaving the line\n")
+	b.WriteString(" " + m.keysFor("prompt.focus") + " focuses it. What Enter does depends on the line and the selection:\n")
+	b.WriteString("   a folder (/… or ~/…) or a git URL (git@…, https://…, or ending in .git) makes a workspace named after it, on the selected row's host, else this machine\n")
+	b.WriteString("   text with an agent or a thread selected goes to that agent; with a workspace or one of its windows selected it starts a thread there, named from its first three words\n")
+	b.WriteString("   a line starting with : runs a command, the same ones the palette lists\n")
+	b.WriteString(" esc clears the line, then returns to the list; up and down pick another target without leaving the line, and up past the first row selects nothing\n")
 	b.WriteString("\n" + bold.Render(" the conversation") + "\n")
 	b.WriteString(" " + m.keysFor("panel.focus") + " moves the keys to the panel, " + m.keysFor("list.focus") + " brings them back; there j k ctrl+d ctrl+u G and g g scroll, and scrolling up stops the following until G\n")
 	b.WriteString(" a permission ask is answered with 1 2 3 or y n; any other ask with Enter, which attaches to the pane\n")
@@ -856,28 +909,19 @@ func (m *Model) viewFooter() string {
 	case modeHelp:
 		return dim.Render(" esc closes help")
 	}
-	if m.flashing() {
-		if strings.HasPrefix(m.flash, "error") {
-			return " " + errSt.Render(ansi.Truncate(m.flash, m.width-2, "…"))
-		}
-		return " " + ansi.Truncate(m.flash, m.width-2, "…")
-	}
+	// Two keys, always: every other key is learned from ?. A fresh flash
+	// follows them.
 	hint := func(id, label string) string {
 		return bold.Render(m.cfg.KeyFor(id)) + dim.Render(" "+label)
 	}
-	var parts []string
-	switch m.focus {
-	case focusPrompt:
-		what := "starts a thread"
-		if a := m.target(); a != nil {
-			what = "sends to " + a.Name
-		}
-		parts = []string{bold.Render("enter") + dim.Render(" "+what), bold.Render("esc") + dim.Render(" to the list"), bold.Render("↑↓") + dim.Render(" pick a target"), bold.Render(":") + dim.Render(" palette")}
-	case focusPanel:
-		parts = []string{hint("nav.down", "scroll"), hint("nav.bottom", "follow"), hint("list.focus", "to the list"), hint("agent.focus", "attach"), hint("prompt.focus", "type")}
-	default:
-		parts = []string{hint("nav.down", "move"), hint("agent.enter", "open"), hint("agent.focus", "attach"), hint("agent.next_attention", "next!"), hint("prompt.focus", "type"),
-			hint("panel.focus", "read"), hint("agent.interrupt", "interrupt"), hint("palette.open", "palette"), hint("help.toggle", "help"), hint("app.quit", "quit")}
+	keys := " " + hint("help.toggle", "help") + "  " + hint("app.quit", "quit")
+	if !m.flashing() {
+		return keys
 	}
-	return ansi.Truncate(" "+strings.Join(parts, "  "), m.width, "…")
+	room := m.width - ansi.StringWidth(keys) - 3
+	flash := ansi.Truncate(m.flash, max(0, room), "…")
+	if strings.HasPrefix(m.flash, "error") {
+		flash = errSt.Render(flash)
+	}
+	return keys + "   " + flash
 }
