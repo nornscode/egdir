@@ -78,10 +78,26 @@ Two changes, planned together because they share the contract:
   file grows. Nothing is sampled; the file is tailed when it changes
   (poll every second on the host, with the container cadence inside a
   container).
-- **Typing.** A line typed in the TUI goes to the pane through
-  `agent.send`, exactly as `eg send` does. There is no local echo to
-  fake: the user line appears when Claude writes it to the transcript.
-  Permission asks are answered the same way, `y` or the option number.
+- **Typing is a local line, never blind.** The TUI's prompt is its own
+  input: you see what you type, and Enter sends the line to the pane
+  through `agent.send`, exactly as `eg send` does. The line then
+  appears in the conversation when Claude writes it to the transcript.
+  A line starting with `/` is sent as typed; slash commands work
+  without their menu, which was only autocomplete.
+- **What the transcript does not hold.** Claude's input box, its menus,
+  the permission dialog, and `AskUserQuestion`'s options are drawn on
+  screen only. Hooks cover the one that matters: `PermissionRequest`
+  carries `tool_name` and `tool_input`, and `Notification` carries the
+  message of any other ask. So:
+  - A permission ask renders as a card from the hook payload: the tool,
+    its argument (the command, the file), and the answers. The digit
+    keys and `y`/`n` send the answer to the pane, as today.
+  - Any other ask (a question with options, an elicitation dialog, a
+    menu) renders as a line with the hook's message and the words
+    "enter to answer in the pane". Enter attaches to the real pane,
+    `prefix g` comes back, and the card clears on the next hook.
+  - The pane is never guessed at. If eg cannot describe what Claude is
+    showing, it says so and offers the pane, one key away.
 - **Shells** have no transcript. A shell row is its name, cwd, and
   current command. Enter attaches.
 - **The pane mirror goes.** `StreamScreen`, `CapturePanes`, `watch.go`'s
@@ -126,6 +142,9 @@ Files: `internal/model/model.go`, `internal/store/store.go`,
   was, `PutThread`, `Threads`, `DeleteThread`.
 - `proto`: `ThreadView{model.Thread; Workspace, Activity, Attention,
   Agents int, Waiting string}`; `State.Threads`; `AgentView.ThreadID`;
+  `Ask{Kind (permission|question|other), Tool, Input, Message string}`
+  on `AgentView` and `ThreadView`, set while the last observation is a
+  waiting one; `ReportParams.Tool` and `ReportParams.ToolInput`;
   events `thread.changed`, `thread.removed` (`Event.Thread`), and
   `transcript` (`Event.Entries []Entry`, `Event.Agent`); `Entry`;
   params `ThreadNewParams{Workspace, Name, Projects, Components,
@@ -144,7 +163,9 @@ pass. Done when merged to main.
 Files: `internal/supervisor/threads.go` (replace the stubs),
 `discover.go`, `service.go` (`State`, `view`), `ops.go` (`Launch` sets
 `EGDIR_THREAD` and `ThreadID`), `box/egdir-notify` and
-`internal/hook/egdir-notify` (carry `EGDIR_THREAD` into the report).
+`internal/hook/egdir-notify` (carry `EGDIR_THREAD`, and on
+`PermissionRequest` the hook's `tool_name` and `tool_input`, into the
+report; the state file keeps them too).
 Not `cmd/eg`, not `internal/tui`, not `transcript.go`.
 
 - `ThreadNew`: validate; resolve the workspace; `git worktree add
@@ -160,7 +181,10 @@ Not `cmd/eg`, not `internal/tui`, not `transcript.go`.
   `Dir` is inside an open thread's `Dir`, clear it otherwise. On start,
   reconcile the table against the threads root.
 - `State()` returns `Threads` with the rollup; `view(a)` fills
-  `ThreadID`; `Waiting` is the waiting agent's `Observation.Message`.
+  `ThreadID` and `Ask` from the agent's last waiting observation (the
+  `Report` keeps tool and input beside the message); `Waiting` is the
+  waiting agent's `Observation.Message`. A non-waiting report clears
+  `Ask`.
 
 Tests: integration tests on the private tmux server with a real git
 repo in `t.TempDir()`: new thread makes worktree and window; a
@@ -199,7 +223,11 @@ D stops using it.
   `ctrl+u`/`G` scroll it when it has focus, with user lines, assistant
   text wrapped to the panel, tool calls dimmed on one line, an open
   `ask` highlighted in the attention colour. The prompt at the bottom
-  sends with `agent.send`.
+  is a local input line; Enter sends it with `agent.send`.
+- An open `Ask` renders above the prompt: a permission card with the
+  tool, its argument, and the answers, answered with the digits or
+  `y`/`n` (sent to the pane); any other ask as one line with its
+  message and "enter to answer in the pane", where Enter attaches.
 - Prompt semantics as decided: thread.new with a derived name, or
   agent.send, or `:` for the palette.
 - `n`, Enter, `f` as decided. `x` on a thread closes it after a confirm
@@ -212,7 +240,8 @@ D stops using it.
 Tests: `tui_test.go` pattern on a fake `proto.State`: empty state
 renders only the prompt; one thread renders the group; prompt text
 yields `thread.new`; a selected agent yields `agent.send`; conversation
-scroll bounds; `n` order. Done when a fresh `eg` is a prompt, a sentence
+scroll bounds; `n` order; a permission `Ask` renders the tool and `1`
+sends it; a question `Ask` makes Enter attach. Done when a fresh `eg` is a prompt, a sentence
 opens a thread, its reply appears in the panel as Claude writes it, and
 the panel scrolls.
 
