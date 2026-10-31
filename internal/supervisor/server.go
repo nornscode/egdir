@@ -333,6 +333,9 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 	s := d.svc
 	switch req.Method {
 	case "daemon.stop":
+		if os.Getenv("INVOCATION_ID") != "" {
+			return nil, &proto.Error{Code: proto.ErrBadRequest, Message: "this supervisor is a systemd service; systemctl --user stop eg-daemon"}
+		}
 		s.Stop()
 		return map[string]bool{"ok": true}, nil
 	case "ping":

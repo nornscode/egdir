@@ -35,7 +35,8 @@ supervisor as the `eg-daemon` systemd user service, restarted on every apply
 (it is disposable; agents live in tmux). Elsewhere the supervisor starts on
 demand from any `eg` command, does only the cheap work (tmux and hook
 files) while nobody is connected, and exits by itself after `idle_exit`
-(15 minutes) without a client; `eg stop` ends it now, and `eg daemon` runs
+(15 minutes) without a client; `eg stop` ends this machine's now (a box's
+is a systemd service, which refuses it), and `eg daemon` runs
 one in the foreground. Two starts race to one lock file; the loser exits. The socket is
 owner-only under `~/.local/state/egdir/`.
 

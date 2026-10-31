@@ -23,7 +23,7 @@
 //	                        report a lifecycle event (what egdir-notify does)
 //	eg config               print the effective configuration
 //	eg hooks                install the Claude Code hook here (what egdir apply does on a box)
-//	eg stop                 stop the supervisor this command talks to
+//	eg stop                 stop the on-demand supervisor on this machine
 package main
 
 import (
@@ -104,6 +104,8 @@ func run(args []string) error {
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil
+	case "stop":
+		return cmdStop(cfg)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -162,17 +164,29 @@ func run(args []string) error {
 		return cmdEvent(ctx, c, args)
 	case "reconcile":
 		return c.Call(ctx, "reconcile", nil, nil)
-	case "stop":
-		// The daemon may close the connection before its reply gets out; that is the stop working.
-		if err := c.Call(ctx, "daemon.stop", nil, nil); err != nil && !strings.Contains(err.Error(), "closed the connection") {
-			return err
-		}
-		// Wait for it to let go of the socket, so the next command's daemon is not turned away by the lock.
-		client.WaitGone(socketOf(cfg), 5*time.Second)
-		fmt.Println("supervisor stopped; the next eg command starts a fresh one")
-		return nil
 	}
 	return fmt.Errorf("unknown command %q; eg help", cmd)
+}
+
+// cmdStop stops the on-demand supervisor on this machine, whatever $EG_ENV
+// says: a box's daemon is a service, and its service manager stops it.
+func cmdStop(cfg config.Config) error {
+	c, err := client.Dial(cfg.Paths.Socket)
+	if err != nil {
+		fmt.Println("no supervisor running on this machine")
+		return nil
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	// The daemon may close the connection before its reply gets out; that is the stop working.
+	if err := c.Call(ctx, "daemon.stop", nil, nil); err != nil && !strings.Contains(err.Error(), "closed the connection") {
+		return err
+	}
+	// Wait for it to let go of the socket, so the next command's daemon is not turned away by the lock.
+	client.WaitGone(cfg.Paths.Socket, 5*time.Second)
+	fmt.Println("supervisor stopped; the next eg command starts a fresh one")
+	return nil
 }
 
 // cliEnv is the environment CLI commands talk to: $EG_ENV by name, else the
@@ -221,14 +235,6 @@ func connectEnv(cfg config.Config, e config.NamedEnvironment) (*client.Client, e
 	}
 	exe, _ := os.Executable()
 	return client.Connect(cfg.Paths.Socket, exe, cfg.Paths.Log)
-}
-
-// socketOf is the socket the CLI's environment is reached on.
-func socketOf(cfg config.Config) string {
-	if t := boxOf(cliEnv(cfg)); t != nil {
-		return t.Socket()
-	}
-	return cfg.Paths.Socket
 }
 
 func runDaemon(cfg config.Config) error {
@@ -630,7 +636,7 @@ const usage = `eg: egdir's agent harness
   eg event WINDOW EVENT [--state S] [--message M] [--workspace W]
   eg config               the effective configuration
   eg hooks                install the Claude Code hook on this machine, so local sessions report state
-  eg stop                 stop the supervisor (an on-demand one also leaves by itself after idle_exit)
+  eg stop                 stop this machine's on-demand supervisor (it also leaves by itself after idle_exit)
 
 AGENT is an id, workspace/name, or a window name. Config: ~/.config/egdir/eg.toml ($EG_CONFIG).
 From a laptop, set [remote] host (or $EG_HOST) to the box: the supervisor runs there and
