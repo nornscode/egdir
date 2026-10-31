@@ -1899,6 +1899,9 @@ func (m *Model) tileHeading(a *proto.AgentView, w int) string {
 		glyph, state, st = "⇄", fmt.Sprintf(":%d", a.Serving[0]), headerSt
 	case a.Activity == model.ActivityUnknown:
 		state = a.Command
+		if a.Profile != "" {
+			state = a.Profile // "claude", not the version its binary is named after
+		}
 		if state == "" {
 			state = "running"
 		}

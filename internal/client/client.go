@@ -49,7 +49,14 @@ func Dial(socket string) (*Client, error) {
 func Connect(socket, exe string, logPath string) (*Client, error) {
 	c, err := Dial(socket)
 	if err == nil {
-		return c, nil
+		if replaced := c.replaceIfStale(exe); !replaced {
+			return c, nil
+		}
+		// The old daemon is leaving; start a fresh one below.
+		time.Sleep(400 * time.Millisecond)
+		if c2, err := Dial(socket); err == nil {
+			return c2, nil
+		}
 	}
 	cmd := exec.Command(exe, "daemon")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -82,6 +89,31 @@ func Connect(socket, exe string, logPath string) (*Client, error) {
 }
 
 func (c *Client) Close() error { return c.conn.Close() }
+
+// replaceIfStale asks an on-demand daemon built from another binary than
+// exe to stop, so the caller can start one that matches. A daemon run as a
+// service is left to its service manager. Reports whether it asked.
+func (c *Client) replaceIfStale(exe string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var info struct {
+		Build   string `json:"build"`
+		Service bool   `json:"service"`
+	}
+	if err := c.Call(ctx, "ping", nil, &info); err != nil || info.Service || info.Build == "" {
+		return false
+	}
+	st, err := os.Stat(exe)
+	if err != nil {
+		return false
+	}
+	if info.Build == fmt.Sprintf("%s@%d", exe, st.ModTime().Unix()) {
+		return false
+	}
+	_ = c.Call(ctx, "daemon.stop", nil, nil)
+	c.Close()
+	return true
+}
 
 // Done is closed when the connection drops; Err says why.
 func (c *Client) Done() <-chan struct{} { return c.closed }

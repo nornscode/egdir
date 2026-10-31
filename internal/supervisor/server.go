@@ -18,6 +18,20 @@ import (
 	"github.com/nornscode/egdir/internal/proto"
 )
 
+// Build identifies this binary: its path and modification time, so a client
+// can tell whether the daemon it reached is the same build as itself.
+func Build() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	st, err := os.Stat(exe)
+	if err != nil {
+		return exe
+	}
+	return fmt.Sprintf("%s@%d", exe, st.ModTime().Unix())
+}
+
 // Daemon runs one supervisor behind a Unix socket. A lock file makes two
 // starts resolve to one daemon: the loser exits, the winner removes any stale
 // socket left by a crash. The socket is owner-only.
@@ -308,7 +322,7 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 		s.Stop()
 		return map[string]bool{"ok": true}, nil
 	case "ping":
-		return map[string]any{"pid": os.Getpid(), "host": s.host, "seq": s.hub.Seq()}, nil
+		return map[string]any{"pid": os.Getpid(), "host": s.host, "seq": s.hub.Seq(), "build": Build(), "service": os.Getenv("INVOCATION_ID") != ""}, nil
 	case "state":
 		return s.State(), nil
 	case "agent.get":
