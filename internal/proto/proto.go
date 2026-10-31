@@ -319,6 +319,16 @@ type ThreadResumeParams struct {
 	ThreadRef
 }
 
+// ThreadPRParams exports a thread as pull requests: in each repository whose
+// worktree has commits the default branch lacks, the thread's branch is
+// pushed and one draft pull request opened with gh against that default
+// branch, titled after the thread, with the agent's last message as the
+// body for the person to edit (the thread name when there is none). The
+// result is the thread with its PRs filled in. See docs/services.md.
+type ThreadPRParams struct {
+	ThreadRef
+}
+
 // TranscriptParams asks for the last Limit entries of an agent's conversation.
 type TranscriptParams struct {
 	AgentRef

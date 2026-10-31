@@ -71,12 +71,30 @@ type Thread struct {
 	Dir         string    `json:"dir"` // <threads root>/<name>; worktrees are its children
 	Components  []string  `json:"components,omitempty"`
 	Session     string    `json:"session,omitempty"` // the agent's last Claude session id, so the thread can be resumed after its windows are gone
+	PRs         []PR      `json:"prs,omitempty"`     // pull requests thread.pr opened from the branch, one per repository; the row shows ↗
 	CreatedAt   time.Time `json:"created_at"`
 	ClosedAt    time.Time `json:"closed_at,omitempty"`
 }
 
 // Open says whether the thread still has its worktrees and windows.
 func (t Thread) Open() bool { return t.ClosedAt.IsZero() }
+
+// PR is one pull request a thread opened: its branch in one repository
+// against that repository's default branch. See docs/services.md.
+type PR struct {
+	Component string `json:"component"`
+	URL       string `json:"url"`
+}
+
+// PRFor is the thread's pull request in a component, or "" when none.
+func (t Thread) PRFor(component string) string {
+	for _, pr := range t.PRs {
+		if pr.Component == component {
+			return pr.URL
+		}
+	}
+	return ""
+}
 
 // Workspace is a place agents live. On a host it is a folder holding a stack
 // of repositories and a tmux session of the same name; a managed one is a
