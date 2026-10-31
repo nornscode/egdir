@@ -18,9 +18,10 @@ import (
 	"github.com/nornscode/egdir/internal/proto"
 )
 
-// Build identifies this binary: its path and modification time, so a client
-// can tell whether the daemon it reached is the same build as itself.
-func Build() string {
+// build identifies the binary this process started from: its path and the
+// modification time it had then, so a client can tell whether the daemon it
+// reached is the same build as itself even after the file was rebuilt.
+var build = func() string {
 	exe, err := os.Executable()
 	if err != nil {
 		return ""
@@ -30,7 +31,10 @@ func Build() string {
 		return exe
 	}
 	return fmt.Sprintf("%s@%d", exe, st.ModTime().Unix())
-}
+}()
+
+// Build is what this process reports as its build.
+func Build() string { return build }
 
 // Daemon runs one supervisor behind a Unix socket. A lock file makes two
 // starts resolve to one daemon: the loser exits, the winner removes any stale
