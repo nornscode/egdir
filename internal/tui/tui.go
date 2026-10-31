@@ -1628,8 +1628,9 @@ func (m *Model) renderAgent(a *proto.AgentView, w int, selected bool) string {
 	if a.Inferred && a.Lifecycle == model.LifecycleLive && a.Activity != model.ActivityUnknown {
 		state += "~"
 	}
+	// Age is how old the agent's own last report is; an inference has no age worth a column.
 	age := ""
-	if !a.Observation.At.IsZero() {
+	if !a.Observation.At.IsZero() && a.Observation.Source == model.SourceHook {
 		age = model.FormatAge(time.Since(a.Observation.At))
 	}
 	mark := " "
@@ -1641,6 +1642,18 @@ func (m *Model) renderAgent(a *proto.AgentView, w int, selected bool) string {
 	}
 	if a.Lifecycle == model.LifecycleLive && len(a.Serving) > 0 && (a.Activity == model.ActivityUnknown || a.Observation.Source != model.SourceHook) {
 		state, glyph, st = fmt.Sprintf(":%d", a.Serving[0]), "⇄", headerSt // a server: what it listens on
+	} else if a.Lifecycle == model.LifecycleLive && a.Activity == model.ActivityUnknown {
+		// Nothing reported: say nothing, not "unknown". What runs is the only fact, when it adds one.
+		state, glyph, st = "", "·", dim
+		switch {
+		case a.Profile != "" && !strings.HasPrefix(a.Name, a.Profile):
+			state = a.Profile
+		case a.Profile == "" && a.Command != "" && a.Command != a.Name && !strings.HasPrefix(a.Name, a.Command):
+			state = ansi.Truncate(a.Command, 8, "…")
+		}
+	}
+	if a.Lifecycle == model.LifecycleShell {
+		state = ""
 	}
 	// Columns: " ! g name… state age" with the name taking what is left.
 	const stateW, ageW = 8, 3

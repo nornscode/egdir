@@ -6,6 +6,7 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nornscode/egdir/internal/config"
 	"github.com/nornscode/egdir/internal/model"
@@ -352,5 +353,23 @@ func TestBoardKinds(t *testing.T) {
 	}
 	if kindRank("claude") >= kindRank("servers") || kindRank("servers") >= kindRank("shells") || kindRank("aider") != 2 {
 		t.Fatal("kind order")
+	}
+}
+
+func TestRowsSayNothingWithoutEvidence(t *testing.T) {
+	m := newModel()
+	a := &proto.AgentView{Agent: model.Agent{ID: "x", Name: "claude", Command: "2.1.314", Profile: "claude", Lifecycle: model.LifecycleLive,
+		Observation: model.Observation{Activity: model.ActivityUnknown, Source: model.SourceTmux, At: time.Now()}}, Activity: model.ActivityUnknown, Inferred: true}
+	row := ansi.Strip(m.renderAgent(a, 40, false))
+	if contains(row, "unknown") || contains(row, "2.1.314") || contains(row, "0s") {
+		t.Fatalf("row should be quiet: %q", row)
+	}
+	a.Name, a.Profile = "2.1.314", "claude"
+	if row := ansi.Strip(m.renderAgent(a, 40, false)); !contains(row, "claude") {
+		t.Fatalf("a window named after the version should show the agent: %q", row)
+	}
+	sh := &proto.AgentView{Agent: model.Agent{ID: "s", Name: "shell", Command: "bash", Lifecycle: model.LifecycleShell}, Activity: model.ActivityUnknown}
+	if row := ansi.Strip(m.renderAgent(sh, 40, false)); contains(row, "shell  ") && contains(row, "unknown") {
+		t.Fatalf("shell row: %q", row)
 	}
 }
