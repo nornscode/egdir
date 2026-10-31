@@ -350,11 +350,31 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 		}
 		return s.Launch(ctx, p)
 	case "workspace.create":
-		p, perr := decode[proto.CreateWorkspaceParams](req.Params)
+		return nil, &proto.Error{Code: proto.ErrBadRequest, Message: "workspace.create is now workspace.new: a folder of repositories with a tmux session, and no agent"}
+	case "workspace.new":
+		p, perr := decode[proto.WorkspaceNewParams](req.Params)
 		if perr != nil {
 			return nil, perr
 		}
-		return s.CreateWorkspace(ctx, p)
+		return s.NewWorkspace(ctx, p)
+	case "workspace.start":
+		p, perr := decode[proto.WorkspaceRef](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.StartWorkspace(ctx, p)
+	case "workspace.stop":
+		p, perr := decode[proto.WorkspaceRef](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.StopWorkspace(ctx, p)
+	case "workspace.rm":
+		p, perr := decode[proto.WorkspaceRef](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.RemoveWorkspace(ctx, p)
 	case "event.report":
 		p, perr := decode[proto.ReportParams](req.Params)
 		if perr != nil {
@@ -373,6 +393,12 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 			return nil, perr
 		}
 		return s.ThreadClose(ctx, p)
+	case "thread.resume":
+		p, perr := decode[proto.ThreadResumeParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.ThreadResume(ctx, p)
 	case "thread.list":
 		return s.Threads(ctx)
 	case "transcript.read":

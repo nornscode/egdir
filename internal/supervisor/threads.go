@@ -2,10 +2,12 @@ package supervisor
 
 // Threads: one piece of work inside a workspace, with a worktree per
 // component on one branch, an agent, and a window group. The plan is in
-// docs/threads.md. The directory is the fact: a thread is open while
-// <threads root>/<name> exists, a window belongs to the thread whose
-// directory holds its cwd, and the row, the state file, and the agents'
-// thread ids follow the directory on every reconcile.
+// docs/threads.md and docs/hosts-and-workspaces.md. The directory is the
+// fact: a thread is open while <threads root>/<name> exists, a window
+// belongs to the thread whose directory holds its cwd, and the row, the
+// state file, and the agents' thread ids follow the directory on every
+// reconcile. The threads root is <workspace folder>/threads, except on main,
+// where it is [paths] threads.
 
 import (
 	"context"
@@ -92,7 +94,7 @@ func (s *Service) ThreadNew(ctx context.Context, p proto.ThreadNewParams) (proto
 	}
 
 	if w.Kind != "managed" {
-		if err := os.MkdirAll(s.cfg.Paths.Threads, 0o755); err != nil {
+		if err := os.MkdirAll(s.threadsRoot(w), 0o755); err != nil {
 			return proto.ThreadView{}, &proto.Error{Code: proto.ErrInternal, Message: err.Error()}
 		}
 	}
@@ -137,6 +139,12 @@ func (s *Service) ThreadNew(ctx context.Context, p proto.ThreadNewParams) (proto
 			return proto.ThreadView{}, &proto.Error{Code: proto.ErrInternal, Message: fmt.Sprintf("worktree for %s: %v", c.name, err)}
 		}
 		made = append(made, c)
+	}
+	// Memory follows the repository: the worktree's agent starts with what the checkout's knows.
+	for _, c := range comps {
+		if err := s.linkClaudeState(ctx, w, c.checkout, pathpkg.Join(dir, c.name)); err != nil {
+			s.log.Printf("thread %s: claude state of %s: %v", p.Name, c.name, err)
+		}
 	}
 
 	var extra []string
@@ -233,6 +241,53 @@ func (s *Service) ThreadClose(ctx context.Context, p proto.ThreadCloseParams) (p
 			s.save(ctx, a)
 		}
 	}
+	return s.threadView(t), nil
+}
+
+// ThreadResume brings a thread's agent back: the workspace's session is
+// opened if it is stopped, and the agent window runs the profile's
+// resume_session argv with the session the thread remembers, or its plain
+// resume argv when it remembers none. The window keeps the profile it ran
+// before.
+func (s *Service) ThreadResume(ctx context.Context, p proto.ThreadResumeParams) (proto.ThreadView, *proto.Error) {
+	s.mu.Lock()
+	t, perr := s.resolveThread(p.Thread)
+	if perr != nil {
+		s.mu.Unlock()
+		return proto.ThreadView{}, perr
+	}
+	if !t.Open() {
+		s.mu.Unlock()
+		return proto.ThreadView{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("thread %s is closed; `eg thread new %s` reopens it", t.Name, t.Name)}
+	}
+	w := s.workspaces[t.WorkspaceID]
+	if w == nil {
+		s.mu.Unlock()
+		return proto.ThreadView{}, &proto.Error{Code: proto.ErrNotFound, Message: "workspace of thread " + t.Name + " is gone"}
+	}
+	if len(t.Components) == 0 {
+		s.mu.Unlock()
+		return proto.ThreadView{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("thread %s has no components to run in", t.Name)}
+	}
+	id, wsID, name, dir, session := t.ID, w.ID, t.Name, pathpkg.Join(t.Dir, t.Components[0]), t.Session
+	stopped := w.Kind == "host" && !w.Running
+	s.mu.Unlock()
+	if stopped {
+		if _, perr := s.StartWorkspace(ctx, proto.WorkspaceRef{Workspace: wsID}); perr != nil {
+			return proto.ThreadView{}, perr
+		}
+	}
+	_, perr = s.Launch(ctx, proto.LaunchParams{Workspace: wsID, Name: name, Dir: dir, Resume: true, Session: session, Env: map[string]string{"EGDIR_THREAD": id}})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t = s.threads[id]
+	if t == nil {
+		return proto.ThreadView{}, &proto.Error{Code: proto.ErrInternal, Message: "thread vanished while resuming"}
+	}
+	if perr != nil {
+		return s.threadView(t), perr
+	}
+	s.hub.Publish(proto.Event{Type: "thread.changed", At: s.now(), Thread: ptr(s.threadView(t))})
 	return s.threadView(t), nil
 }
 
@@ -392,24 +447,39 @@ func (s *Service) assignThreads(ctx context.Context, w *model.Workspace) {
 	}
 }
 
-// components resolves the checkouts a thread takes worktrees of. On main
-// they are projects under [paths] projects, named by the caller. In a
-// managed workspace they are the recipe's components from the workspace
-// record, all of them unless some are named.
+// components resolves the checkouts a thread takes worktrees of. On a host
+// they are the repositories in the workspace folder, all of them unless some
+// are named; on main, whose folder is all of [paths] projects, they must be
+// named. In a managed workspace they are the recipe's components from the
+// workspace record, all of them unless some are named.
 func (s *Service) components(w *model.Workspace, projects, named []string) ([]component, *proto.Error) {
 	var out []component
 	switch w.Kind {
-	case "main":
-		if len(projects) == 0 {
-			return nil, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("a thread on %s needs a project: -p NAME, a checkout under %s", w.Name, s.cfg.Paths.Projects)}
+	case "host":
+		names := projects
+		if len(names) == 0 {
+			names = named
 		}
-		for _, name := range projects {
-			if name == "" || strings.ContainsAny(name, "/ ") || strings.HasPrefix(name, ".") {
-				return nil, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("%q is not a project name", name)}
+		if len(names) == 0 {
+			if w.ID == "main" {
+				return nil, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("a thread on %s needs a repository: -r NAME, a checkout under %s", w.Name, w.Location)}
 			}
-			dir := filepath.Join(s.cfg.Paths.Projects, name)
-			if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
-				return nil, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("%s is not a git checkout; `eg new %s [git-url]` makes one", dir, name)}
+			all, err := repositoriesIn(w.Location)
+			if err != nil {
+				return nil, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("cannot read the folder of %s: %v", w.Name, err)}
+			}
+			if len(all) == 0 {
+				return nil, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("%s has no repositories in %s; clone or link a checkout into the folder first", w.Name, w.Location)}
+			}
+			names = all
+		}
+		for _, name := range names {
+			if name == "" || strings.ContainsAny(name, "/ ") || strings.HasPrefix(name, ".") {
+				return nil, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("%q is not a repository name", name)}
+			}
+			dir := filepath.Join(w.Location, name)
+			if !isRepository(dir) {
+				return nil, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("%s is not a git checkout", dir)}
 			}
 			out = append(out, component{name: name, checkout: dir})
 		}
@@ -439,25 +509,56 @@ func (s *Service) components(w *model.Workspace, projects, named []string) ([]co
 			out = append(out, component{name: name, checkout: pathpkg.Join("/workspace", path)})
 		}
 	default:
-		return nil, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("threads live in %s or in a managed workspace, not in session %s", s.cfg.Tmux.MainSession, w.Name)}
+		return nil, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("workspace %s has no kind threads can live in (%q)", w.Name, w.Kind)}
 	}
 	return out, nil
 }
 
-// threadsRoot is where a workspace's thread directories live: [paths]
-// threads on main, resolved to its real path so it compares with what tmux
-// reports as a pane's cwd; the threads directory beside the component
-// checkouts in a managed container. Nothing is created: the first thread
-// makes the root, and until then there is nothing to read.
+// repositoriesIn lists the direct children of a workspace folder that are
+// git repositories: a directory, or a symlink to one, holding .git. The
+// threads directory and dotfiles are not repositories.
+func repositoriesIn(folder string) ([]string, error) {
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") || e.Name() == "threads" {
+			continue
+		}
+		if isRepository(filepath.Join(folder, e.Name())) {
+			out = append(out, e.Name())
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// isRepository says whether dir (or what it links to) is a git checkout.
+func isRepository(dir string) bool {
+	st, err := os.Stat(dir)
+	if err != nil || !st.IsDir() {
+		return false
+	}
+	_, err = os.Stat(filepath.Join(dir, ".git"))
+	return err == nil
+}
+
+// threadsRoot is where a workspace's thread directories live: the threads
+// directory beside the repositories in the workspace folder, or beside the
+// component checkouts in a managed container; on main, [paths] threads.
+// Host paths are resolved to their real form so they compare with what tmux
+// reports as a pane's cwd. Nothing is created: the first thread makes the
+// root, and until then there is nothing to read.
 func (s *Service) threadsRoot(w *model.Workspace) string {
-	if w.Kind == "managed" {
+	switch {
+	case w.Kind == "managed":
 		return managedThreadsRoot
+	case w.ID == "main":
+		return realPath(s.cfg.Paths.Threads)
 	}
-	root := s.cfg.Paths.Threads
-	if real, err := filepath.EvalSymlinks(root); err == nil {
-		root = real
-	}
-	return root
+	return filepath.Join(realPath(w.Location), "threads")
 }
 
 // gitIn runs a git command in a checkout of the workspace: on this machine,

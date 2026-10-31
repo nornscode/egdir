@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -26,16 +25,20 @@ func (s *Service) Report(ctx context.Context, p proto.ReportParams) *proto.Error
 	if p.At.IsZero() {
 		p.At = s.now()
 	}
-	if p.TmuxSocket != "" && (p.Workspace == "" || p.Workspace == "main") && p.TmuxSocket != s.socketPath(ctx) {
-		// A pane on some other tmux server (a test server, another user's) is not one of main's windows,
-		// however its window happens to be named.
-		return nil
+	sock := ""
+	if p.TmuxSocket != "" {
+		sock = s.socketPath(ctx)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	w, perr := s.workspace(p.Workspace)
 	if perr != nil {
 		return perr
+	}
+	if w.Kind == "host" && p.TmuxSocket != "" && p.TmuxSocket != sock {
+		// A pane on some other tmux server (a test server, another user's) is not one of this
+		// host's windows, however its session and window happen to be named.
+		return nil
 	}
 	var a *model.Agent
 	for _, c := range s.agents {
@@ -84,6 +87,11 @@ func (s *Service) Report(ctx context.Context, p proto.ReportParams) *proto.Error
 	}
 	if changed {
 		s.save(ctx, a)
+	}
+	if t := s.threads[a.ThreadID]; t != nil && p.SessionID != "" && t.Session != p.SessionID {
+		// The thread remembers its conversation, so it can be resumed after the window is gone.
+		t.Session = p.SessionID
+		s.putThread(ctx, t)
 	}
 	if s.forward != nil && w.Kind == "managed" && activity == model.ActivityWaiting {
 		// The hook inside the container could not tell Fulla; we can. Off the request path.
@@ -407,6 +415,10 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 		s.mu.Unlock()
 		return proto.AgentView{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("%s is already running; focus it, or pick another name", p.Name)}
 	}
+	if w.Kind == "host" && !w.Running {
+		s.mu.Unlock()
+		return proto.AgentView{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("workspace %s is stopped; `eg workspace start %s` opens its session", w.Name, w.Name)}
+	}
 	dir := p.Dir
 	if dir == "" && existing != nil {
 		dir = existing.Dir
@@ -414,14 +426,14 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 	if dir == "" {
 		dir = filepath.Join(w.Location, p.Name)
 	}
-	if w.Kind == "session" && p.Dir == "" && (existing == nil || existing.Dir == "") {
-		s.mu.Unlock()
-		return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("session %s has no project directory; give one with -d", w.Name)}
-	}
-	if w.Kind == "main" || w.Kind == "session" {
+	if w.Kind == "host" {
 		if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-			s.mu.Unlock()
-			return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("%s is not a directory; `eg new %s [git-url]` creates a project", dir, p.Name)}
+			if p.Dir != "" || w.ID == "main" || (existing != nil && existing.Dir != "") {
+				s.mu.Unlock()
+				return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("%s is not a directory; -d names one", dir)}
+			}
+			// No repository of that name: the window opens at the workspace folder.
+			dir = w.Location
 		}
 	} else if dir != "" {
 		// tmux falls back to the home directory when -c names nothing; say so instead.
@@ -432,11 +444,15 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 	}
 	argv := append([]string{}, profile.Command...)
 	if p.Resume {
+		session := p.Session
+		if session == "" && existing != nil {
+			session = existing.ExternalSession
+		}
 		switch {
-		case existing != nil && existing.ExternalSession != "" && len(profile.ResumeSession) > 0:
+		case session != "" && len(profile.ResumeSession) > 0:
 			argv = argv[:0]
 			for _, a := range profile.ResumeSession {
-				argv = append(argv, strings.ReplaceAll(a, "{session}", existing.ExternalSession))
+				argv = append(argv, strings.ReplaceAll(a, "{session}", session))
 			}
 		case len(profile.Resume) > 0:
 			argv = append([]string{}, profile.Resume...)
@@ -543,38 +559,4 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 		Message: strings.Join(argv, " ")})
 	s.save(ctx, a)
 	return s.view(a), nil
-}
-
-// CreateWorkspace makes a project directory under the main workspace (clone
-// or git init) and launches an agent in it. Managed workspaces are created by
-// the runtime (`egdir workspace create`), not here.
-func (s *Service) CreateWorkspace(ctx context.Context, p proto.CreateWorkspaceParams) (proto.AgentView, *proto.Error) {
-	if p.Name == "" || strings.ContainsAny(p.Name, " :./") {
-		return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: "name is required and becomes a directory and window name: no spaces, ':', '.', or '/'"}
-	}
-	s.mu.Lock()
-	w, perr := s.workspace("main")
-	s.mu.Unlock()
-	if perr != nil {
-		return proto.AgentView{}, perr
-	}
-	dir := p.Dir
-	if dir == "" {
-		dir = filepath.Join(w.Location, p.Name)
-	}
-	if _, err := os.Stat(dir); err != nil {
-		var cmd *exec.Cmd
-		if p.GitURL != "" {
-			cmd = exec.CommandContext(ctx, "git", "clone", "--", p.GitURL, dir)
-		} else {
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				return proto.AgentView{}, &proto.Error{Code: proto.ErrInternal, Message: err.Error()}
-			}
-			cmd = exec.CommandContext(ctx, "git", "init", "-q", dir)
-		}
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return proto.AgentView{}, &proto.Error{Code: proto.ErrInternal, Message: strings.TrimSpace(string(out))}
-		}
-	}
-	return s.Launch(ctx, proto.LaunchParams{Workspace: w.ID, Name: p.Name, Profile: p.Profile, Dir: dir})
 }

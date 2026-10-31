@@ -6,8 +6,9 @@ socket     = "~/.local/state/egdir/eg.sock"   # Unix socket the supervisor liste
 database   = "~/.local/state/egdir/eg.db"     # SQLite: identities, observations, events
 events     = "~/.local/state/egdir/events"    # where egdir-notify writes <window>.json
 workspaces = "~/.local/state/egdir/workspaces" # the managed runtime's records
-projects   = "~/projects"                      # one project per tmux window in `main`
-threads    = "~/threads"                       # a directory per thread, a worktree per component inside
+projects   = "~/projects"                      # the folder of the "main" workspace, one checkout per tmux window
+work       = "~/work"                          # `eg workspace new NAME` makes ~/work/NAME: repositories side by side, threads/ beside them
+threads    = "~/threads"                       # main's thread directories; every other workspace keeps them in <folder>/threads
 log        = "~/.local/state/egdir/eg.log"
 
 [supervisor]
