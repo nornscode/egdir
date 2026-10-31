@@ -196,11 +196,13 @@ by name with its keys, and an action that does not apply says why.
 | `r`            | refresh from tmux now                                     |
 | `q`            | quit; agents keep running                                 |
 
-There is no pane mirror. The panel renders the transcript, not the screen,
-so it scrolls and wraps and never guesses at what Claude is drawing: the
-input box, its menus, and `AskUserQuestion`'s options stay in the real
-pane, one key away. Closing a thread from the TUI asks first, naming the
-thread, and runs `thread.close`.
+There is no pane mirror, and the supervisor has no screen stream: the
+panel is the conversation, read from the transcript, so it scrolls and
+wraps and never guesses at what Claude is drawing. A shell's panel is a
+peek at its last lines, and attach is the live terminal. The input box,
+its menus, and `AskUserQuestion`'s options stay in the real pane, one key
+away. Closing a thread from the TUI asks first, naming the thread, and
+runs `thread.close`.
 
 Attach mode, `f`, hands your whole terminal to the agent's real pane
 for when you want scrollback, copy mode, or the full width. `prefix g`
@@ -318,11 +320,18 @@ the same id and either `result` or `error: {code, message}`. Codes are
 `{"v":1,"event":{"seq":n,"type":"agent.changed",...}}` lines; sequence
 numbers step by one, and a `resync` event (or a `since` older than the
 server's ring) means "call `state` again". A slow client gets a `resync`
-marker, never a stalled supervisor. Methods: `state`, `agent.get`,
-`agent.history`, `agent.launch`, `agent.focus`, `focus.release`,
-`client.back`, `client.leave`, `agent.interrupt`, `agent.send`,
-`agent.peek`, `agent.ack`, `workspace.create`, `event.report`, `reconcile`,
-`ping`. Agents are addressed by id, `workspace/name`, or a unique name.
+marker, never a stalled supervisor. Event types are `agent.changed`,
+`agent.removed`, `workspace.changed`, `thread.changed`, `thread.removed`,
+`transcript` (new entries of one agent's conversation), `extras`, and
+`resync`. Methods: `state`, `agent.get`, `agent.history`, `agent.launch`,
+`agent.focus`, `focus.release`, `client.back`, `client.leave`,
+`agent.interrupt`, `agent.send`, `agent.peek`, `agent.ack`, `agent.reset`,
+`agent.forget`, `window.kill`, `window.rename`, `window.move`,
+`workspace.create`, `thread.new`, `thread.close`, `thread.list`,
+`transcript.read`, `event.report`, `reconcile`, `ping`, `daemon.stop`.
+Agents are addressed by id, `workspace/name`, or a unique name. Nothing
+streams a rendered pane; `agent.peek` is a one-shot capture, and a live
+view is an attach.
 
 ## Tests
 
