@@ -177,7 +177,6 @@ func (s *Service) loop(ctx context.Context) {
 			s.sweep(ctx)
 			if s.busy() {
 				s.pollMachine(ctx)
-				s.pollAlerts(ctx, false)
 			}
 			s.maybeIdleExit()
 		case <-slow.C:
@@ -185,7 +184,6 @@ func (s *Service) loop(ctx context.Context) {
 			s.sweepContainers(ctx)
 			if s.busy() {
 				s.pollSlowStats(ctx)
-				s.pollAlerts(ctx, true)
 			}
 		}
 	}

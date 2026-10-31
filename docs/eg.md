@@ -91,7 +91,7 @@ Selecting the environment's row shows the machine: load,
 memory, disk, processes, uptime, containers. Configure them as
 `[environments.NAME]` tables (`examples/eg.toml`); without that table,
 `[remote] host` is one environment called `box`, and nothing at all is
-this machine, `local`. Who needs you is pinned above all of them.
+this machine, `local`. `n` jumps to the next window that needs you.
 
 ## The workspace board
 

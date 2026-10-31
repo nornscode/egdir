@@ -95,19 +95,3 @@ func TestHookActivity(t *testing.T) {
 		t.Fatal("other events keep previous")
 	}
 }
-
-func TestAlertNeedsAttentionUntilAcked(t *testing.T) {
-	a := Agent{Lifecycle: LifecycleLive, Observation: Observation{Activity: ActivityUnknown, Source: SourceTmux, At: t0},
-		Alert: &Alert{Line: "Traceback (most recent call last):", At: t0.Add(time.Minute)}}
-	if got := Describe(a, t0.Add(2*time.Minute), 0).Attention; got != AttentionError {
-		t.Fatalf("alert should need attention, got %q", got)
-	}
-	a.AckAt = t0.Add(2 * time.Minute)
-	if got := Describe(a, t0.Add(3*time.Minute), 0).Attention; got != AttentionNone {
-		t.Fatalf("acked alert still %q", got)
-	}
-	a.Alert = &Alert{Line: "panic: boom", At: t0.Add(4 * time.Minute)}
-	if got := Describe(a, t0.Add(5*time.Minute), 0).Attention; got != AttentionError {
-		t.Fatalf("a newer alert should need attention again, got %q", got)
-	}
-}

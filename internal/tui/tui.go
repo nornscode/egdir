@@ -2169,16 +2169,6 @@ func (m *Model) detailHeader(a *proto.AgentView, w int) []string {
 	if a.Observation.Message != "" {
 		b.WriteString(ansi.Truncate(" it said   "+a.Observation.Message, w, "…") + "\n")
 	}
-	if a.Alert != nil && a.Attention == model.AttentionError {
-		// The error, with the lines around it, before you decide to jump in.
-		b.WriteString(errSt.Render(ansi.Truncate(" alert     "+a.Alert.Line, w, "…")) + "\n")
-		for _, l := range a.Alert.Context {
-			if strings.TrimSpace(l) == a.Alert.Line {
-				continue
-			}
-			b.WriteString(ansi.Truncate(dim.Render("           "+l), w, "…") + "\n")
-		}
-	}
 	b.WriteString(ansi.Truncate(dim.Render(" "+a.Dir), w, "…") + "\n")
 	return strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
 }
@@ -2276,8 +2266,6 @@ func attentionWhy(a model.Attention) string {
 		return "a turn finished since you last looked"
 	case model.AttentionExited:
 		return "the process exited; the window shows a shell or its last screen"
-	case model.AttentionError:
-		return "its output shows an error; Enter puts you in the window at that spot"
 	}
 	return string(a)
 }

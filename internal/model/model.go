@@ -81,7 +81,6 @@ type Agent struct {
 	PaneID          string      `json:"pane_id,omitempty"`
 	Dir             string      `json:"dir,omitempty"`
 	Command         string      `json:"command,omitempty"` // pane 0's current command
-	Alert           *Alert      `json:"alert,omitempty"`   // the last error seen in its output, if any
 	Dead            bool        `json:"dead,omitempty"`    // pane 0's command exited; the pane shows its last screen
 	ExternalSession string      `json:"external_session,omitempty"`
 	Lifecycle       Lifecycle   `json:"lifecycle"`
@@ -101,16 +100,7 @@ const (
 	AttentionFailed    Attention = "failed"    // the agent died or reported failure
 	AttentionCompleted Attention = "completed" // a turn ended since the last acknowledgement
 	AttentionExited    Attention = "exited"    // the process left; the window shows a shell
-	AttentionError     Attention = "error"     // a server's output showed a new error
 )
-
-// Alert is an error seen in a window's output: the line, when, and the
-// lines around it, so a person can read it before jumping in.
-type Alert struct {
-	Line    string    `json:"line"`
-	At      time.Time `json:"at"`
-	Context []string  `json:"context,omitempty"`
-}
 
 // Status is the presentation of an agent at a moment: the activity to show,
 // whether to trust it, and whether it needs attention.
@@ -169,9 +159,6 @@ func Describe(a Agent, now time.Time, staleAfter time.Duration) Status {
 		if a.Observation.Event == "Stop" {
 			s.Attention = needs(a, AttentionCompleted)
 		}
-	}
-	if s.Attention == AttentionNone && a.Alert != nil && (a.AckAt.IsZero() || a.AckAt.Before(a.Alert.At)) {
-		s.Attention = AttentionError
 	}
 	return s
 }

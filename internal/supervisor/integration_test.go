@@ -216,43 +216,6 @@ func TestLifecycleEndToEnd(t *testing.T) {
 	}
 }
 
-// TestServerOutputRaisesAnAlert: a window running something that is not an
-// agent gets attention when its output shows an error, until acknowledged.
-func TestServerOutputRaisesAnAlert(t *testing.T) {
-	srv := testServer(t)
-	ctx := context.Background()
-	dir := t.TempDir()
-	if _, err := srv.NewSession(ctx, "main", "app", dir, "python3 -c 'import time; print(\"serving\"); time.sleep(300)'"); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(400 * time.Millisecond)
-	svc, st := testService(t, srv, dir)
-	defer st.Close()
-	svc.Reconcile(ctx)
-	svc.pollAlerts(ctx, false)
-	a, _ := svc.Agent("main/app")
-	if !strings.HasPrefix(a.Command, "python3") || a.Attention != model.AttentionNone {
-		t.Fatalf("quiet server: %+v", a)
-	}
-	// An error appears in its output (typed into the pane's terminal, which the program ignores but the screen shows).
-	if _, err := (tmux.ExecRunner{}).Run(ctx, srv.Argv("send-keys", "-t", a.PaneID, "-l", "Traceback (most recent call last):")); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(200 * time.Millisecond)
-	svc.pollAlerts(ctx, false)
-	a, _ = svc.Agent("main/app")
-	if a.Attention != model.AttentionError || a.Alert == nil || !strings.HasPrefix(a.Alert.Line, "Traceback") {
-		t.Fatalf("after an error line: %+v alert %+v", a.Attention, a.Alert)
-	}
-	if _, perr := svc.Ack(ctx, a.ID); perr != nil {
-		t.Fatal(perr)
-	}
-	svc.pollAlerts(ctx, false) // the same line again is not news
-	if a, _ = svc.Agent("main/app"); a.Attention != model.AttentionNone {
-		t.Fatalf("acked alert came back: %+v", a.Attention)
-	}
-}
-
 // TestWindowIDsAreScopedToOneServer: after the tmux server restarts, "@0" is a
 // different window; records match by name, not by the recycled id.
 func TestWindowIDsAreScopedToOneServer(t *testing.T) {
