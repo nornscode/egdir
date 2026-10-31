@@ -73,6 +73,7 @@ type row struct {
 	env       *env
 	envHeader bool
 	header    string
+	wsID      string // set on a workspace header row
 	agent     *proto.AgentView
 	item      *item
 	note      string
@@ -87,7 +88,7 @@ type item struct {
 	tunnel  proto.Tunnel
 }
 
-func (r row) selectable() bool { return r.agent != nil || r.item != nil || r.envHeader }
+func (r row) selectable() bool { return r.agent != nil || r.item != nil || r.envHeader || r.wsID != "" }
 
 type Model struct {
 	cfg  config.Config
@@ -101,6 +102,7 @@ type Model struct {
 	lastFocused   string
 	attentionOnly bool
 	showGone      bool
+	folded        map[string]bool // "env/workspace" -> folded
 	showPreview   bool
 	filter        string
 	flash         string
@@ -441,12 +443,29 @@ func (m *Model) pickEnv(n int) tea.Cmd {
 	return m.watch()
 }
 
-// toggleEnv collapses or expands the environment under the cursor.
+// toggleEnv folds or unfolds the environment or workspace under the cursor.
 func (m *Model) toggleEnv() tea.Cmd {
-	if e := m.env(); e != nil {
-		e.collapsed = !e.collapsed
-		m.rebuild()
+	if m.cursor < 0 || m.cursor >= len(m.rows) {
+		return nil
 	}
+	r := m.rows[m.cursor]
+	switch {
+	case r.envHeader:
+		r.env.collapsed = !r.env.collapsed
+	case r.wsID != "":
+		if m.folded == nil {
+			m.folded = map[string]bool{}
+		}
+		key := r.env.Name + "/" + r.wsID
+		m.folded[key] = !m.folded[key]
+	default:
+		return nil
+	}
+	m.selectedID = ""
+	cur := m.cursor
+	m.rebuild()
+	m.cursor = min(cur, len(m.rows)-1)
+	m.snap(-1)
 	return nil
 }
 
@@ -924,6 +943,10 @@ func (m *Model) click(mo tea.Mouse) (tea.Model, tea.Cmd) {
 	if mo.X < listW {
 		row := mo.Y - 1 + m.scroll()
 		if row >= 0 && row < len(m.rows) && m.rows[row].selectable() {
+			r := m.rows[row]
+			if row == m.cursor && (r.envHeader || r.wsID != "") {
+				return m, m.toggleEnv() // clicking a selected header folds it
+			}
 			m.cursor = row
 			m.afterMove()
 			return m, m.watch()
@@ -1112,7 +1135,21 @@ func (m *Model) envRows(e *env, q string) []row {
 				head += fmt.Sprintf("  %.0f%% %s", cs.CPU, strings.TrimSuffix(strings.TrimSuffix(cs.Mem, "iB"), "B"))
 			}
 		}
-		rows = append(rows, row{env: e, header: head})
+		if m.folded[e.Name+"/"+w.ID] {
+			need := 0
+			for _, a := range agents {
+				if a.Attention != model.AttentionNone {
+					need++
+				}
+			}
+			head = "▸ " + head + fmt.Sprintf("  %d", len(agents)+len(extras.Services)+len(extras.Tunnels))
+			if need > 0 {
+				head += fmt.Sprintf(" · %d!", need)
+			}
+			rows = append(rows, row{env: e, header: head, wsID: w.ID})
+			continue
+		}
+		rows = append(rows, row{env: e, header: head, wsID: w.ID})
 		for _, a := range agents {
 			rows = append(rows, row{env: e, agent: a})
 		}
@@ -1473,11 +1510,12 @@ func (m *Model) viewList(w, h int) string {
 		case r.envHeader:
 			lines = append(lines, m.renderEnv(r.env, w, i == m.cursor))
 		default:
-			st := headerSt
-			if r.header == "needs you" {
-				st = attnSt
+			line := ansi.Truncate(" "+r.header, w, "…")
+			if i == m.cursor {
+				lines = append(lines, cursorSt.Render(line+strings.Repeat(" ", max(0, w-ansi.StringWidth(line)))))
+			} else {
+				lines = append(lines, headerSt.Render(line))
 			}
-			lines = append(lines, st.Render(ansi.Truncate(" "+r.header, w, "…")))
 		}
 	}
 	for len(lines) < h {
@@ -1696,9 +1734,60 @@ func (m *Model) viewItem(it *item, w, h int) string {
 	return strings.Join(out[:h], "\n")
 }
 
+// viewWorkspace is the detail pane for a workspace header.
+func (m *Model) viewWorkspace(e *env, wsID string, w, h int) string {
+	var ws *model.Workspace
+	for i := range e.state.Workspaces {
+		if e.state.Workspaces[i].ID == wsID {
+			ws = &e.state.Workspaces[i]
+		}
+	}
+	var b strings.Builder
+	if ws == nil {
+		b.WriteString(" (gone)\n")
+	} else {
+		b.WriteString(bold.Render(" "+ws.Name) + dim.Render("  "+ws.Kind+" on "+e.Name) + "\n")
+		if ws.Kind == "managed" {
+			b.WriteString(fmt.Sprintf(" state     %s\n container %s\n", ws.State, ws.Container))
+			if cs, ok := e.state.Containers[ws.Container]; ok {
+				b.WriteString(fmt.Sprintf(" cpu       %.1f%%\n mem       %s\n", cs.CPU, cs.Mem))
+			}
+		} else {
+			b.WriteString(" session   " + ws.Session + "\n")
+			if ws.Location != "" {
+				b.WriteString(" projects  " + ws.Location + "\n")
+			}
+		}
+		n, need := 0, 0
+		for _, a := range e.state.Agents {
+			if a.WorkspaceID == wsID && a.Lifecycle != model.LifecycleGone {
+				n++
+				if a.Attention != model.AttentionNone {
+					need++
+				}
+			}
+		}
+		ex := e.state.Extras[wsID]
+		b.WriteString(fmt.Sprintf(" windows   %d (%d need you)\n servers   %d\n tunnels   %d\n", n, need, len(ex.Services), len(ex.Tunnels)))
+	}
+	b.WriteString("\n" + dim.Render(" Enter or "+m.keysFor("env.toggle")+" folds or unfolds this workspace"))
+	out := strings.Split(b.String(), "\n")
+	for len(out) < h {
+		out = append(out, "")
+	}
+	for i, l := range out[:h] {
+		tl := ansi.Truncate(l, w, "…")
+		out[i] = tl + strings.Repeat(" ", max(0, w-ansi.StringWidth(tl)))
+	}
+	return strings.Join(out[:h], "\n")
+}
+
 func (m *Model) viewDetail(w, h int) string {
 	if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].envHeader {
 		return m.viewEnv(m.rows[m.cursor].env, w, h)
+	}
+	if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].wsID != "" {
+		return m.viewWorkspace(m.rows[m.cursor].env, m.rows[m.cursor].wsID, w, h)
 	}
 	if it := m.selectedItem(); it != nil {
 		return m.viewItem(it, w, h)

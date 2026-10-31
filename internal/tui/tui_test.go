@@ -60,10 +60,22 @@ func TestKeysDispatchToActions(t *testing.T) {
 	if m.selected().Name != "egdir" {
 		t.Fatalf("j moved to %s", m.selected().Name)
 	}
-	press(m, "j") // skips the workspace header row
-	if m.selected().Name != "norns" {
-		t.Fatalf("j over header moved to %s", m.selected().Name)
+	press(m, "j") // lands on the norns-dev workspace header, which is selectable
+	if m.selected() != nil || m.rows[m.cursor].wsID != "ws1" {
+		t.Fatalf("j should land on the workspace header, got row %+v", m.rows[m.cursor])
 	}
+	press(m, "z") // fold it: its agent disappears from the list
+	for _, r := range m.rows {
+		if r.agent != nil && r.agent.ID == "a3" && r.env != nil && !m.folded["box/ws1"] {
+			t.Fatal("folded workspace still lists its agent")
+		}
+	}
+	press(m, "z") // unfold
+	press(m, "j")
+	if m.selected() == nil || m.selected().Name != "norns" {
+		t.Fatalf("j after unfolding should reach norns, got %+v", m.selected())
+	}
+	press(m, "k")
 	press(m, "k")
 	press(m, "k")
 	press(m, "n") // next attention wraps to norns
