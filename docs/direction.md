@@ -75,8 +75,8 @@ What follows from this:
   workspace. A sentence with a workspace selected starts a thread in it.
   A sentence with a thread selected goes to that thread's agent. A line
   starting with `:` runs a command, the same commands the palette and the
-  CLI know. The footer names two keys, `?` and `q`; every other key is
-  behind `?`.
+  CLI know. The footer names two keys, `?` and `q`, and never more;
+  every other key is behind `?`.
 - **A feature earns its place by being caused by use.** The machine
   stats, the graphs, and the per-container CPU were removed on
   2026-10-30 by this rule. Nothing a person did put them on the screen.
@@ -248,8 +248,9 @@ The expensive things live here so that threads can be cheap.
 A **thread** is light and is the unit of work. It lives inside a
 workspace and holds:
 
-- a worktree for each component it touches, on its own branch, created
-  from the workspace's checkout;
+- a worktree for each repository it touches, on its own branch, created
+  from the workspace's checkout; every agent works in a thread, and the
+  workspace's own checkouts are for shells and for merging;
 - one agent session, launched from a profile with the thread id in its
   environment and state file, resumable by its Claude session uuid;
 - a tmux window group named after the thread: the agent, a shell, and a

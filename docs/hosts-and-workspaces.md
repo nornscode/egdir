@@ -1,7 +1,11 @@
 # Hosts, workspaces, and the blank screen: the plan
 
-Status: planned, 2026-10-31. Phase 2 of the work that began in
-[threads.md](threads.md). The reasoning is in
+Status: planned, 2026-10-31; slice A in progress. Phase 2 of the work
+that began in [threads.md](threads.md). The decisions below were settled
+in a design review the same day; the two that are hard to undo are
+[ADR 0001](adr/0001-workspace-above-thread.md) and
+[ADR 0002](adr/0002-workspace-folder-is-never-a-repository.md). Terms are
+in [GLOSSARY.md](../GLOSSARY.md). The reasoning is in
 [direction.md](direction.md): "Host, workspace, thread" and "Principle:
 start empty, grow by use". This page is the implementation plan and the
 brief for whoever takes a slice, person or agent.
@@ -39,8 +43,10 @@ Three changes, planned together because they share a vocabulary:
   and the old `$EG_HOST` (an ssh-address override of `[remote] host`),
   which goes away; the two meanings cannot share a name, and the
   configured host is the one people type.
-- Default host for the CLI: the first host with `ssh`, else this
-  machine, as now. The TUI shows every host.
+- Default host for the CLI: this machine, as every other CLI means it.
+  `$EG_HOST` or `[defaults] host = "box"` picks another for someone who
+  lives on the box. The TUI shows every host; both the Mac and the box
+  are real hosts that run workspaces, neither is a mere viewer.
 - Names in code and keys follow: `Hosts`, `Host`, `NamedHost`,
   `LocalHost()`, the action `host.toggle` (`env.toggle` keeps working as
   an alias in `[keys]` for a release).
@@ -51,23 +57,37 @@ Three changes, planned together because they share a vocabulary:
   same host. The folder holds the stack's repositories as direct
   children and a `threads/` directory beside them. This is the shape a
   managed container already has under `/workspace`, so one rule covers
-  both kinds.
+  both kinds. The folder is never itself a repository (ADR 0002): a
+  one-repository workspace is `~/work/egdir/egdir`.
+- The name is the folder's name and is unique per host. The same name on
+  two hosts is two workspaces.
+- A workspace is **remembered**: a record in eg's SQLite with its name,
+  host, and folder. It is *running* while its session exists and
+  *stopped* otherwise, and it is listed either way. `workspace.start`
+  opens the session again at the folder; `workspace.stop` kills the
+  session and keeps the record; `workspace.rm` forgets the record and
+  stops the session. Nothing eg does ever deletes the folder. A record
+  whose folder is gone is forgotten on the next reconcile.
 - **Discovery.** Every tmux session on the host is a workspace, eg's own
-  (`eg-*`) excepted. Its folder is the session's `#{session_path}`. The
-  session named by `[tmux] main_session` keeps the workspace id `main`,
-  which is what `egdir`, the hooks, and Fulla address today; its folder
-  is `[paths] projects`. Kinds become `host` and `managed`; the `main`
-  and `session` kinds go.
-- **Creation.** `workspace.create {name, dir, repos[]}` on the host:
-  `dir` defaults to `<[paths] workspaces_root>/<name>` (new key, default
-  `~/work`); `repos` are git URLs cloned as children named after the
-  repository, or paths to existing checkouts that are symlinked in; the
-  session opens with one shell window at the folder. No agent starts: a
-  thread is what starts an agent. The existing `workspace.create` (a
-  project directory plus an agent under `main`) is replaced; `eg new`
-  and the `C` key move to the new meaning.
-- **Closing.** `workspace.close` kills the session and leaves the folder.
-  Removing the folder is a shell's job.
+  (`eg-*`) excepted; a session with no record gets one, with its folder
+  from `#{session_path}`. The session named by the host's `session`
+  (today `[tmux] main_session`) keeps the workspace id `main`, which is
+  what `egdir`, the hooks, and Fulla address; its folder is `[paths]
+  projects`. `main` exists only where `session` is set: on the box. The
+  Mac's config drops it, so eg there starts with no workspaces once its
+  old `main` session is gone (a step the person takes by hand; nothing is
+  migrated for them). Kinds become `host` and `managed`; the `main` and
+  `session` kinds go.
+- **Creation.** `workspace.new {name, dir, repos[]}` on the host: `dir`
+  defaults to `<[paths] work>/<name>` (new key, default `~/work`);
+  `repos` are git URLs cloned as children named after the repository, or
+  paths to existing checkouts, which are symlinked in and never moved or
+  re-cloned; the session opens with one shell window at the folder. No
+  agent starts: a thread is what starts an agent. The existing
+  `workspace.create` (a project directory plus an agent under `main`) is
+  replaced; `eg new` and the `C` key move to the new meaning.
+- **Which host.** A workspace is created on the host of the selected row,
+  else on this machine.
 - **Addressing.** `WORKSPACE/WINDOW` and `WORKSPACE:WINDOW` already name
   an agent; a host workspace's name is its session name.
 - **Hooks** report the pane's session as `workspace` when
@@ -76,11 +96,26 @@ Three changes, planned together because they share a vocabulary:
 
 ### Thread, revised
 
+- **Every agent runs in a thread.** A workspace's checkouts are for
+  shells and for merging; an agent always works in a thread's worktree,
+  so "a window is in the thread whose directory holds it" has no
+  exceptions and a workspace row never has a stray agent under it. A
+  quick question is a thread named `q` that is closed a minute later.
+  The one exception is the box's `main`, whose windows run agents in
+  `~/projects/<repo>` with no thread until phase 3 moves them.
+- **A thread remembers its conversation.** The thread record keeps its
+  agent's last session id, so Enter on a thread whose workspace is
+  stopped starts the session and resumes the agent in one step. Today
+  only the window's agent record holds the id and it goes with the
+  window.
 - Components default to every git repository that is a direct child of
-  the workspace folder. `-p` (host) and `-c` (managed) narrow the set
-  and are no longer required. On the `main` workspace, whose folder is
-  all of `~/projects`, the default would be every project, so there `-p`
+  the workspace folder (symlinks included). `-r REPO` (host; `-p` kept
+  for a release with a warning) and `-c` (managed) narrow the set and
+  are no longer required. On the `main` workspace, whose folder is all
+  of `~/projects`, the default would be every checkout, so there `-r`
   stays required with the same error as today.
+- The name comes from the first words of the sentence typed at the
+  prompt, `-2` on a clash, `e` to rename; unchanged.
 - The thread directory is `<workspace folder>/threads/<name>/<component>`
   for both kinds. `[paths] threads` is still honoured for the `main`
   workspace, where it defaults to `~/threads` as now, so existing
@@ -92,8 +127,10 @@ Three changes, planned together because they share a vocabulary:
 
 - Empty state: the prompt on the last line and a footer with `?` and
   `q`. No header, no hints, no empty panels. Today the footer leaves
-  with the last row; it stays, with those two keys only, because a
-  person who has never run eg must be able to find help and the exit.
+  with the last row and shows nine key hints when rows exist. It becomes
+  `?` and `q` always, plus a flash message while one is fresh; every
+  other key is learned from `?`, and the ask card and the prompt say
+  what Enter does when that matters.
 - The prompt grammar, decided by the line and the selection:
   - an absolute or `~` path, or a git URL (`git@`, `https://…`, ends in
     `.git`): `workspace.create`, named after the last path element;
@@ -107,8 +144,13 @@ Three changes, planned together because they share a vocabulary:
   thread. A level with one member draws no heading: one host, no host
   row; one workspace, no workspace row. The screen is as tall as the
   work.
+- A stopped workspace is one folded row, dim. Unfolding it shows its
+  threads dim with no state. Enter on the workspace starts it; Enter on
+  one of its threads starts the workspace and resumes that thread's
+  agent.
 - `C` opens the new-workspace prompt (name, folder or URL, repos). `D`
-  on a workspace row is `workspace.close` and asks.
+  on a workspace row is `workspace.stop` and asks; `workspace.rm` is in
+  the palette and the CLI only.
 - Help (`?`) is where every other key lives. Nothing else is printed
   for a new user.
 
@@ -136,11 +178,11 @@ and the action), `examples/eg.toml`, `docs/eg.md` ("Environments"
 section becomes "Hosts"), `local/egdir.sh`.
 
 - `Config.Hosts map[string]Host` with `Host{SSH, Session}`; `Hosts()`
-  returns `[]NamedHost`; `LocalHost()`.
+  returns `[]NamedHost`; `LocalHost()`; `[defaults] host`.
 - Load reads `[hosts]`; falls back to `[environments]` (mapping `host`
   to `ssh`) and then to `[remote] host`, each with one warning line.
 - `$EG_HOST` as decided above; `$EG_ENV` read with a warning for a
-  release.
+  release. The CLI default becomes this machine.
 - Action `host.toggle`; `env.toggle` in a `[keys]` table maps to it.
 
 Tests: a config with `[hosts]`, one with `[environments]`, one with
@@ -151,22 +193,31 @@ Merges first; every other slice branches from it.
 
 ### B. Workspaces as folders with sessions (supervisor)
 
-Files: `internal/supervisor/discover.go`, `ops.go` (`CreateWorkspace`,
-new `CloseWorkspace`), `server.go` (the two methods), `threads.go`
-(component defaults, thread directory), `internal/proto/proto.go`
-(`CreateWorkspaceParams{Name, Dir, Repos}`, `CloseWorkspaceParams`),
-`internal/model/model.go` (kinds), `internal/store` only if a column is
-needed, `internal/config` for `[paths] workspaces_root`, and their tests.
+Files: `internal/supervisor/discover.go`, `ops.go` (`NewWorkspace`,
+`StartWorkspace`, `StopWorkspace`, `RemoveWorkspace`; `CreateWorkspace`
+goes), `server.go` (the methods), `threads.go` (component defaults,
+thread directory, the remembered session id), `internal/proto/proto.go`
+(`WorkspaceNewParams{Name, Dir, Repos}`, `WorkspaceRef`), `internal/model`
+(kinds; `Workspace.Running`; `Thread.Session`), `internal/store`
+(workspace records persist; a `session` column on threads),
+`internal/config` for `[paths] work`, and their tests.
 
 - Discovery per "Workspace on a host": every session, folder from
-  `#{session_path}`, kind `host`, `main` id kept for `main_session`.
-- `CreateWorkspace` and `CloseWorkspace` as decided. Creation runs
-  `git clone` per URL in the folder, then `tmux new-session -d -s NAME
-  -c DIR`.
+  `#{session_path}`, kind `host`, `main` id kept where `session` is set;
+  a remembered workspace with no session is `Running: false`, one whose
+  folder is gone is forgotten.
+- `NewWorkspace` clones each URL (or symlinks each path) into the folder,
+  then `tmux new-session -d -s NAME -c DIR`. `Start` is the session
+  command alone; `Stop` is `kill-session`; `Remove` is stop and delete
+  the record.
 - Threads: default components from the folder's child repositories;
   directory `<folder>/threads/<name>/<component>`; `main` keeps
-  `[paths] threads`.
-- `workspace.changed` events carry the folder as `Location`.
+  `[paths] threads`. `Report` with a session id stores it on the thread
+  as well as the agent; `thread.resume {thread}` starts the workspace if
+  stopped and launches the profile's `resume_session` argv in the
+  thread's agent window.
+- `workspace.changed` events carry the folder as `Location` and
+  `Running`.
 
 Tests: the private tmux server. A session made by hand is discovered
 with its folder; `workspace.create` with two repos (local bare repos as
@@ -181,9 +232,9 @@ workspace with its folder.
 Files: `cmd/eg/main.go` and its test, `AGENTS.md`'s `eg` paragraph.
 
 - `eg workspace new NAME [--dir DIR] [URL|PATH...]`, `eg workspace ls`,
-  `eg workspace close NAME`. `eg new` becomes an alias of `workspace
-  new`.
-- `eg thread new` no longer requires `-p` except on `main`.
+  `start`, `stop`, `rm`. `eg new` becomes an alias of `workspace new`.
+- `eg thread new` takes `-r REPO` (`-p` with a warning) and needs
+  neither except on `main`; `eg thread resume NAME`.
 - `eg ls` groups by host, then workspace, printing a heading only for a
   level with more than one member.
 
@@ -196,12 +247,16 @@ Files: `internal/tui/tui.go`, `view.go`, `actions.go`, `tui_test.go`,
 `docs/eg.md` ("The prompt, threads, and the conversation" and the key
 table).
 
-- Empty state as decided: prompt and a footer of `?` and `q`.
-- The prompt grammar as decided; `guessProject` and the
+- Empty state as decided: prompt and a footer of `?` and `q`, and the
+  footer stays those two keys (plus a flash) once rows exist.
+- The prompt grammar as decided; a workspace is created on the selected
+  row's host, else this machine; `guessProject` and the
   `promptThreadProject` step stay only for `main`.
-- Grouping with headings only above a level of two or more.
-- `C` is the new-workspace prompt; `D` on a workspace row closes it
-  after a confirmation.
+- Grouping with headings only above a level of two or more; stopped
+  workspaces dim and folded; Enter starts a workspace or resumes a
+  thread as decided.
+- `C` is the new-workspace prompt; `D` on a workspace row stops it after
+  a confirmation.
 - The workspace row: name, state rolled up from its threads and
   windows, and nothing else.
 
@@ -239,8 +294,10 @@ paragraph: host and folder workspaces beside managed ones),
 notes.
 
 - A short "Upgrading" section in `docs/eg.md`: rename `[environments]`
-  to `[hosts]` and `host` to `ssh`; `EG_ENV` to `EG_HOST`; existing
-  threads under `~/threads` keep working.
+  to `[hosts]` and `host` to `ssh`; `EG_ENV` to `EG_HOST`; the CLI now
+  defaults to this machine; on a laptop, drop `session` from the local
+  host and kill the old `main` session on `tmux -L eg` for a blank start;
+  existing threads under `~/threads` keep working.
 
 Runs last, after the others merge.
 
