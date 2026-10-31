@@ -1355,19 +1355,8 @@ func (m *Model) View() tea.View {
 
 func (m *Model) viewHeader() string {
 	n := m.attentionCount()
-	var names []string
-	for _, e := range m.envs {
-		label := e.Name
-		if e.state.Host != "" {
-			label += " " + e.state.Host
-		}
-		if e.Err != "" {
-			label += " (unreachable)"
-		}
-		names = append(names, label)
-	}
 	windows, agents := m.counts()
-	left := bold.Render(" eg ") + dim.Render(strings.Join(names, " · ")) + fmt.Sprintf("  %d agents in %d windows", agents, windows)
+	left := bold.Render(" eg ") + dim.Render(fmt.Sprintf(" %d agents · %d windows", agents, windows))
 	if n > 0 {
 		left += "  " + attnSt.Render(fmt.Sprintf("%d need you", n))
 	}
@@ -1434,7 +1423,7 @@ func (m *Model) viewInteract(w, h int) string {
 	if a == nil {
 		return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, dim.Render("select an agent"))
 	}
-	title := attnSt.Render(" typing into "+a.Workspace+"/"+a.Name) + dim.Render("  "+leaveKey+" returns to the list")
+	title := attnSt.Render(" "+a.Workspace+"/"+a.Name) + dim.Render("  keys go here · "+leaveKey+" back")
 	if pw, ph := m.panelSize(); m.screen.Width > 0 && (m.screen.Width != pw || m.screen.Height != ph) {
 		title += dim.Render(fmt.Sprintf("  pane %dx%d, panel %dx%d (%d viewer%s): bottom shown; palette: fit",
 			m.screen.Width, m.screen.Height, pw, ph, m.screen.Clients, map[bool]string{true: "", false: "s"}[m.screen.Clients == 1]))
