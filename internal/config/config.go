@@ -37,8 +37,9 @@ type Paths struct {
 	Database   string `toml:"database"`
 	Events     string `toml:"events"`     // where egdir-notify writes <window>.json
 	Workspaces string `toml:"workspaces"` // the managed runtime's records
-	Projects   string `toml:"projects"`   // ~/projects
-	Threads    string `toml:"threads"`    // ~/threads: a directory per thread, a worktree per component inside
+	Projects   string `toml:"projects"`   // ~/projects: the folder of the "main" workspace
+	Work       string `toml:"work"`       // ~/work: where workspace.new makes a folder per workspace
+	Threads    string `toml:"threads"`    // ~/threads: the main workspace's thread directories; other workspaces keep theirs in <folder>/threads
 	Log        string `toml:"log"`
 }
 
@@ -140,7 +141,7 @@ func Default() Config {
 		Paths: Paths{
 			Socket: filepath.Join(state, "eg.sock"), Database: filepath.Join(state, "eg.db"),
 			Events: filepath.Join(state, "events"), Workspaces: filepath.Join(state, "workspaces"),
-			Projects: filepath.Join(home, "projects"), Threads: filepath.Join(home, "threads"), Log: filepath.Join(state, "eg.log"),
+			Projects: filepath.Join(home, "projects"), Work: filepath.Join(home, "work"), Threads: filepath.Join(home, "threads"), Log: filepath.Join(state, "eg.log"),
 		},
 		Supervisor: Supervisor{Poll: Duration{2 * time.Second}, StaleAfter: Duration{10 * time.Minute}, Containers: Duration{6 * time.Second}, ForgetGoneAfter: Duration{7 * 24 * time.Hour}, IdleExit: Duration{15 * time.Minute}},
 		Tmux:       Tmux{MainSession: "main", ReturnKey: "g"},
@@ -250,6 +251,9 @@ func merge(cfg *Config, f Config, meta toml.MetaData) {
 	if set("paths", "projects") {
 		cfg.Paths.Projects = f.Paths.Projects
 	}
+	if set("paths", "work") {
+		cfg.Paths.Work = f.Paths.Work
+	}
 	if set("paths", "threads") {
 		cfg.Paths.Threads = f.Paths.Threads
 	}
@@ -321,7 +325,7 @@ func merge(cfg *Config, f Config, meta toml.MetaData) {
 		cfg.Profiles[name] = p
 	}
 	home, _ := os.UserHomeDir()
-	for _, p := range []*string{&cfg.Paths.Socket, &cfg.Paths.Database, &cfg.Paths.Events, &cfg.Paths.Workspaces, &cfg.Paths.Projects, &cfg.Paths.Threads, &cfg.Paths.Log} {
+	for _, p := range []*string{&cfg.Paths.Socket, &cfg.Paths.Database, &cfg.Paths.Events, &cfg.Paths.Workspaces, &cfg.Paths.Projects, &cfg.Paths.Work, &cfg.Paths.Threads, &cfg.Paths.Log} {
 		if strings.HasPrefix(*p, "~/") {
 			*p = filepath.Join(home, (*p)[2:])
 		}

@@ -70,6 +70,7 @@ type Thread struct {
 	Branch      string    `json:"branch"`
 	Dir         string    `json:"dir"` // <threads root>/<name>; worktrees are its children
 	Components  []string  `json:"components,omitempty"`
+	Session     string    `json:"session,omitempty"` // the agent's last Claude session id, so the thread can be resumed after its windows are gone
 	CreatedAt   time.Time `json:"created_at"`
 	ClosedAt    time.Time `json:"closed_at,omitempty"`
 }
@@ -77,16 +78,20 @@ type Thread struct {
 // Open says whether the thread still has its worktrees and windows.
 func (t Thread) Open() bool { return t.ClosedAt.IsZero() }
 
-// Workspace is a place agents live: the box's own tmux session, or a managed
-// container with its own tmux server.
+// Workspace is a place agents live. On a host it is a folder holding a stack
+// of repositories and a tmux session of the same name; a managed one is a
+// container with its own tmux server. A workspace is remembered until it is
+// removed, and is running while its session exists. See
+// docs/hosts-and-workspaces.md.
 type Workspace struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
-	Kind      string `json:"kind"` // "main" or "managed"
-	Location  string `json:"location,omitempty"`
+	Kind      string `json:"kind"`               // "host" or "managed"
+	Location  string `json:"location,omitempty"` // host: the folder; the id "main" is the one at [paths] projects
 	Container string `json:"container,omitempty"`
 	Session   string `json:"session"`
 	State     string `json:"state,omitempty"` // for managed: ready, stopped, failed
+	Running   bool   `json:"running"`         // host: the session exists
 }
 
 // Agent is one tmux window that runs (or ran) a coding agent.

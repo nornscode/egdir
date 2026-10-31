@@ -99,6 +99,7 @@ func TestThreadRoundTripAndAgentThreadColumns(t *testing.T) {
 		t.Fatal(err)
 	}
 	th.ClosedAt = now.Add(time.Hour)
+	th.Session = "sess-1"
 	if err := s.PutThread(ctx, th); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +107,7 @@ func TestThreadRoundTripAndAgentThreadColumns(t *testing.T) {
 	if err != nil || len(got) != 1 {
 		t.Fatalf("threads: %v %v", got, err)
 	}
-	if got[0].Name != "login-bug" || len(got[0].Components) != 2 || !got[0].ClosedAt.Equal(th.ClosedAt) || got[0].Open() {
+	if got[0].Name != "login-bug" || len(got[0].Components) != 2 || !got[0].ClosedAt.Equal(th.ClosedAt) || got[0].Open() || got[0].Session != "sess-1" {
 		t.Fatalf("round trip lost something: %+v", got[0])
 	}
 	if err := s.PutWorkspace(ctx, model.Workspace{ID: "main", Name: "main", Kind: "main", Session: "main"}, now); err != nil {

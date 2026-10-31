@@ -60,7 +60,7 @@ const (
 // Event is one change the supervisor noticed.
 type Event struct {
 	Seq       uint64            `json:"seq"`
-	Type      string            `json:"type"` // agent.changed, agent.removed, workspace.changed, thread.changed, thread.removed, transcript, extras, resync
+	Type      string            `json:"type"` // agent.changed, agent.removed, workspace.changed, workspace.removed, thread.changed, thread.removed, transcript, extras, resync
 	At        time.Time         `json:"at"`
 	Agent     *AgentView        `json:"agent,omitempty"`
 	Workspace *model.Workspace  `json:"workspace,omitempty"`
@@ -225,7 +225,8 @@ type LaunchParams struct {
 	Profile   string            `json:"profile,omitempty"`
 	Dir       string            `json:"dir,omitempty"`
 	Resume    bool              `json:"resume,omitempty"`
-	Extra     []string          `json:"extra,omitempty"` // appended to the profile's argv
+	Session   string            `json:"session,omitempty"` // with Resume: the session id to resume, when the caller knows it better than the window's record
+	Extra     []string          `json:"extra,omitempty"`   // appended to the profile's argv
 	Env       map[string]string `json:"env,omitempty"`
 }
 
@@ -272,6 +273,26 @@ type ReportParams struct {
 	At               time.Time `json:"at"`
 }
 
+// Workspaces. See docs/hosts-and-workspaces.md.
+
+type WorkspaceRef struct {
+	Workspace string `json:"workspace"` // id or name
+}
+
+// WorkspaceNewParams makes a host workspace: the folder Dir (default
+// <[paths] work>/<Name>), each of Repos cloned into it (a git URL) or
+// symlinked in (a path to an existing checkout), and a tmux session named
+// Name opened at the folder with one shell window. No agent starts; a thread
+// does that.
+type WorkspaceNewParams struct {
+	Name  string   `json:"name"`
+	Dir   string   `json:"dir,omitempty"`
+	Repos []string `json:"repos,omitempty"`
+}
+
+// CreateWorkspaceParams was workspace.create, which made a project directory
+// under main and launched an agent there. The method now answers
+// bad_request; the type stays until cmd/eg and the TUI move to workspace.new.
 type CreateWorkspaceParams struct {
 	Name    string `json:"name"`
 	Dir     string `json:"dir,omitempty"`
@@ -290,13 +311,21 @@ type ThreadRef struct {
 type ThreadNewParams struct {
 	Workspace  string   `json:"workspace,omitempty"`  // id or name; default main
 	Name       string   `json:"name"`                 // a tmux window name; also the branch
-	Projects   []string `json:"projects,omitempty"`   // main: project names under [paths] projects
-	Components []string `json:"components,omitempty"` // managed: recipe components; default all
+	Projects   []string `json:"projects,omitempty"`   // host: repository names, the folder's children; required on main, where the default would be all of [paths] projects
+	Components []string `json:"components,omitempty"` // managed: recipe components; host: the same as Projects. Default: every repository in the workspace
 	Profile    string   `json:"profile,omitempty"`
 	Message    string   `json:"message,omitempty"`
 }
 
 type ThreadCloseParams struct {
+	ThreadRef
+}
+
+// ThreadResumeParams resumes a thread's agent: the workspace is started if
+// it is stopped, and the profile's resume_session argv runs in the thread's
+// agent window with the session the thread remembers (its plain resume argv
+// when it remembers none).
+type ThreadResumeParams struct {
 	ThreadRef
 }
 
