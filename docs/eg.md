@@ -83,7 +83,7 @@ cloud, only `[remote] host` changes. Workspace ports still come back with
 
 The list is grouped by environment: this machine, a box, a cloud box, each
 with its own supervisor and its own row at the top of its group, folded or
-unfolded with `z` or Enter; a digit shows that environment alone and the
+unfolded with Tab or `z`; a digit shows that environment alone and the
 same digit again shows all. On a machine, every tmux session is listed: the
 configured `main_session` is where projects live and launches go, and each
 other session is a workspace of its own, read and typed into the same way.
@@ -95,24 +95,28 @@ this machine, `local`. `n` jumps to the next window that needs you.
 
 ## The workspace board
 
-Select a workspace's row and the right side becomes its board: one tile per
-window, each showing that window's bottom rows live (a few frames a second,
-one capture per workspace per tick, inside the container for a container
-workspace). Tiles are grouped by kind in stacked sections: agents by
-profile (claude, codex) on top with the most height, then servers, tools
-such as editors, and shells, each section's windows side by side, with the
-ones that need you first. A server tile is its log tail, a
-shell tile its last command and prompt, an agent tile what it is doing.
-Click a tile to select that window and type into it. While you are typing
-into a window the list dims, the frame turns yellow, and a banner names
-the window; `ctrl+]` returns.
+Select a workspace's row and the right side becomes its board: a panel
+for its agents, one for its shells (editors and other tools sit there
+too), and one for its servers, each a row of tabs over the window shown,
+with the machine's stats down the right side. Windows that need you come
+first in their row. `l` and `h` (or the arrow keys) change the tab in the
+focused panel, `J` and `K` move the focus between panels, and a click on a
+tab shows that window. `i`, or a click on the window itself, starts
+typing into it right there: the panel heading turns into a yellow
+`TYPING INTO` banner, the list dims, and the board keeps updating around
+it; `ctrl+]` returns. The board captures every window a few times a second
+(one capture per workspace per tick, inside the container for a container
+workspace) and faster while you type.
 
 ## What else it shows
 
-The header carries the box's load (with a sparkline of the last samples),
-memory, disk for the projects filesystem, process count, and uptime,
-refreshed every poll. An environment's row shows charts of load and memory
-over the last minutes and a CPU sparkline per container. A workspace
+The header carries the box's cpu (with a sparkline of the last samples),
+load, memory, disk for the projects filesystem, process count, and uptime,
+refreshed every poll. An environment's row, and the board's stats column,
+chart cpu and memory over the last minutes, network in and out, the disk
+gauge, disk reads and writes on Linux, and a CPU sparkline per container.
+On the box these come from `/proc`; on a Mac from `sysctl`, `vm_stat`,
+`top`, and `netstat`. A workspace
 row carries its container's CPU and memory from `docker stats`, refreshed
 on the slow tick. An agent's block shows its process tree (pid, CPU, RSS,
 process count, time up) and, for agents in `main`, its git branch and how
@@ -132,8 +136,12 @@ by name with its keys, and an action that does not apply says why.
 | `j` `k`        | move (headers are skipped); `g g` `G` top and bottom      |
 | `enter`, `i`, or click | interact: type into the agent in the right pane; `ctrl+]` leaves |
 | `f`            | full screen: hand this whole terminal to the agent's pane  |
-| `tab`          | focus the agent you focused last                          |
+| `'`            | focus the agent you focused last                          |
 | `n`            | jump to the next agent that needs you                     |
+| `enter`        | on a window: type into it; on a heading: fold everything except the path to it, or unfold everything |
+| `tab`, `z`     | fold or unfold this level: the environment or workspace under the cursor (on a window, its workspace) |
+| `i`            | type into the window under the cursor, or the one shown in the board's focused panel |
+| `h` `l` `J` `K` | on a board: previous or next tab, previous or next panel |
 | `A`            | show only agents that need you                            |
 | `/`            | filter by workspace, agent, state, directory              |
 | `m`            | type a line into the agent                                |

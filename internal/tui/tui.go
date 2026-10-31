@@ -66,9 +66,16 @@ type env struct {
 	collapsed bool
 	client    proto.ClientInfo // the tmux client we run in, for the local env
 
-	loadHist []float64            // one sample per machine event (every poll), newest last
-	memHist  []float64            // bytes used
-	cpuHist  map[string][]float64 // container name -> cpu percent
+	// hist is one sample per machine event (every poll), newest last, by series:
+	// load, cpu, mem, rx, tx, dio, and "c:<container>" for container cpu.
+	hist map[string][]float64
+}
+
+func (e *env) sample(name string, v float64) {
+	if e.hist == nil {
+		e.hist = map[string][]float64{}
+	}
+	e.hist[name] = push(e.hist[name], v)
 }
 
 const histLen = 180 // samples kept: six minutes at a two-second poll
@@ -97,6 +104,15 @@ type row struct {
 type tileSpan struct {
 	y0, y1 int
 	x0, x1 int // columns within the panel; 0..0 means the full width
+	panel  string
+	agent  *proto.AgentView
+}
+
+// tabSpan is one tab in a board panel's heading, for clicks.
+type tabSpan struct {
+	y      int
+	x0, x1 int
+	panel  string
 	agent  *proto.AgentView
 }
 
@@ -136,14 +152,17 @@ type Model struct {
 	paletteIdx int
 	palette    []Action
 
-	screen    proto.ScreenResult // the selected agent's pane, pushed by the supervisor as it changes
-	screenFor string
-	paneTop   int                           // screen row where the live pane starts in interact mode
-	paneSkip  int                           // pane rows above the panel when the pane is taller
-	tiles     map[string]proto.ScreenResult // a workspace board: window id -> tail
-	tileSpans []tileSpan                    // where each tile was drawn, for clicks
-	watching  string                        // agent id the supervisor streams frames for on this connection
-	listW     int                           // width of the list column at last render
+	screen     proto.ScreenResult // the selected agent's pane, pushed by the supervisor as it changes
+	screenFor  string
+	paneTop    int                           // screen row where the live pane starts in interact mode
+	paneSkip   int                           // pane rows above the panel when the pane is taller
+	tiles      map[string]proto.ScreenResult // a workspace board: window id -> tail
+	tileSpans  []tileSpan                    // where each tile was drawn, for clicks
+	tabSpans   []tabSpan                     // where each board tab was drawn
+	boardTab   map[string]string             // "workspace/panel" -> window id shown in that panel
+	boardFocus string                        // the board panel keys act on: agents, shells, servers
+	watching   string                        // agent id the supervisor streams frames for on this connection
+	listW      int                           // width of the list column at last render
 
 	listPref int  // list width the person chose (keys or drag); 0 is automatic
 	dragging bool // the divider is being dragged
@@ -314,24 +333,27 @@ func (m *Model) listenEnv(e *env) tea.Cmd {
 func (m *Model) watch() tea.Cmd {
 	a := m.selected()
 	e := m.env()
-	want, wantWS := "", ""
+	want, wantWS, focus := "", "", ""
 	if a != nil && e != nil && e.Client != nil && hasPane(a) && (m.showPreview || m.mode == modeInteract) {
 		want = a.ID
-	} else if e != nil && e.Client != nil && m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].wsID != "" && m.showPreview {
+	} else if e != nil && e.Client != nil && m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].wsID != "" && (m.showPreview || m.mode == modeInteract) {
 		wantWS = m.rows[m.cursor].wsID
+		if t := m.target(); t != nil && m.mode == modeInteract {
+			focus = t.ID // the board streams faster while you type into one of its windows
+		}
 	}
 	key := want
 	if want != "" {
 		key = e.Name + "/" + want
 	} else if wantWS != "" {
-		key = e.Name + "/ws:" + wantWS
+		key = e.Name + "/ws:" + wantWS + "/" + focus
 	}
 	if key == m.watching && !m.fitOnce {
 		return nil
 	}
 	// Stop the stream on the environment we leave, start it on the one we watch.
 	var cmds []tea.Cmd
-	if prevEnv, _, ok := strings.Cut(m.watching, "/"); ok && prevEnv != "" && (want == "" || prevEnv != e.Name) {
+	if prevEnv, _, ok := strings.Cut(m.watching, "/"); ok && prevEnv != "" && ((want == "" && wantWS == "") || e == nil || prevEnv != e.Name) {
 		for _, pe := range m.envs {
 			if pe.Name == prevEnv && pe.Client != nil {
 				pc := pe.Client
@@ -344,17 +366,21 @@ func (m *Model) watch() tea.Cmd {
 			}
 		}
 	}
+	sameBoard := wantWS != "" && strings.HasPrefix(m.watching, e.Name+"/ws:"+wantWS+"/")
 	m.watching = key
 	if a != nil && a.ID != m.screenFor {
 		m.screen = proto.ScreenResult{}
 	}
-	if wantWS != "" {
-		m.tiles = map[string]proto.ScreenResult{}
+	if wantWS != "" && (m.tiles == nil || !sameBoard) {
+		m.tiles = map[string]proto.ScreenResult{} // another workspace: its frames are not ours
 	}
 	if want == "" && wantWS == "" {
 		return tea.Batch(cmds...)
 	}
-	p := proto.WatchParams{AgentRef: proto.AgentRef{Agent: want}, Workspace: wantWS, Rows: 14}
+	p := proto.WatchParams{AgentRef: proto.AgentRef{Agent: want}, Workspace: wantWS, Rows: max(14, m.listHeight()-4)}
+	if wantWS != "" {
+		p.Agent = focus
+	}
 	if m.width >= 100 && want != "" {
 		p.Width, p.Height = m.panelSize()
 	}
@@ -364,7 +390,7 @@ func (m *Model) watch() tea.Cmd {
 	cmds = append(cmds, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if force && p.Agent != "" {
+		if force && p.Workspace == "" && p.Agent != "" {
 			_ = c.Call(ctx, "agent.screen", proto.ScreenParams{AgentRef: p.AgentRef, Width: p.Width, Height: p.Height, Force: true}, nil)
 		}
 		if err := c.Call(ctx, "screen.watch", p, nil); err != nil {
@@ -436,13 +462,145 @@ func savePrefs(p prefs) {
 
 // interactStart puts the keyboard into the selected agent's pane.
 func (m *Model) interactStart() tea.Cmd {
-	a := m.selected()
+	a := m.target()
 	if a == nil {
 		return nil
 	}
 	m.mode = modeInteract
 	m.lastFocused = a.ID
 	return tea.Batch(m.watch(), m.call("agent.ack", proto.AgentRef{Agent: a.ID}, nil, ""))
+}
+
+// target is the window keys go to: the selected row's window, or on a
+// workspace row the tab shown in the board's focused panel.
+func (m *Model) target() *proto.AgentView {
+	if a := m.selected(); a != nil {
+		return a
+	}
+	if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].wsID != "" {
+		for _, p := range m.boardPanels(m.rows[m.cursor].env, m.rows[m.cursor].wsID) {
+			if p.name == m.boardFocus || m.boardFocus == "" {
+				return p.sel
+			}
+		}
+		if ps := m.boardPanels(m.rows[m.cursor].env, m.rows[m.cursor].wsID); len(ps) > 0 {
+			return ps[0].sel
+		}
+	}
+	return nil
+}
+
+// pickTab shows window a in its board panel and, when typing is asked for,
+// starts sending keys there without leaving the board.
+func (m *Model) pickTab(wsID, panel string, a *proto.AgentView, typeInto bool) tea.Cmd {
+	if m.boardTab == nil {
+		m.boardTab = map[string]string{}
+	}
+	m.boardTab[wsID+"/"+panel] = a.ID
+	m.boardFocus = panel
+	if typeInto && (a.Lifecycle == model.LifecycleLive || a.Lifecycle == model.LifecycleShell) {
+		m.mode = modeInteract
+		m.lastFocused = a.ID
+		return tea.Batch(m.watch(), m.call("agent.ack", proto.AgentRef{Agent: a.ID}, nil, ""))
+	}
+	return m.watch()
+}
+
+// cycleTab moves the focused panel's tab by d; cyclePanel moves the focus.
+func (m *Model) cycleTab(d int) tea.Cmd {
+	if m.cursor < 0 || m.cursor >= len(m.rows) || m.rows[m.cursor].wsID == "" {
+		return nil
+	}
+	r := m.rows[m.cursor]
+	for _, p := range m.boardPanels(r.env, r.wsID) {
+		if p.name != m.boardFocus && m.boardFocus != "" {
+			continue
+		}
+		idx := 0
+		for i, a := range p.wins {
+			if a == p.sel {
+				idx = i
+			}
+		}
+		n := len(p.wins)
+		return m.pickTab(r.wsID, p.name, p.wins[((idx+d)%n+n)%n], false)
+	}
+	return nil
+}
+
+func (m *Model) cyclePanel(d int) tea.Cmd {
+	if m.cursor < 0 || m.cursor >= len(m.rows) || m.rows[m.cursor].wsID == "" {
+		return nil
+	}
+	r := m.rows[m.cursor]
+	ps := m.boardPanels(r.env, r.wsID)
+	if len(ps) == 0 {
+		return nil
+	}
+	idx := 0
+	for i, p := range ps {
+		if p.name == m.boardFocus {
+			idx = i
+		}
+	}
+	n := len(ps)
+	p := ps[((idx+d)%n+n)%n]
+	return m.pickTab(r.wsID, p.name, p.sel, false)
+}
+
+// rowWorkspace is the workspace a row belongs to, or "" for an environment header.
+func (m *Model) rowWorkspace(r row) string {
+	switch {
+	case r.wsID != "":
+		return r.wsID
+	case r.agent != nil:
+		return r.agent.WorkspaceID
+	case r.item != nil:
+		return r.item.ws
+	}
+	return ""
+}
+
+// foldAll folds every environment and workspace except the path to the row
+// under the cursor, which stays open as a breadcrumb; when nothing else is
+// open it unfolds everything instead (org-mode's global cycle).
+func (m *Model) foldAll() tea.Cmd {
+	if m.cursor < 0 || m.cursor >= len(m.rows) {
+		return nil
+	}
+	r := m.rows[m.cursor]
+	keepEnv, keepWS := r.env, m.rowWorkspace(r)
+	if m.folded == nil {
+		m.folded = map[string]bool{}
+	}
+	open := false
+	for _, e := range m.envs {
+		if !e.collapsed && e != keepEnv {
+			open = true
+		}
+		for _, ws := range e.state.Workspaces {
+			if !m.folded[e.Name+"/"+ws.ID] && !(e == keepEnv && ws.ID == keepWS) {
+				open = true
+			}
+		}
+	}
+	for _, e := range m.envs {
+		e.collapsed = open && e != keepEnv
+		for _, ws := range e.state.Workspaces {
+			m.folded[e.Name+"/"+ws.ID] = open && !(e == keepEnv && ws.ID == keepWS)
+		}
+	}
+	key := rowKey(r)
+	m.selectedID = ""
+	m.rebuild()
+	for i, row := range m.rows {
+		if rowKey(row) == key {
+			m.cursor = i
+		}
+	}
+	m.snap(-1)
+	m.afterMove()
+	return m.watch()
 }
 
 // pickEnv jumps to environment n, unfolds it, and folds the others when it
@@ -494,7 +652,25 @@ func (m *Model) toggleEnv() tea.Cmd {
 		key := r.env.Name + "/" + r.wsID
 		m.folded[key] = !m.folded[key]
 	default:
-		return nil
+		// On a window's row: fold the workspace it is in and land on its header.
+		ws := m.rowWorkspace(r)
+		if r.env == nil || ws == "" {
+			return nil
+		}
+		if m.folded == nil {
+			m.folded = map[string]bool{}
+		}
+		m.folded[r.env.Name+"/"+ws] = true
+		m.selectedID = ""
+		m.rebuild()
+		for i, row := range m.rows {
+			if row.wsID == ws && row.env == r.env {
+				m.cursor = i
+			}
+		}
+		m.snap(-1)
+		m.afterMove()
+		return m.watch()
 	}
 	m.selectedID = ""
 	cur := m.cursor
@@ -508,7 +684,7 @@ func (m *Model) toggleEnv() tea.Cmd {
 // It is a write to a local socket, done here so keys keep their order; the
 // echo comes back as the next pushed frame.
 func (m *Model) sendKey(text, key string) {
-	a := m.selected()
+	a := m.target()
 	if a == nil {
 		return
 	}
@@ -604,17 +780,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		e, ev := m.envs[msg.env], msg.ev
 		if ev.Type == "machine" {
 			if ev.Machine != nil {
-				e.state.Machine = ev.Machine
-				e.loadHist = push(e.loadHist, ev.Machine.Load1)
-				e.memHist = push(e.memHist, float64(ev.Machine.MemUsed))
+				mc := ev.Machine
+				e.state.Machine = mc
+				e.sample("load", mc.Load1)
+				e.sample("cpu", mc.CPU)
+				e.sample("mem", float64(mc.MemUsed))
+				e.sample("rx", float64(mc.NetRx))
+				e.sample("tx", float64(mc.NetTx))
+				e.sample("dio", float64(mc.DiskRead+mc.DiskWrite))
 			}
 			if ev.Containers != nil {
 				e.state.Containers = ev.Containers
-				if e.cpuHist == nil {
-					e.cpuHist = map[string][]float64{}
-				}
 				for name, cs := range ev.Containers {
-					e.cpuHist[name] = push(e.cpuHist[name], cs.CPU)
+					e.sample("c:"+name, cs.CPU)
 				}
 			}
 			if ev.Extras != nil && !extrasEqual(e.state.Extras, ev.Extras) {
@@ -1012,19 +1190,26 @@ func (m *Model) click(mo tea.Mouse) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	if m.mode != modeInteract && listW < m.width {
-		if a := m.selected(); a != nil && (a.Lifecycle == model.LifecycleLive || a.Lifecycle == model.LifecycleShell) {
-			return m, m.interactStart()
-		}
-		// A board tile: select that window and type into it.
+	if listW < m.width {
 		px := mo.X - listW - 1 // column within the panel
-		for _, ts := range m.tileSpans {
-			if mo.Y >= ts.y0-1 && mo.Y <= ts.y1 && (ts.x1 == 0 || (px >= ts.x0 && px < ts.x1)) {
-				m.selectID(ts.agent.ID)
-				if ts.agent.Lifecycle == model.LifecycleLive || ts.agent.Lifecycle == model.LifecycleShell {
-					return m, m.interactStart()
+		if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].wsID != "" {
+			wsID := m.rows[m.cursor].wsID
+			// A board tab: show that window in its panel. A tile: type into it, in place.
+			for _, ts := range m.tabSpans {
+				if mo.Y == ts.y && px >= ts.x0 && px < ts.x1 {
+					return m, m.pickTab(wsID, ts.panel, ts.agent, m.mode == modeInteract)
 				}
-				return m, m.watch()
+			}
+			for _, ts := range m.tileSpans {
+				if mo.Y >= ts.y0-1 && mo.Y <= ts.y1 && (ts.x1 == 0 || (px >= ts.x0 && px < ts.x1)) {
+					return m, m.pickTab(wsID, ts.panel, ts.agent, true)
+				}
+			}
+			return m, nil
+		}
+		if m.mode != modeInteract {
+			if a := m.selected(); a != nil && (a.Lifecycle == model.LifecycleLive || a.Lifecycle == model.LifecycleShell) {
+				return m, m.interactStart()
 			}
 		}
 	}
@@ -1527,8 +1712,8 @@ func (m *Model) viewHeader() string {
 	right := dim.Render(time.Now().Format("15:04:05") + " ")
 	if e := m.env(); e != nil {
 		if mc := e.state.Machine; mc != nil && mc.MemTotal > 0 {
-			stats := fmt.Sprintf("%s: load %s %.2f  mem %s/%s  disk %s/%s  %d procs  up %s  ", e.Name,
-				spark(e.loadHist, 12, 1), mc.Load1, fmtBytes(mc.MemUsed), fmtBytes(mc.MemTotal), fmtBytes(mc.DiskUsed), fmtBytes(mc.DiskTotal), mc.Procs, model.FormatAge(mc.Uptime))
+			stats := fmt.Sprintf("%s: cpu %s load %.2f  mem %s/%s  disk %s/%s  %d procs  up %s  ", e.Name,
+				spark(e.hist["cpu"], 12, 100), mc.Load1, fmtBytes(mc.MemUsed), fmtBytes(mc.MemTotal), fmtBytes(mc.DiskUsed), fmtBytes(mc.DiskTotal), mc.Procs, model.FormatAge(mc.Uptime))
 			if m.width-ansi.StringWidth(left)-ansi.StringWidth(right) > len(stats)+2 {
 				right = dim.Render(stats) + right
 			}
@@ -1727,28 +1912,8 @@ func (m *Model) viewEnv(e *env, w, h int) string {
 	if e.Err != "" {
 		b.WriteString(errSt.Render(" "+e.Err) + "\n")
 	}
-	if mc := e.state.Machine; mc != nil && mc.MemTotal > 0 {
-		cw := max(20, min(w-14, histLen))
-		span := model.FormatAge(time.Duration(min(len(e.loadHist), cw)) * m.cfg.Supervisor.Poll.Duration)
-		b.WriteString("\n" + bold.Render(" load") + dim.Render(fmt.Sprintf("  %.2f now · last %s", mc.Load1, span)) + "\n")
-		for i, row := range chart(e.loadHist, cw, 4, 1) {
-			label := "    "
-			if i == 0 {
-				label = fmt.Sprintf("%4.1f", maxOf(e.loadHist, 1))
-			} else if i == 3 {
-				label = "   0"
-			}
-			b.WriteString(dim.Render(" "+label+" ") + headerSt.Render(row) + "\n")
-		}
-		b.WriteString("\n" + bold.Render(" memory") + dim.Render(fmt.Sprintf("  %s of %s", fmtBytes(mc.MemUsed), fmtBytes(mc.MemTotal))) + "\n")
-		for i, row := range chart(e.memHist, cw, 2, float64(mc.MemTotal)) {
-			label := "    "
-			if i == 0 {
-				label = fmt.Sprintf("%4s", fmtBytes(mc.MemTotal))
-			}
-			b.WriteString(dim.Render(" "+label+" ") + colors[model.ActivityIdle].Render(row) + "\n")
-		}
-		b.WriteString(fmt.Sprintf("\n disk      %s of %s\n procs     %d\n up        %s\n", fmtBytes(mc.DiskUsed), fmtBytes(mc.DiskTotal), mc.Procs, model.FormatAge(mc.Uptime)))
+	for _, l := range m.statsLines(e, w) {
+		b.WriteString(l + "\n")
 	}
 	windows, agents := 0, 0
 	for _, a := range e.state.Agents {
@@ -1760,18 +1925,6 @@ func (m *Model) viewEnv(e *env, w, h int) string {
 		}
 	}
 	b.WriteString(fmt.Sprintf(" windows   %d in %d workspaces, %d running an agent\n", windows, len(e.state.Workspaces), agents))
-	if len(e.state.Containers) > 0 {
-		b.WriteString(" containers\n")
-		names := make([]string, 0, len(e.state.Containers))
-		for n := range e.state.Containers {
-			names = append(names, n)
-		}
-		sort.Strings(names)
-		for _, n := range names {
-			cs := e.state.Containers[n]
-			b.WriteString(fmt.Sprintf("   %-28s %s %5.1f%% cpu  %s\n", ansi.Truncate(n, 28, "…"), headerSt.Render(spark(e.cpuHist[n], 16, 100)), cs.CPU, cs.Mem))
-		}
-	}
 	b.WriteString("\n" + dim.Render(" Enter folds or unfolds this environment in the list"))
 	out := strings.Split(b.String(), "\n")
 	for len(out) < h {
@@ -1848,53 +2001,47 @@ func (m *Model) viewItem(it *item, w, h int) string {
 	return strings.Join(out[:h], "\n")
 }
 
-// boardKind sorts a window into a board section: an agent by its profile
-// (claude, codex), else a server, a shell, or a tool (editors and the like).
-func boardKind(a *proto.AgentView) string {
+// boardPanel sorts a window into a board panel: agents (any profile),
+// servers (something listening), or shells, which also holds tools such
+// as editors.
+func boardPanel(a *proto.AgentView) string {
 	switch {
 	case a.Profile != "":
-		return a.Profile
+		return "agents"
 	case a.Lifecycle == model.LifecycleShell:
 		return "shells"
 	case len(a.Serving) > 0:
 		return "servers"
 	default:
-		return "tools"
+		return "shells"
 	}
 }
 
-var kindOrder = map[string]int{"claude": 0, "codex": 1, "servers": 3, "tools": 4, "shells": 5}
+var panelOrder = []string{"agents", "shells", "servers"}
 
-func kindRank(k string) int {
-	if r, ok := kindOrder[k]; ok {
-		return r
-	}
-	return 2 // other agent profiles, after the known ones
+// boardPanelView is one panel of the board: its windows and the tab shown.
+type boardPanelView struct {
+	name string
+	wins []*proto.AgentView
+	sel  *proto.AgentView
 }
 
-// viewBoard is a workspace's windows as tiles grouped by kind: a section per
-// kind, stacked, each window side by side within its section. Agents get
-// the most height, then servers, tools, shells; a window that needs you
-// leads its section. Click a tile to type into that window.
-func (m *Model) viewBoard(e *env, wsID string, w, h int) string {
-	type section struct {
-		kind string
-		wins []*proto.AgentView
-	}
-	byKind := map[string][]*proto.AgentView{}
+// boardPanels is a workspace's windows by panel, windows that need you first.
+func (m *Model) boardPanels(e *env, wsID string) []boardPanelView {
+	by := map[string][]*proto.AgentView{}
 	for i := range e.state.Agents {
 		a := &e.state.Agents[i]
 		if a.WorkspaceID == wsID && hasPane(a) {
-			k := boardKind(a)
-			byKind[k] = append(byKind[k], a)
+			k := boardPanel(a)
+			by[k] = append(by[k], a)
 		}
 	}
-	m.tileSpans = nil
-	if len(byKind) == 0 {
-		return m.viewWorkspace(e, wsID, w, h)
-	}
-	var sections []section
-	for k, wins := range byKind {
+	var out []boardPanelView
+	for _, name := range panelOrder {
+		wins := by[name]
+		if len(wins) == 0 {
+			continue
+		}
 		sort.SliceStable(wins, func(i, j int) bool {
 			ai, aj := wins[i].Attention != model.AttentionNone, wins[j].Attention != model.AttentionNone
 			if ai != aj {
@@ -1902,132 +2049,195 @@ func (m *Model) viewBoard(e *env, wsID string, w, h int) string {
 			}
 			return wins[i].Name < wins[j].Name
 		})
-		sections = append(sections, section{k, wins})
+		p := boardPanelView{name: name, wins: wins}
+		want := m.boardTab[wsID+"/"+name]
+		for _, a := range wins {
+			if a.ID == want {
+				p.sel = a
+			}
+		}
+		if p.sel == nil {
+			p.sel = wins[0]
+		}
+		out = append(out, p)
 	}
-	sort.SliceStable(sections, func(i, j int) bool { return kindRank(sections[i].kind) < kindRank(sections[j].kind) })
-	// Height per section by weight: agents 3, servers 2, the rest 1; every section at least 4 rows.
-	weight := func(k string) int {
-		switch kindRank(k) {
-		case 0, 1, 2:
-			return 3
-		case 3:
+	return out
+}
+
+// viewBoard is a workspace as panels: agents, shells, servers, each a row of
+// tabs over the window shown, and the machine's stats down the right side.
+// Click a tab to show that window, click the window to type into it.
+func (m *Model) viewBoard(e *env, wsID string, w, h int) string {
+	m.tileSpans, m.tabSpans = nil, nil
+	panels := m.boardPanels(e, wsID)
+	if len(panels) == 0 {
+		return m.viewWorkspace(e, wsID, w, h)
+	}
+	if m.boardFocus == "" {
+		m.boardFocus = panels[0].name
+	}
+	statsW := 0
+	if w >= 100 {
+		statsW = min(44, w/3)
+	}
+	leftW := w - statsW
+	if statsW > 0 {
+		leftW--
+	}
+	body := h - 1
+	weight := func(name string) int {
+		if name == "agents" {
 			return 2
 		}
 		return 1
 	}
 	total := 0
-	for _, sc := range sections {
-		total += weight(sc.kind)
+	for _, p := range panels {
+		total += weight(p.name)
 	}
-	body := h - 1
-	type seg struct {
-		x    int
-		text string
+	pad := func(l string, width int) string {
+		l = ansi.Truncate(l, width, "")
+		return l + strings.Repeat(" ", max(0, width-ansi.StringWidth(l)))
 	}
-	rows := make([][]seg, body)
+	left := make([]string, 0, body)
 	y := 0
-	for si, sc := range sections {
-		sh := body * weight(sc.kind) / max(1, total)
-		if si == len(sections)-1 {
-			sh = body - y
+	typing := m.mode == modeInteract
+	for i, p := range panels {
+		ph := body * weight(p.name) / max(1, total)
+		if i == len(panels)-1 {
+			ph = body - y
 		}
-		sh = max(4, sh)
-		if y+sh > body {
-			sh = body - y
+		ph = max(4, ph)
+		if y+ph > body {
+			ph = body - y
 		}
-		if sh < 2 {
+		if ph < 2 {
 			break
 		}
-		// The section's heading row, then its tiles side by side (at most four per row).
-		heading := headerSt.Render(" "+sc.kind) + dim.Render(fmt.Sprintf("  %d", len(sc.wins)))
-		rows[y] = append(rows[y], seg{0, heading + dim.Render(strings.Repeat("─", max(0, w-ansi.StringWidth(heading)-1)))})
-		perRow := min(4, len(sc.wins))
-		tileRows := (len(sc.wins) + perRow - 1) / perRow
-		th := (sh - 1) / tileRows
-		for ti, a := range sc.wins {
-			col, row := ti%perRow, ti/perRow
-			tw := (w - (perRow - 1)) / perRow
-			tx := col * (tw + 1)
-			if col == perRow-1 {
-				tw = w - tx
-			}
-			ty := y + 1 + row*th
-			if th < 2 || tw < 8 {
-				continue
-			}
-			lines := []string{ansi.Truncate(m.tileHeading(a, tw), tw, "…")}
-			tail := m.tiles[a.ID].Lines
-			if len(tail) > th-1 {
-				tail = tail[len(tail)-(th-1):]
-			}
-			for k := 0; k < th-1; k++ {
-				l := ""
-				if k < len(tail) {
-					l = " " + tail[k] + "\x1b[0m"
-				}
-				lines = append(lines, l)
-			}
-			for k, l := range lines {
-				if ty+k >= body {
-					break
-				}
-				cut := ansi.Truncate(l, tw, "")
-				rows[ty+k] = append(rows[ty+k], seg{tx, cut + strings.Repeat(" ", max(0, tw-ansi.StringWidth(cut)))})
-			}
-			m.tileSpans = append(m.tileSpans, tileSpan{y0: ty + 2, y1: ty + 1 + th, x0: tx, x1: tx + tw, agent: a})
+		// The heading: the panel's name, then a tab per window.
+		focused := p.name == m.boardFocus
+		var hb strings.Builder
+		title := " " + p.name + " "
+		switch {
+		case focused && typing:
+			title = interactBar.Render(" TYPING INTO " + p.sel.Name + " ")
+		case focused:
+			title = headerSt.Render(title)
+		default:
+			title = dim.Render(title)
 		}
-		y += sh
+		hb.WriteString(title + " ")
+		x := ansi.StringWidth(title) + 1
+		for _, a := range p.wins {
+			lab := " " + a.Name + " "
+			if a.Attention != model.AttentionNone {
+				lab = " !" + a.Name + " "
+			}
+			lw := ansi.StringWidth(lab)
+			if x+lw > leftW {
+				break
+			}
+			st := dim
+			switch {
+			case a == p.sel && focused:
+				st = cursorSt
+			case a == p.sel:
+				st = bold
+			case a.Attention != model.AttentionNone:
+				st = attnSt
+			}
+			m.tabSpans = append(m.tabSpans, tabSpan{y: y + 2, x0: x, x1: x + lw, panel: p.name, agent: a})
+			hb.WriteString(st.Render(lab) + " ")
+			x += lw + 1
+		}
+		hb.WriteString(dim.Render(strings.Repeat("─", max(0, leftW-x))))
+		left = append(left, pad(hb.String(), leftW))
+		// The window itself: the bottom of its pane, as many rows as the panel has.
+		tail := m.tiles[p.sel.ID].Lines
+		if len(tail) > ph-1 {
+			tail = tail[len(tail)-(ph-1):]
+		}
+		for k := 0; k < ph-1; k++ {
+			l := ""
+			if k < len(tail) {
+				l = " " + tail[k] + "\x1b[0m"
+			}
+			left = append(left, pad(l, leftW))
+		}
+		m.tileSpans = append(m.tileSpans, tileSpan{y0: y + 3, y1: y + ph + 1, x0: 0, x1: leftW, panel: p.name, agent: p.sel})
+		y += ph
+	}
+	for len(left) < body {
+		left = append(left, strings.Repeat(" ", leftW))
+	}
+	var stats []string
+	if statsW > 0 {
+		head := bold.Render(" " + e.Name)
+		if e.state.Host != "" {
+			head += dim.Render("  " + e.state.Host)
+		}
+		stats = append([]string{head}, m.statsLines(e, statsW)...)
 	}
 	out := []string{ansi.Truncate(m.workspaceTitle(e, wsID), w, "…")}
 	for yy := 0; yy < body; yy++ {
-		segs := rows[yy]
-		sort.Slice(segs, func(i, j int) bool { return segs[i].x < segs[j].x })
-		var b strings.Builder
-		x := 0
-		for _, sg := range segs {
-			for x < sg.x {
-				b.WriteString(dim.Render("│"))
-				x++
+		line := left[yy]
+		if statsW > 0 {
+			sl := ""
+			if yy < len(stats) {
+				sl = stats[yy]
 			}
-			b.WriteString(sg.text)
-			x += ansi.StringWidth(sg.text)
+			line += dim.Render("│") + pad(sl, statsW)
 		}
-		line := b.String()
-		out = append(out, line+strings.Repeat(" ", max(0, w-ansi.StringWidth(line))))
-	}
-	for len(out) < h {
-		out = append(out, strings.Repeat(" ", w))
+		out = append(out, line)
 	}
 	return strings.Join(out[:h], "\n")
 }
 
-// tileHeading is a tile's one-line heading: glyph, name, state, and a rule.
-func (m *Model) tileHeading(a *proto.AgentView, w int) string {
-	st := colors[a.Activity]
-	glyph := glyphs[a.Activity]
-	state := string(a.Activity)
-	switch {
-	case a.Lifecycle == model.LifecycleShell:
-		glyph, state, st = "$", "shell", dim
-	case a.Lifecycle == model.LifecycleExited:
-		glyph, state, st = "·", "exited", dim
-	case len(a.Serving) > 0 && a.Observation.Source != model.SourceHook:
-		glyph, state, st = "⇄", fmt.Sprintf(":%d", a.Serving[0]), headerSt
-	case a.Activity == model.ActivityUnknown:
-		state = a.Command
-		if a.Profile != "" {
-			state = a.Profile // "claude", not the version its binary is named after
+// statsLines is the machine block: cpu, memory, network and disk, each as
+// its numbers now and a chart of the last minutes, then the containers.
+func (m *Model) statsLines(e *env, w int) []string {
+	mc := e.state.Machine
+	if mc == nil || mc.MemTotal == 0 {
+		return []string{dim.Render(" no stats yet")}
+	}
+	cw := max(10, min(w-2, histLen))
+	var out []string
+	add := func(l string) { out = append(out, l) }
+	label := func(name, val string) string { return bold.Render(" "+name) + dim.Render("  "+val) }
+	span := model.FormatAge(time.Duration(min(len(e.hist["cpu"]), cw)) * m.cfg.Supervisor.Poll.Duration)
+	add(label("cpu", fmt.Sprintf("%.0f%% · load %.2f · last %s", mc.CPU, mc.Load1, span)))
+	for _, r := range chart(e.hist["cpu"], cw, 3, 100) {
+		add(" " + headerSt.Render(r))
+	}
+	add(label("memory", fmt.Sprintf("%s of %s", fmtBytes(mc.MemUsed), fmtBytes(mc.MemTotal))))
+	for _, r := range chart(e.hist["mem"], cw, 2, float64(mc.MemTotal)) {
+		add(" " + colors[model.ActivityIdle].Render(r))
+	}
+	add(label("network", fmt.Sprintf("↓ %s/s  ↑ %s/s", fmtBytes(mc.NetRx), fmtBytes(mc.NetTx))))
+	add(" " + colors[model.ActivityWorking].Render(spark(e.hist["rx"], cw, 1)))
+	add(" " + colors[model.ActivityWaiting].Render(spark(e.hist["tx"], cw, 1)))
+	add(label("disk", fmt.Sprintf("%s of %s", fmtBytes(mc.DiskUsed), fmtBytes(mc.DiskTotal))))
+	add(" " + bar(float64(mc.DiskUsed)/float64(max(1, mc.DiskTotal)), cw))
+	if mc.OS == "linux" {
+		add(label("disk io", fmt.Sprintf("r %s/s  w %s/s", fmtBytes(mc.DiskRead), fmtBytes(mc.DiskWrite))))
+		add(" " + colors[model.ActivityDone].Render(spark(e.hist["dio"], cw, 1)))
+	}
+	add(dim.Render(fmt.Sprintf(" %d procs · up %s", mc.Procs, model.FormatAge(mc.Uptime))))
+	if len(e.state.Containers) > 0 {
+		add("")
+		add(bold.Render(" containers"))
+		names := make([]string, 0, len(e.state.Containers))
+		for n := range e.state.Containers {
+			names = append(names, n)
 		}
-		if state == "" {
-			state = "running"
+		sort.Strings(names)
+		nw := max(8, w-2-18-8)
+		for _, n := range names {
+			cs := e.state.Containers[n]
+			add(fmt.Sprintf(" %-*s %s %3.0f%% %s", nw, ansi.Truncate(n, nw, "…"), headerSt.Render(spark(e.hist["c:"+n], 10, 100)), cs.CPU, cs.Mem))
 		}
 	}
-	label := " " + st.Render(glyph) + " " + bold.Render(a.Name) + "  " + st.Render(state)
-	if a.Attention != model.AttentionNone {
-		label += "  " + attnSt.Render("! "+attentionWhy(a.Attention))
-	}
-	label = ansi.Truncate(label, w-2, "…")
-	return label + " " + dim.Render(strings.Repeat("─", max(0, w-ansi.StringWidth(label)-1)))
+	return out
 }
 
 func (m *Model) workspaceTitle(e *env, wsID string) string {

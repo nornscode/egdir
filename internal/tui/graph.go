@@ -38,6 +38,15 @@ func spark(values []float64, width int, top float64) string {
 	return b.String()
 }
 
+// bar is a horizontal gauge of frac (0..1) in width cells.
+func bar(frac float64, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	n := int(math.Round(math.Max(0, math.Min(1, frac)) * float64(width)))
+	return strings.Repeat("▓", n) + strings.Repeat("░", width-n)
+}
+
 // chart renders the last width samples as height rows of block characters,
 // like a column chart, scaled to the series' maximum (or to top). The
 // first returned row is the top of the chart.

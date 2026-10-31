@@ -339,20 +339,35 @@ func TestRebuildKeepsTheCursorOnAHeader(t *testing.T) {
 	}
 }
 
-func TestBoardKinds(t *testing.T) {
+func TestBoardPanels(t *testing.T) {
 	cases := map[string]proto.AgentView{
-		"claude":  {Agent: model.Agent{Profile: "claude", Lifecycle: model.LifecycleLive}},
+		"agents":  {Agent: model.Agent{Profile: "claude", Lifecycle: model.LifecycleLive}},
 		"shells":  {Agent: model.Agent{Lifecycle: model.LifecycleShell}},
 		"servers": {Agent: model.Agent{Lifecycle: model.LifecycleLive}, Serving: []int{4000}},
-		"tools":   {Agent: model.Agent{Lifecycle: model.LifecycleLive, Command: "nvim"}},
 	}
 	for want, a := range cases {
-		if got := boardKind(&a); got != want {
+		if got := boardPanel(&a); got != want {
 			t.Errorf("%v: %q, want %q", a.Agent, got, want)
 		}
 	}
-	if kindRank("claude") >= kindRank("servers") || kindRank("servers") >= kindRank("shells") || kindRank("aider") != 2 {
-		t.Fatal("kind order")
+	tool := proto.AgentView{Agent: model.Agent{Lifecycle: model.LifecycleLive, Command: "nvim"}}
+	if boardPanel(&tool) != "shells" {
+		t.Fatal("a tool sits with the shells")
+	}
+	m := newModel()
+	e := &env{Env: Env{Name: "local"}}
+	e.state.Agents = []proto.AgentView{
+		{Agent: model.Agent{ID: "a", Name: "zed", WorkspaceID: "main", Profile: "claude", Lifecycle: model.LifecycleLive}},
+		{Agent: model.Agent{ID: "b", Name: "ant", WorkspaceID: "main", Profile: "claude", Lifecycle: model.LifecycleLive}, Attention: model.AttentionWaiting},
+		{Agent: model.Agent{ID: "s", Name: "sh", WorkspaceID: "main", Lifecycle: model.LifecycleShell}},
+	}
+	ps := m.boardPanels(e, "main")
+	if len(ps) != 2 || ps[0].name != "agents" || ps[0].sel.ID != "b" || ps[1].name != "shells" {
+		t.Fatalf("panels %+v", ps)
+	}
+	m.boardTab = map[string]string{"main/agents": "a"}
+	if ps := m.boardPanels(e, "main"); ps[0].sel.ID != "a" {
+		t.Fatal("the chosen tab wins")
 	}
 }
 

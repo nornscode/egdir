@@ -52,6 +52,13 @@ func needsPane(m *Model) (bool, string) {
 	return true, ""
 }
 
+func needsBoard(m *Model) (bool, string) {
+	if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].wsID != "" {
+		return true, ""
+	}
+	return false, "select a workspace to use its board"
+}
+
 func needsWindow(m *Model) (bool, string) {
 	a := m.selected()
 	if a == nil {
@@ -72,18 +79,32 @@ func (m *Model) actions() []Action {
 		{"nav.page_down", "Page down", always, func(m *Model) tea.Cmd { m.move(m.listHeight() / 2); return nil }},
 		{"nav.page_up", "Page up", always, func(m *Model) tea.Cmd { m.move(-m.listHeight() / 2); return nil }},
 		{"agent.focus", "Full screen: hand this whole terminal to the agent's pane", needsWindow, (*Model).focus},
-		{"agent.interact", "Interact: type into the agent (or shell) in the right pane", func(m *Model) (bool, string) {
-			if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].envHeader {
+		{"agent.interact", "Interact: type into the window under the cursor; on a heading, fold or unfold everything but the path to it", func(m *Model) (bool, string) {
+			if m.cursor >= 0 && m.cursor < len(m.rows) && (m.rows[m.cursor].envHeader || m.rows[m.cursor].wsID != "") {
 				return true, ""
 			}
 			return needsPane(m)
 		}, func(m *Model) tea.Cmd {
-			if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].envHeader {
-				return m.toggleEnv()
+			if m.cursor >= 0 && m.cursor < len(m.rows) && (m.rows[m.cursor].envHeader || m.rows[m.cursor].wsID != "") {
+				return m.foldAll()
 			}
 			return m.interactStart()
 		}},
-		{"env.toggle", "Fold or unfold the environment under the cursor", always, (*Model).toggleEnv},
+		{"board.type", "Type into the window under the cursor, or the one shown in the board's focused panel", func(m *Model) (bool, string) {
+			a := m.target()
+			if a == nil {
+				return false, "no window selected"
+			}
+			if a.Lifecycle != model.LifecycleLive && a.Lifecycle != model.LifecycleShell {
+				return false, fmt.Sprintf("%s is %s", a.Name, a.Lifecycle)
+			}
+			return true, ""
+		}, (*Model).interactStart},
+		{"board.next_tab", "Board: show the next window in the focused panel", needsBoard, func(m *Model) tea.Cmd { return m.cycleTab(1) }},
+		{"board.prev_tab", "Board: show the previous window in the focused panel", needsBoard, func(m *Model) tea.Cmd { return m.cycleTab(-1) }},
+		{"board.next_panel", "Board: focus the next panel (agents, shells, servers)", needsBoard, func(m *Model) tea.Cmd { return m.cyclePanel(1) }},
+		{"board.prev_panel", "Board: focus the previous panel", needsBoard, func(m *Model) tea.Cmd { return m.cyclePanel(-1) }},
+		{"env.toggle", "Fold or unfold this level: the environment or workspace under the cursor (on a window, its workspace)", always, (*Model).toggleEnv},
 		{"agent.fit", "Resize the agent's pane to this panel even while others view it", needsLive, func(m *Model) tea.Cmd {
 			m.fitOnce = true
 			return m.watch()

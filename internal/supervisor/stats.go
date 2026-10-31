@@ -1,67 +1,15 @@
 package supervisor
 
 import (
-	"bufio"
 	"context"
-	"os"
 	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/nornscode/egdir/internal/proto"
 )
-
-// Machine stats come from /proc on Linux. Elsewhere only disk is known.
-func readMachine(projects string) proto.Machine {
-	var m proto.Machine
-	if b, err := os.ReadFile("/proc/loadavg"); err == nil {
-		if f := strings.Fields(string(b)); len(f) > 0 {
-			m.Load1, _ = strconv.ParseFloat(f[0], 64)
-		}
-	}
-	if f, err := os.Open("/proc/meminfo"); err == nil {
-		var total, avail uint64
-		sc := bufio.NewScanner(f)
-		for sc.Scan() {
-			fields := strings.Fields(sc.Text())
-			if len(fields) < 2 {
-				continue
-			}
-			v, _ := strconv.ParseUint(fields[1], 10, 64)
-			switch fields[0] {
-			case "MemTotal:":
-				total = v * 1024
-			case "MemAvailable:":
-				avail = v * 1024
-			}
-		}
-		f.Close()
-		m.MemTotal, m.MemUsed = total, total-avail
-	}
-	if b, err := os.ReadFile("/proc/uptime"); err == nil {
-		if f := strings.Fields(string(b)); len(f) > 0 {
-			secs, _ := strconv.ParseFloat(f[0], 64)
-			m.Uptime = time.Duration(secs) * time.Second
-		}
-	}
-	if entries, err := os.ReadDir("/proc"); err == nil {
-		for _, e := range entries {
-			if n := e.Name(); n[0] >= '0' && n[0] <= '9' {
-				m.Procs++
-			}
-		}
-	}
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(projects, &st); err == nil {
-		m.DiskTotal = st.Blocks * uint64(st.Bsize)
-		m.DiskUsed = (st.Blocks - st.Bavail) * uint64(st.Bsize)
-	}
-	m.OS = runtime.GOOS
-	return m
-}
 
 // procTable is one `ps` listing: pid -> (ppid, %cpu, rss bytes, seconds up).
 type procRow struct {

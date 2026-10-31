@@ -145,6 +145,8 @@ func run(args []string) error {
 		if err := c.Call(ctx, "daemon.stop", nil, nil); err != nil && !strings.Contains(err.Error(), "closed the connection") {
 			return err
 		}
+		// Wait for it to let go of the socket, so the next command's daemon is not turned away by the lock.
+		client.WaitGone(socketOf(cfg), 5*time.Second)
 		fmt.Println("supervisor stopped; the next eg command starts a fresh one")
 		return nil
 	}
@@ -197,6 +199,14 @@ func connectEnv(cfg config.Config, e config.NamedEnvironment) (*client.Client, e
 	}
 	exe, _ := os.Executable()
 	return client.Connect(cfg.Paths.Socket, exe, cfg.Paths.Log)
+}
+
+// socketOf is the socket the CLI's environment is reached on.
+func socketOf(cfg config.Config) string {
+	if t := boxOf(cliEnv(cfg)); t != nil {
+		return t.Socket()
+	}
+	return cfg.Paths.Socket
 }
 
 func runDaemon(cfg config.Config) error {

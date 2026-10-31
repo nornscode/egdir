@@ -90,10 +90,15 @@ type AgentView struct {
 type Machine struct {
 	OS        string        `json:"os"`
 	Load1     float64       `json:"load1"`
+	CPU       float64       `json:"cpu"` // percent busy over the last poll interval, all cores
 	MemUsed   uint64        `json:"mem_used"`
 	MemTotal  uint64        `json:"mem_total"`
 	DiskUsed  uint64        `json:"disk_used"` // the filesystem holding the projects
 	DiskTotal uint64        `json:"disk_total"`
+	DiskRead  uint64        `json:"disk_read"`  // bytes per second over the last poll interval
+	DiskWrite uint64        `json:"disk_write"` // (Linux; zero elsewhere)
+	NetRx     uint64        `json:"net_rx"`     // bytes per second, all interfaces but loopback
+	NetTx     uint64        `json:"net_tx"`
 	Procs     int           `json:"procs"`
 	Uptime    time.Duration `json:"uptime"`
 }
@@ -260,7 +265,8 @@ type WatchParams struct {
 	Width  int `json:"width,omitempty"`
 	Height int `json:"height,omitempty"`
 	// Workspace instead of Agent streams the bottom Rows of every window in
-	// the workspace (a board), each as its own "screen" event, at a gentler rate.
+	// the workspace (a board), each as its own "screen" event, at a gentler
+	// rate; with Agent set as well, at a typing rate.
 	Workspace string `json:"workspace,omitempty"`
 	Rows      int    `json:"rows,omitempty"`
 }

@@ -49,6 +49,7 @@ type Service struct {
 	stopCh     chan struct{}
 
 	machine    proto.Machine
+	counters   counters // the previous reading, for rates
 	containers map[string]proto.ContainerStats
 	procs      map[int]procRow
 	panePIDs   map[string]int             // agent id -> pane pid
@@ -103,7 +104,7 @@ func New(cfg config.Config, st *store.Store, logger *log.Logger) *Service {
 		local:      tmux.Server{SocketName: cfg.Tmux.SocketName},
 		workspaces: map[string]*model.Workspace{}, agents: map[string]*model.Agent{}, unreachable: map[string]bool{},
 		panePIDs: map[string]int{}, git: map[string]*proto.GitStats{}, hooked: map[string]bool{},
-		now: time.Now, skipCmd: filepath.Base(exe),
+		now: time.Now, skipCmd: filepath.Base(exe), stopCh: make(chan struct{}),
 	}
 	s.forward = NewForwarderFromEnv(logger.Printf)
 	return s
@@ -288,9 +289,11 @@ func (s *Service) view(a *model.Agent) proto.AgentView {
 // pollMachine refreshes the box's stats and the process table (cheap) and
 // tells subscribers.
 func (s *Service) pollMachine(ctx context.Context) {
-	m := readMachine(s.cfg.Paths.Projects)
+	m, c := readMachine(ctx, s.cfg.Paths.Projects)
 	procs := readProcs(ctx)
 	s.mu.Lock()
+	rates(&m, s.counters, c)
+	s.counters = c
 	s.machine, s.procs = m, procs
 	ev := proto.Event{Type: "machine", At: s.now(), Machine: &m, Containers: s.containers, Extras: s.extras}
 	s.mu.Unlock()

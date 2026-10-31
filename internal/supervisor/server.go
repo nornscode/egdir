@@ -65,7 +65,16 @@ func (d *Daemon) Serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	// A daemon that was just asked to stop may hold the lock for a moment longer; give it that moment.
+	locked := false
+	for tries := 0; tries < 30 && !locked; tries++ {
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+			locked = true
+		} else {
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	if !locked {
 		f.Close()
 		return ErrAlreadyRunning
 	}
@@ -81,7 +90,6 @@ func (d *Daemon) Serve(ctx context.Context) error {
 	}
 	_ = os.Chmod(d.socket, 0o600)
 	defer ln.Close()
-	defer os.Remove(d.socket)
 	if err := d.svc.Start(ctx); err != nil {
 		return err
 	}
@@ -92,6 +100,8 @@ func (d *Daemon) Serve(ctx context.Context) error {
 		case <-d.svc.Done():
 		}
 		ln.Close()
+		// Take our socket away now, before a successor makes its own at this path.
+		_ = os.Remove(d.socket)
 	}()
 	for {
 		conn, err := ln.Accept()

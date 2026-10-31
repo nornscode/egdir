@@ -52,11 +52,8 @@ func Connect(socket, exe string, logPath string) (*Client, error) {
 		if replaced := c.replaceIfStale(exe); !replaced {
 			return c, nil
 		}
-		// The old daemon is leaving; start a fresh one below.
-		time.Sleep(400 * time.Millisecond)
-		if c2, err := Dial(socket); err == nil {
-			return c2, nil
-		}
+		// The old daemon is leaving; wait for it to let go of the lock, then start a fresh one below.
+		WaitGone(socket, 5*time.Second)
 	}
 	cmd := exec.Command(exe, "daemon")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -84,11 +81,27 @@ func Connect(socket, exe string, logPath string) (*Client, error) {
 		if c, err = Dial(socket); err == nil {
 			return c, nil
 		}
+		if st, serr := cmd.Process.Wait(); serr == nil && st != nil && st.Exited() {
+			break // it lost the lock race to a daemon that is on its way out; nothing to wait for
+		}
 	}
 	return nil, fmt.Errorf("daemon did not answer on %s within 5s; see %s", socket, logPath)
 }
 
 func (c *Client) Close() error { return c.conn.Close() }
+
+// WaitGone waits until nothing answers on the socket, or the timeout passes.
+func WaitGone(socket string, timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		c, err := Dial(socket)
+		if err != nil {
+			return
+		}
+		c.Close()
+		time.Sleep(100 * time.Millisecond)
+	}
+}
 
 // replaceIfStale asks an on-demand daemon built from another binary than
 // exe to stop, so the caller can start one that matches. A daemon run as a

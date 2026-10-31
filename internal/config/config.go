@@ -92,18 +92,20 @@ var Actions = []string{
 	"agent.launch", "agent.resume", "agent.forget", "workspace.create",
 	"view.filter", "view.attention", "view.gone", "view.refresh", "view.preview", "view.list_narrower", "view.list_wider",
 	"palette.open", "help.toggle", "app.quit", "env.toggle",
+	"board.next_tab", "board.prev_tab", "board.next_panel", "board.prev_panel", "board.type",
 }
 
 func DefaultKeys() map[string][]string {
 	return map[string][]string{
 		"nav.down": {"j", "down"}, "nav.up": {"k", "up"}, "nav.top": {"g g", "home"}, "nav.bottom": {"G", "end"},
 		"nav.page_down": {"ctrl+d", "pgdown"}, "nav.page_up": {"ctrl+u", "pgup"},
-		"agent.interact": {"enter", "i"}, "agent.focus": {"f"}, "agent.last": {"tab", "'"}, "agent.next_attention": {"n"},
+		"agent.interact": {"enter"}, "board.type": {"i"}, "agent.focus": {"f"}, "agent.last": {"'"}, "agent.next_attention": {"n"},
 		"agent.interrupt": {"x"}, "agent.ack": {"a"}, "agent.send": {"m"},
 		"agent.launch": {"c"}, "agent.resume": {"R"}, "agent.forget": {"D"}, "workspace.create": {"C"},
 		"view.filter": {"/"}, "view.attention": {"A"}, "view.gone": {"."}, "view.refresh": {"r"}, "view.preview": {"p"},
 		"view.list_narrower": {"<", "H"}, "view.list_wider": {">", "L"},
-		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "env.toggle": {"z"},
+		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "env.toggle": {"tab", "z"},
+		"board.next_tab": {"l", "right"}, "board.prev_tab": {"h", "left"}, "board.next_panel": {"J"}, "board.prev_panel": {"K"},
 	}
 }
 

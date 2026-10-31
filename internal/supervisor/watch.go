@@ -191,6 +191,13 @@ func (s *Service) watchWorkspace(ctx context.Context, p proto.WatchParams, push 
 	if len(server.Prefix) > 0 {
 		interval = 800 * time.Millisecond
 	}
+	if p.Agent != "" {
+		// Someone is typing into one of the windows: keep the echo close behind the keys.
+		interval = 120 * time.Millisecond
+		if len(server.Prefix) > 0 {
+			interval = 300 * time.Millisecond
+		}
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	wt := &Watch{stop: cancel}
 	go func() {
