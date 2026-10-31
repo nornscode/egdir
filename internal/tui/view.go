@@ -49,7 +49,7 @@ func (m *Model) showFooter() bool { return len(m.rows) > 0 || m.flashing() || m.
 
 func (m *Model) bodyTop() int {
 	if m.showHeader() {
-		return 1
+		return 2 // the header and a blank line under it
 	}
 	return 0
 }
@@ -58,7 +58,7 @@ func (m *Model) bodyTop() int {
 func (m *Model) bodyHeight() int {
 	h := m.height - 1 - m.bodyTop() - len(m.askLines(m.width))
 	if m.showFooter() {
-		h--
+		h -= 2 // the footer and a blank line above it
 	}
 	return max(0, h)
 }
@@ -84,7 +84,7 @@ func (m *Model) View() tea.View {
 	}
 	var parts []string
 	if m.showHeader() {
-		parts = append(parts, m.viewHeader())
+		parts = append(parts, m.viewHeader(), "")
 	}
 	if h := m.bodyHeight(); h > 0 {
 		switch m.mode {
@@ -95,6 +95,9 @@ func (m *Model) View() tea.View {
 		default:
 			parts = append(parts, m.viewMain(h))
 		}
+	}
+	if m.showFooter() {
+		parts = append(parts, "")
 	}
 	parts = append(parts, m.askLines(m.width)...)
 	if m.showFooter() {
@@ -184,6 +187,7 @@ func (m *Model) viewMain(h int) string {
 
 func (m *Model) viewList(w, h int) string {
 	lines := make([]string, 0, h)
+	cw := w - 1 // rows lay out one column narrower: the gutter on the left
 	if len(m.rows) == 0 && (m.filter != "" || m.attentionOnly) {
 		lines = append(lines, dim.Render("  nothing matches"))
 	}
@@ -192,19 +196,21 @@ func (m *Model) viewList(w, h int) string {
 		r := m.rows[i]
 		switch {
 		case r.thread != nil:
-			lines = append(lines, m.renderThread(r, w, i == m.cursor))
+			lines = append(lines, m.renderThread(r, cw, i == m.cursor))
 		case r.agent != nil:
-			lines = append(lines, m.renderAgent(r.agent, w, i == m.cursor, r.indent))
+			lines = append(lines, m.renderAgent(r.agent, cw, i == m.cursor, r.indent))
 		case r.item != nil:
-			lines = append(lines, m.renderItem(r.item, w, i == m.cursor))
+			lines = append(lines, m.renderItem(r.item, cw, i == m.cursor))
+		case r.spacer:
+			lines = append(lines, "")
 		case r.note != "":
-			lines = append(lines, dim.Render(ansi.Truncate("     · "+r.note, w, "…")))
+			lines = append(lines, dim.Render(ansi.Truncate("     · "+r.note, cw, "…")))
 		case r.envHeader:
-			lines = append(lines, m.renderEnv(r.env, w, i == m.cursor))
+			lines = append(lines, m.renderEnv(r.env, cw, i == m.cursor))
 		default:
-			line := ansi.Truncate(" "+r.header, w, "…")
+			line := ansi.Truncate(" "+r.header, cw, "…")
 			if i == m.cursor {
-				lines = append(lines, cursorSt.Render(line+strings.Repeat(" ", max(0, w-ansi.StringWidth(line)))))
+				lines = append(lines, cursorSt.Render(line+strings.Repeat(" ", max(0, cw-ansi.StringWidth(line)))))
 			} else {
 				lines = append(lines, headerSt.Render(line))
 			}
@@ -214,7 +220,9 @@ func (m *Model) viewList(w, h int) string {
 		lines = append(lines, "")
 	}
 	for i, l := range lines {
-		lines[i] = ansi.Truncate(l, w, "") + strings.Repeat(" ", max(0, w-ansi.StringWidth(l)))
+		// One column of gutter on the left, so rows do not touch the edge.
+		l = " " + ansi.Truncate(l, cw, "")
+		lines[i] = l + strings.Repeat(" ", max(0, w-ansi.StringWidth(l)))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -484,6 +492,9 @@ func convLines(entries []proto.Entry, w int) []string {
 				}
 			}
 		case "assistant":
+			if i > 0 && entries[i-1].Role != "assistant" {
+				out = append(out, "") // a reply stands apart from the tool calls before it
+			}
 			for _, l := range wrap(en.Text, w-1) {
 				out = append(out, " "+l)
 			}
@@ -537,7 +548,7 @@ func (m *Model) convStart(total, body int) int {
 // scrollPanel moves the conversation by a nav action. Scrolling up stops
 // the following; reaching the end again, or G, resumes it.
 func (m *Model) scrollPanel(id string) {
-	body := m.panelHeight() - 1
+	body := m.panelHeight() - 2 // the title and the blank line under it
 	total := len(convLines(m.conv.entries, m.panelWidth()))
 	maxStart := max(0, total-body)
 	cur := m.convStart(total, body)
@@ -565,8 +576,8 @@ func (m *Model) viewConversation(a *proto.AgentView, w, h int) string {
 	if !m.conv.follow && m.conv.loaded && m.conv.err == "" {
 		extra = "scrolled; " + m.cfg.KeyFor("nav.bottom") + " follows"
 	}
-	lines := []string{m.panelTitle(a, extra)}
-	body := h - 1
+	lines := []string{m.panelTitle(a, extra), ""}
+	body := h - 2
 	var text []string
 	switch {
 	case !m.conv.loaded:
@@ -584,13 +595,13 @@ func (m *Model) viewConversation(a *proto.AgentView, w, h int) string {
 
 // viewPeek is a shell's panel: the last lines of its pane, refreshed each tick.
 func (m *Model) viewPeek(a *proto.AgentView, w, h int) string {
-	lines := []string{m.panelTitle(a, "")}
+	lines := []string{m.panelTitle(a, ""), ""}
 	text := strings.Split(strings.TrimRight(m.peek.text, "\n"), "\n")
 	if m.peek.text == "" {
 		text = nil
 	}
-	if len(text) > h-1 {
-		text = text[len(text)-(h-1):]
+	if len(text) > h-2 {
+		text = text[len(text)-(h-2):]
 	}
 	for _, l := range text {
 		lines = append(lines, " "+l)
@@ -602,6 +613,7 @@ func (m *Model) viewPeek(a *proto.AgentView, w, h int) string {
 func (m *Model) viewThread(th *proto.ThreadView, w, h int) string {
 	lines := []string{
 		bold.Render(" "+th.Name) + dim.Render("  "+th.Workspace),
+		"",
 		" branch    " + th.Branch,
 		dim.Render(" " + th.Dir),
 	}
@@ -623,7 +635,7 @@ func (m *Model) viewEnv(e *env, w, h int) string {
 	} else {
 		title += dim.Render("  this machine")
 	}
-	lines := []string{bold.Render(title)}
+	lines := []string{bold.Render(title), ""}
 	if e.Err != "" {
 		lines = append(lines, errSt.Render(" "+e.Err))
 	}
@@ -658,7 +670,7 @@ func (m *Model) viewWorkspace(e *env, wsID string, w, h int) string {
 	if ws == nil {
 		lines = append(lines, " (gone)")
 	} else {
-		lines = append(lines, bold.Render(" "+ws.Name)+dim.Render("  "+ws.Kind+" on "+e.Name))
+		lines = append(lines, bold.Render(" "+ws.Name)+dim.Render("  "+ws.Kind+" on "+e.Name), "")
 		if ws.Kind == "managed" {
 			lines = append(lines, fmt.Sprintf(" state     %s", ws.State), fmt.Sprintf(" container %s", ws.Container))
 		} else {

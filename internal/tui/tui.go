@@ -54,6 +54,7 @@ const (
 	promptRename
 	promptKill
 	promptCloseThread
+	promptThreadProject // a thread on main needs a project before it can open
 )
 
 // transcriptLimit is how much of a conversation is asked for on select.
@@ -91,6 +92,7 @@ type row struct {
 	indent    bool // a thread's window, drawn beneath its thread
 	item      *item
 	note      string
+	spacer    bool // a blank line between groups; never selected
 }
 
 // item is a selectable non-window entry: a listening server or a tunnel.
@@ -145,6 +147,7 @@ type Model struct {
 	focus         focus
 	pendingKey    string
 	pendingThread string // a thread just asked for; its row is selected when it appears
+	pendingText   string // the first prompt of a thread that still needs its project
 
 	line       textinput.Model // the prompt: the one permanent element
 	input      textinput.Model // the footer line for the filter, the palette, and named prompts
@@ -352,7 +355,7 @@ func (m *Model) listWidth() int {
 	if m.listPref > 0 {
 		return max(20, min(m.listPref, m.width-40))
 	}
-	return min(30, m.width/3)
+	return min(31, m.width/3) // 30 for the rows, one for the gutter
 }
 
 // setListWidth changes the list width and keeps it on disk.
@@ -678,9 +681,53 @@ func (m *Model) submitLine() tea.Cmd {
 	if th := m.selectedThread(); th != nil {
 		return func() tea.Msg { return errMsg{fmt.Errorf("%s has no agent window", th.Name)} }
 	}
-	p := proto.ThreadNewParams{Workspace: m.promptWorkspace(), Name: m.threadName(e, text), Message: text}
+	wsID := m.promptWorkspace()
+	if m.workspaceKind(e, wsID) == "" && e != nil && len(e.state.Workspaces) > 0 {
+		wsID = e.state.Workspaces[0].ID // on an environment heading: its first workspace
+	}
+	if m.workspaceKind(e, wsID) != "managed" {
+		// A managed workspace's thread covers its recipe; on main the thread
+		// needs to know which checkout under ~/projects it is about.
+		m.pendingText = text
+		return m.openPrompt(promptThreadProject)
+	}
+	p := proto.ThreadNewParams{Workspace: wsID, Name: m.threadName(e, text), Message: text}
 	m.pendingThread = p.Name
 	return m.call(e, "thread.new", p, nil, "opened "+p.Name)
+}
+
+// workspaceKind is "main", "session", or "managed" for a workspace id, or "".
+func (m *Model) workspaceKind(e *env, wsID string) string {
+	if e == nil {
+		return ""
+	}
+	for _, ws := range e.state.Workspaces {
+		if ws.ID == wsID {
+			return ws.Kind
+		}
+	}
+	return ""
+}
+
+// guessProject is the project to offer for a new thread on main: the one
+// the last focused window of that workspace lives in, when it is a checkout
+// under [paths] projects.
+func (m *Model) guessProject(e *env, wsID string) string {
+	if e == nil || m.lastFocused == "" {
+		return ""
+	}
+	root := filepath.Clean(m.cfg.Paths.Projects) + string(filepath.Separator)
+	for _, a := range e.state.Agents {
+		if a.ID != m.lastFocused || a.WorkspaceID != wsID || !strings.HasPrefix(a.Dir, root) {
+			continue
+		}
+		rest := strings.TrimPrefix(a.Dir, root)
+		if i := strings.IndexByte(rest, filepath.Separator); i >= 0 {
+			rest = rest[:i]
+		}
+		return rest
+	}
+	return ""
 }
 
 // threadName derives a thread's name from its first prompt: the first three
@@ -1103,6 +1150,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.conv, m.peek = conversation{}, peekState{} // read again over the new connection
 		m.flash, m.flashAt = e.Name+": reconnected", time.Now()
 		return m, tea.Batch(m.reloadEnv(e, false), m.listenEnv(e))
+	case tea.MouseWheelMsg:
+		// The wheel over the panel scrolls the conversation, three lines a notch.
+		mo := msg.Mouse()
+		if mo.X > m.listW && m.inBody(mo.Y) {
+			id := "nav.down"
+			if mo.Button == tea.MouseWheelUp {
+				id = "nav.up"
+			}
+			for i := 0; i < 3; i++ {
+				m.scrollPanel(id)
+			}
+		}
+		return m, nil
 	case tea.MouseClickMsg:
 		mo := msg.Mouse()
 		if mo.Button == tea.MouseLeft && m.width >= 100 && (mo.X == m.listWidth() || mo.X == m.listWidth()-1) && m.inBody(mo.Y) {
@@ -1392,6 +1452,10 @@ func (m *Model) openPrompt(kind promptKind) tea.Cmd {
 		th := m.selectedThread()
 		m.input.Prompt = "close thread " + th.Name + "? its windows close and its worktrees go; the branch stays. "
 		m.input.Placeholder = "y to close, anything else keeps it"
+	case promptThreadProject:
+		m.input.Prompt = "project for this thread: "
+		m.input.Placeholder = "a checkout under " + m.cfg.Paths.Projects + ", e.g. egdir; several: egdir norns"
+		m.input.SetValue(m.guessProject(m.env(), m.promptWorkspace()))
 	}
 	return m.input.Focus()
 }
@@ -1433,6 +1497,15 @@ func (m *Model) submitPrompt(text string) tea.Cmd {
 			p.GitURL = f[1]
 		}
 		return m.call(e, "workspace.create", p, nil, "created "+p.Name)
+	case promptThreadProject:
+		text := m.pendingText
+		m.pendingText = ""
+		if text == "" {
+			return nil
+		}
+		p := proto.ThreadNewParams{Workspace: m.promptWorkspace(), Name: m.threadName(e, text), Message: text, Projects: f}
+		m.pendingThread = p.Name
+		return m.call(e, "thread.new", p, nil, "opened "+p.Name)
 	}
 	return nil
 }
@@ -1580,6 +1653,9 @@ func (m *Model) rebuild() {
 		body := m.envRows(e, q)
 		if len(body) == 0 {
 			continue // nothing there: no heading for it
+		}
+		if len(rows) > 0 {
+			rows = append(rows, row{env: e, spacer: true})
 		}
 		rows = append(rows, row{env: e, envHeader: true})
 		if e.collapsed {
@@ -1801,8 +1877,14 @@ func (m *Model) envRows(e *env, q string) []row {
 			if need > 0 {
 				head += fmt.Sprintf(" · %d!", need)
 			}
+			if len(rows) > 0 {
+				rows = append(rows, row{env: e, spacer: true})
+			}
 			rows = append(rows, row{env: e, header: head, wsID: w.ID})
 			continue
+		}
+		if len(rows) > 0 {
+			rows = append(rows, row{env: e, spacer: true})
 		}
 		rows = append(rows, row{env: e, header: head, wsID: w.ID})
 		rows = append(rows, body...)

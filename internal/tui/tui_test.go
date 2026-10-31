@@ -166,7 +166,7 @@ func TestEmptyStateIsThePromptAlone(t *testing.T) {
 
 func TestOneThreadRendersItsGroup(t *testing.T) {
 	m := mixedModel()
-	want := []string{"env:box", "ws:box/main", "thread:box/th1", "agent:a1", "agent:a2", "agent:a3", "ws:box/ws1", "agent:a4"}
+	want := []string{"env:box", "ws:box/main", "thread:box/th1", "agent:a1", "agent:a2", "agent:a3", "", "ws:box/ws1", "agent:a4"}
 	var got []string
 	for _, r := range m.rows {
 		got = append(got, rowKey(r))
@@ -182,8 +182,8 @@ func TestOneThreadRendersItsGroup(t *testing.T) {
 	if !strings.Contains(lines[0], "eg") || !strings.Contains(lines[0], "1 need you") {
 		t.Fatalf("header: %q", lines[0])
 	}
-	if !strings.Contains(lines[3], "fix-login") || !strings.Contains(lines[3], "working") || !strings.Contains(lines[3], "3m") {
-		t.Fatalf("thread row: %q", lines[3])
+	if !strings.Contains(lines[4], "fix-login") || !strings.Contains(lines[4], "working") || !strings.Contains(lines[4], "3m") {
+		t.Fatalf("thread row: %q", lines[4])
 	}
 	if !strings.HasPrefix(strings.TrimRight(lines[len(lines)-1], " "), "fix-login >") {
 		t.Fatalf("the prompt names its target: %q", lines[len(lines)-1])
@@ -202,7 +202,9 @@ func TestOneThreadRendersItsGroup(t *testing.T) {
 }
 
 func TestPromptStartsAThreadWithADerivedName(t *testing.T) {
-	m, f := testModel(proto.State{Workspaces: []model.Workspace{{ID: "main", Name: "main", Kind: "main"}}})
+	// A managed workspace's thread covers its recipe, so the line opens it at once.
+	m, f := testModel(proto.State{Workspaces: []model.Workspace{{ID: "ws1", Name: "norns-dev", Kind: "managed", State: "ready"}}})
+	press(m, "i") // the workspace row took the focus on load; i brings it to the prompt
 	typeText(m, "Fix the login, please!")
 	if m.line.Value() != "Fix the login, please!" {
 		t.Fatalf("the line should hold what was typed: %q", m.line.Value())
@@ -213,11 +215,53 @@ func TestPromptStartsAThreadWithADerivedName(t *testing.T) {
 		t.Fatalf("no thread.new among %v", f.methods())
 	}
 	p := c.params.(proto.ThreadNewParams)
-	if p.Name != "fix-the-login" || p.Message != "Fix the login, please!" || p.Workspace != "main" {
+	if p.Name != "fix-the-login" || p.Message != "Fix the login, please!" || p.Workspace != "ws1" || len(p.Projects) != 0 {
 		t.Fatalf("params %+v", p)
 	}
 	if m.line.Value() != "" {
 		t.Fatal("the line is cleared once sent; it is never echoed")
+	}
+}
+
+// On main a thread needs a checkout under ~/projects, so the line asks for
+// it first and offers the project of the last focused window.
+func TestPromptOnMainAsksForTheProject(t *testing.T) {
+	m, f := testModel(proto.State{
+		Workspaces: []model.Workspace{{ID: "main", Name: "main", Kind: "main"}},
+		Agents: []proto.AgentView{{Agent: model.Agent{ID: "a1", WorkspaceID: "main", Name: "egdir", Dir: m0projects() + "/egdir/sub", Lifecycle: model.LifecycleLive}, Workspace: "main", Activity: model.ActivityIdle}},
+	})
+	m.lastFocused = "a1"
+	m.cursor = 0 // the environment heading: nothing targeted
+	for i, r := range m.rows {
+		if r.wsID == "main" {
+			m.cursor = i
+		}
+	}
+	press(m, "i")
+	typeText(m, "Fix the login")
+	press(m, "enter")
+	if _, ok := f.last("thread.new"); ok {
+		t.Fatal("thread.new must wait for the project")
+	}
+	if m.mode != modePrompt || m.prompt != promptThreadProject {
+		t.Fatalf("expected the project prompt, got mode %v prompt %v", m.mode, m.prompt)
+	}
+	if m.input.Value() != "egdir" {
+		t.Fatalf("the last focused window's project should be offered, got %q", m.input.Value())
+	}
+	m.input.SetValue("")
+	typeText(m, "egdir norns")
+	press(m, "enter")
+	c, ok := f.last("thread.new")
+	if !ok {
+		t.Fatalf("no thread.new among %v", f.methods())
+	}
+	p := c.params.(proto.ThreadNewParams)
+	if p.Name != "fix-the-login" || p.Message != "Fix the login" || p.Workspace != "main" || len(p.Projects) != 2 || p.Projects[1] != "norns" {
+		t.Fatalf("params %+v", p)
+	}
+	if m.pendingText != "" {
+		t.Fatal("the pending text is spent once sent")
 	}
 	// When the thread arrives its row is selected, so the next line goes to it.
 	th := proto.ThreadView{Thread: model.Thread{ID: "th9", WorkspaceID: "main", Name: "fix-the-login"}, Workspace: "main", Activity: model.ActivityWorking}
@@ -345,7 +389,7 @@ func TestConversationScrollBounds(t *testing.T) {
 		entries = append(entries, proto.Entry{Role: "assistant", Text: "line"})
 	}
 	m.conv.entries, m.conv.loaded = entries, true
-	body := m.panelHeight() - 1
+	body := m.panelHeight() - 2
 	maxStart := 60 - body
 	press(m, "l")
 	if m.focus != focusPanel {
@@ -423,7 +467,7 @@ func TestNextAttentionVisitsThreadsThenLooseAgents(t *testing.T) {
 	if m.folded["box/ws1"] {
 		t.Fatal("n unfolds the workspace it lands in")
 	}
-	if line := view(m)[3]; !strings.Contains(line, "Allow Bash?") {
+	if line := view(m)[4]; !strings.Contains(line, "Allow Bash?") {
 		t.Fatalf("a waiting thread's row says what it waits on: %q", line)
 	}
 }
@@ -623,7 +667,7 @@ func TestKeysDispatchToActions(t *testing.T) {
 			t.Fatal("a folded thread lists no windows")
 		}
 	}
-	if line := view(m)[3]; !strings.Contains(line, "▸ fix-login") || !strings.Contains(line, "2 windows") {
+	if line := view(m)[4]; !strings.Contains(line, "▸ fix-login") || !strings.Contains(line, "2 windows") {
 		t.Fatalf("a folded thread shows its count: %q", line)
 	}
 }
@@ -858,3 +902,6 @@ func TestEmptyThenGrowsThenEmptyAgain(t *testing.T) {
 		t.Fatal("empty again: only the prompt")
 	}
 }
+
+// m0projects is the default projects root the test model's config carries.
+func m0projects() string { return config.Default().Paths.Projects }
