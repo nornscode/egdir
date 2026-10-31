@@ -71,8 +71,8 @@ func TestKeysDispatchToActions(t *testing.T) {
 		t.Fatalf("n moved to %s", m.selected().Name)
 	}
 	press(m, "g")
-	press(m, "g") // chord: the top row is the pinned "needs you" entry
-	if m.selected().Name != "norns" || m.cursor != 1 {
+	press(m, "g") // chord: the top row is the pinned entry
+	if m.selected().Name != "norns" || m.cursor != 0 {
 		t.Fatalf("g g moved to %s at row %d", m.selected().Name, m.cursor)
 	}
 }
@@ -106,8 +106,8 @@ func TestModesAndPalette(t *testing.T) {
 		t.Fatalf("filter rows: %+v", m.rows)
 	}
 	press(m, "esc")
-	if m.filter != "" || len(m.rows) < 5 || m.rows[0].header != "needs you" {
-		t.Fatalf("esc should clear the filter and restore the pinned group: %q %d", m.filter, len(m.rows))
+	if m.filter != "" || len(m.rows) < 5 || m.rows[0].agent == nil || m.rows[0].agent.Name != "norns" {
+		t.Fatalf("esc should clear the filter and restore the pinned rows: %q %d", m.filter, len(m.rows))
 	}
 }
 
@@ -183,7 +183,7 @@ func TestInteractModeKeysGoToTheAgentAndLeaveKeyReturns(t *testing.T) {
 		t.Fatalf("keys sent: %+v", sent)
 	}
 	// Clicking another row switches where keys go.
-	m.click(tea.Mouse{X: 2, Y: 6, Button: tea.MouseLeft}) // row 5: egdir, below the pinned group, the env header, and the main header
+	m.click(tea.Mouse{X: 2, Y: 5, Button: tea.MouseLeft}) // row 4: egdir, below the pinned row, the env header, and the main header
 	press(m, "x")
 	if last := sent[len(sent)-1]; last.Agent == before || last.Text != "x" {
 		t.Fatalf("after clicking another row keys still went to %s: %+v", before, last)

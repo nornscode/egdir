@@ -1027,11 +1027,9 @@ func (m *Model) rebuild() {
 			}
 		}
 		sort.SliceStable(needs, func(i, j int) bool { return needs[i].a.Observation.At.Before(needs[j].a.Observation.At) })
-		if len(needs) > 0 {
-			rows = append(rows, row{header: "needs you"})
-			for _, n := range needs {
-				rows = append(rows, row{env: n.e, agent: n.a})
-			}
+		// Pinned rows, no heading: the ! says it.
+		for _, n := range needs {
+			rows = append(rows, row{env: n.e, agent: n.a})
 		}
 	}
 	for _, e := range m.envs {
