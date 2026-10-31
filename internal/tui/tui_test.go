@@ -83,9 +83,9 @@ func TestKeysDispatchToActions(t *testing.T) {
 		t.Fatalf("n moved to %s", m.selected().Name)
 	}
 	press(m, "g")
-	press(m, "g") // chord: the top row is the pinned entry
-	if m.selected().Name != "norns" || m.cursor != 0 {
-		t.Fatalf("g g moved to %s at row %d", m.selected().Name, m.cursor)
+	press(m, "g") // chord: the top row is the environment header
+	if m.cursor != 0 || !m.rows[0].envHeader {
+		t.Fatalf("g g should land on the first row, got %d", m.cursor)
 	}
 }
 
@@ -118,8 +118,8 @@ func TestModesAndPalette(t *testing.T) {
 		t.Fatalf("filter rows: %+v", m.rows)
 	}
 	press(m, "esc")
-	if m.filter != "" || len(m.rows) < 5 || m.rows[0].agent == nil || m.rows[0].agent.Name != "norns" {
-		t.Fatalf("esc should clear the filter and restore the pinned rows: %q %d", m.filter, len(m.rows))
+	if m.filter != "" || len(m.rows) < 5 {
+		t.Fatalf("esc should clear the filter: %q %d", m.filter, len(m.rows))
 	}
 }
 
@@ -195,7 +195,7 @@ func TestInteractModeKeysGoToTheAgentAndLeaveKeyReturns(t *testing.T) {
 		t.Fatalf("keys sent: %+v", sent)
 	}
 	// Clicking another row switches where keys go.
-	m.click(tea.Mouse{X: 2, Y: 5, Button: tea.MouseLeft}) // row 4: egdir, below the pinned row, the env header, and the main header
+	m.click(tea.Mouse{X: 2, Y: 4, Button: tea.MouseLeft}) // row 3: egdir, below the env header and the main header
 	press(m, "x")
 	if last := sent[len(sent)-1]; last.Agent == before || last.Text != "x" {
 		t.Fatalf("after clicking another row keys still went to %s: %+v", before, last)
@@ -295,5 +295,31 @@ func TestServersAndTunnelsAreRowsAndGoneIsHidden(t *testing.T) {
 	}
 	if m.selected() != nil || m.selectedItem() == nil || !contains(m.viewDetail(80, 10), "server on :4000") {
 		t.Fatal("server item detail")
+	}
+}
+
+func TestNextAttentionUnfoldsAndFindsTheRealRow(t *testing.T) {
+	m := newModel()
+	m.folded = map[string]bool{"box/ws1": true} // norns-dev folded; norns needs attention
+	m.rebuild()
+	press(m, "n")
+	if a := m.selected(); a == nil || a.Name != "norns" {
+		t.Fatalf("n should land on norns, got %+v", a)
+	}
+	if m.folded["box/ws1"] {
+		t.Fatal("n should have unfolded the workspace")
+	}
+	seen := 0
+	for _, r := range m.rows {
+		if r.agent != nil && r.agent.ID == "a3" {
+			seen++
+		}
+	}
+	if seen != 1 {
+		t.Fatalf("an agent must appear exactly once, saw %d", seen)
+	}
+	press(m, "n") // one agent needs attention: n stays on it rather than cycling to nothing
+	if a := m.selected(); a == nil || a.Name != "norns" {
+		t.Fatalf("second n: %+v", a)
 	}
 }

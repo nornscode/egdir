@@ -1035,26 +1035,6 @@ func (m *Model) applyEvent(e *env, ev proto.Event) {
 func (m *Model) rebuild() {
 	q := strings.ToLower(strings.TrimSpace(m.filter))
 	var rows []row
-	// Who needs you, anywhere, oldest ask first: pinned above everything.
-	if !m.attentionOnly && q == "" {
-		type need struct {
-			e *env
-			a *proto.AgentView
-		}
-		var needs []need
-		for _, e := range m.envs {
-			for i := range e.state.Agents {
-				if a := &e.state.Agents[i]; a.Attention != model.AttentionNone {
-					needs = append(needs, need{e, a})
-				}
-			}
-		}
-		sort.SliceStable(needs, func(i, j int) bool { return needs[i].a.Observation.At.Before(needs[j].a.Observation.At) })
-		// Pinned rows, no heading: the ! says it.
-		for _, n := range needs {
-			rows = append(rows, row{env: n.e, agent: n.a})
-		}
-	}
 	for _, e := range m.envs {
 		rows = append(rows, row{env: e, envHeader: true})
 		if e.collapsed {
@@ -1308,21 +1288,53 @@ func isAgent(a proto.AgentView) bool {
 	return a.Profile != "" || a.Observation.Source == model.SourceHook
 }
 
-// nextAttention moves to the next agent after the cursor that needs a person,
-// wrapping around.
+// nextAttention moves to the next agent that needs a person, in list order
+// across every environment, wrapping around; a folded environment or
+// workspace is unfolded to show it.
 func (m *Model) nextAttention() {
-	n := len(m.rows)
-	for step := 1; step <= n; step++ {
-		i := (m.cursor + step) % n
-		if a := m.rows[i].agent; a != nil && a.Attention != model.AttentionNone {
-			m.cursor = i
-			m.afterMove()
-			return
+	type hit struct {
+		e  *env
+		ws string
+		a  *proto.AgentView
+	}
+	var hits []hit
+	for _, e := range m.envs {
+		for _, r := range m.envRowsUnfolded(e) {
+			if r.agent != nil && r.agent.Attention != model.AttentionNone {
+				hits = append(hits, hit{e, r.agent.WorkspaceID, r.agent})
+			}
 		}
 	}
+	if len(hits) == 0 {
+		return
+	}
+	start := 0
+	if cur := m.selected(); cur != nil {
+		for i, h := range hits {
+			if h.a.ID == cur.ID {
+				start = i + 1
+				break
+			}
+		}
+	}
+	h := hits[start%len(hits)]
+	h.e.collapsed = false
+	if m.folded != nil {
+		delete(m.folded, h.e.Name+"/"+h.ws)
+	}
+	m.selectedID = h.a.ID
+	m.rebuild()
+	m.afterMove()
 }
 
-// listHeight is the body: everything between the header row and the footer row.
+// envRowsUnfolded lists an environment's rows as if nothing were folded.
+func (m *Model) envRowsUnfolded(e *env) []row {
+	saved := m.folded
+	m.folded = nil
+	defer func() { m.folded = saved }()
+	return m.envRows(e, "")
+}
+
 func (m *Model) listHeight() int { return max(1, m.height-2) }
 
 // Rendering.

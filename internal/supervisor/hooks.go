@@ -53,11 +53,11 @@ func (s *Service) ensureContainerHook(ctx context.Context, container string) {
 	merge := exec.CommandContext(ctx, "docker", "exec", "-i", "-u", "workspace", container, "python3", "-")
 	merge.Stdin = strings.NewReader(strings.Replace(mergeHooksPy, "%s", events, 1))
 	out, err := merge.CombinedOutput()
+	s.hooked[container] = true // one attempt per run either way; the log says what happened
 	if err != nil {
-		s.log.Printf("hook settings in %s: %v %s", container, err, strings.TrimSpace(string(out)))
+		s.log.Printf("hook settings in %s: %v %s (the hook needs python3 in the container)", container, err, strings.TrimSpace(string(out)))
 		return
 	}
-	s.hooked[container] = true
 	if strings.TrimSpace(string(out)) == "merged" {
 		s.log.Printf("installed the Claude Code hook in %s; sessions already running report after a restart", container)
 	}
