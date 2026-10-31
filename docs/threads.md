@@ -338,6 +338,11 @@ final pass on `docs/eg.md`, `AGENTS.md`, and `direction.md`'s gap 0.
 
 ## Phase 2, after the slices land
 
+Planned in [hosts-and-workspaces.md](hosts-and-workspaces.md): hosts
+(the rename from environment), workspaces as folders with a session, and
+the blank screen. The items below are phase 3 and follow it.
+
+
 - Owned services: `eg thread serve NAME COMPONENT` runs the recipe's
   `run` command in `<name>-app` on a port the workspace allocates, with
   `DATABASE_URL` pointing at a database cloned by Postgres template.

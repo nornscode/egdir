@@ -18,9 +18,10 @@ anywhere. T3 Code is a good app, and several of its ideas are lifted here
 on purpose. The difference is only that some of us would rather stay in
 the terminal than open an app.
 
-This page says what "best" means. The implementation status and sequence
-are in [workspaces.md](workspaces.md). The runtime commands are in
-[remote-prototype.md](remote-prototype.md).
+This page says what "best" means. The plans are [threads.md](threads.md)
+(phase 1, done) and [hosts-and-workspaces.md](hosts-and-workspaces.md)
+(phase 2, the next work). The managed-workspace runtime is in
+[workspaces.md](workspaces.md) and [remote-prototype.md](remote-prototype.md).
 
 ## The three references
 
@@ -52,12 +53,14 @@ egdir, and so can an agent.
 
 ## Principle: start empty, grow by use
 
-`eg` opens as an empty screen with one prompt. Nothing is listed because
-nothing exists yet. Type what you want done, and a thread appears with its
-agent working under it. Start another and there are two. A thread that
-runs a server gains a line for it. One that asks a question moves to the
-top. Close a thread and its lines leave with it. When the last one closes
-the screen is a prompt again.
+`eg` opens as an empty screen: one prompt, and a footer that says `?` and
+`q`. Nothing is listed because nothing exists yet. Type a folder or a git
+URL and a workspace appears, with its tmux session open in that folder.
+Type what you want done and a thread appears under it with its agent
+working. Start another and there are two. A thread that runs a server
+gains a line for it. One that asks a question moves to the top. Close a
+thread and its lines leave with it. Close the workspace and the screen
+is a prompt again.
 
 Every element on the screen is there because a person or an agent caused
 it. Nothing is there in case it is useful. There are no empty panels, no
@@ -67,9 +70,13 @@ is happening, and when nothing is happening it is a prompt.
 
 What follows from this:
 
-- **The prompt is the only permanent element.** A sentence starts a
-  thread. A sentence with a thread selected goes to that thread's agent.
-  A command runs, the same commands the palette and the CLI know.
+- **The prompt is the only permanent element.** What you type decides
+  what happens, so there is no mode to pick. A path or a git URL makes a
+  workspace. A sentence with a workspace selected starts a thread in it.
+  A sentence with a thread selected goes to that thread's agent. A line
+  starting with `:` runs a command, the same commands the palette and the
+  CLI know. The footer names two keys, `?` and `q`; every other key is
+  behind `?`.
 - **A feature earns its place by being caused by use.** The machine
   stats, the graphs, and the per-container CPU were removed on
   2026-10-30 by this rule. Nothing a person did put them on the screen.
@@ -107,16 +114,20 @@ work does.
    working, waiting, idle, or done, and `egdir status` shows every window
    on the box and inside every workspace with that state, its idle time,
    and its last event.
-4. **Workspaces.** A recipe describes a stack of several repositories with
-   a private database, ports, env, and a window each. A workspace is one
-   container of that stack on a Linux box, with a stable id, stop and
-   start, logs, export of only the agent's changes, and a destroy that
-   asks you to type the name.
+4. **Workspaces.** A workspace is a folder on a host that holds a stack:
+   its repositories side by side, and what they need to run, the
+   servers, databases, queues, tunnels, and shells. It has a tmux session
+   of the same name. On a plain host it is a folder you point eg at or
+   ask it to clone into. On a Linux box with Docker it is a container
+   built from a recipe, with a stable id, stop and start, logs, export of
+   only the agent's changes, and a destroy that asks you to type the
+   name. Both have the same shape inside, so a thread does not care
+   which it is in.
 5. **Threads.** A thread is one piece of work inside a workspace: a
    worktree per repository it touches, an agent session, a window group,
    and whatever services it borrows or owns. It opens in seconds and it
    is the unit the board shows, the attention queue counts, and a person
-   thinks in. See "Threads" below.
+   thinks in. See "Host, workspace, thread" below.
 6. **CLI.** `egdir` on the box and `bin/egdir-remote` from a laptop have
    the same verbs. Fulla drives the box with `egdir_exec`. Nothing is
    reachable only through a UI.
@@ -211,14 +222,28 @@ clients, an RPC layer, and a renderer for each provider's events are the
 price of leaving the terminal. Egdir's clients are a tmux client, a
 shell, and Fulla's tools, which all speak the same verbs.
 
-## Threads
+## Host, workspace, thread
 
-Two nouns, two speeds.
+Three nouns, each one word, each a different speed.
 
-A **workspace** is heavy and warm. One container holds the stack a recipe
-describes: every repository, the private Postgres server, the port range,
-the env, and a tmux session. It takes minutes to create, is created
-rarely, and stays running. It is the environment.
+A **host** is a machine: this laptop, the box, a cloud box. It has a tmux
+server and an eg supervisor, and it is reached over ssh or not at all.
+Hosts are named in `eg.toml` as `[hosts.NAME]`. The word was
+"environment" until 2026-10-31. Environment already meant four other
+things in this repository, the secrets file, the `env` map a profile
+passes to its agent, `$EG_ENV`, and dev against prod, and the one field
+that defined an environment was its host. tmux, ssh, and Docker all use
+"host" for the machine as opposed to what runs on it, and that is the
+distinction that matters here, because a managed workspace is a container
+and not a host.
+
+A **workspace** is heavy and warm. It is a folder on a host holding a
+stack, the repositories side by side, with a tmux session of the same
+name and whatever the stack needs to run: the servers, the private
+database, the port range, the env. On a plain host it is a folder you
+name or clone into; on a Linux box it is a container built from a
+recipe. It takes minutes to create, is created rarely, and stays running.
+The expensive things live here so that threads can be cheap.
 
 A **thread** is light and is the unit of work. It lives inside a
 workspace and holds:
@@ -244,22 +269,53 @@ branch, a patch from `workspace export`, or a pull request. Closing a
 thread removes its worktrees and windows and keeps its branch and its
 transcript.
 
-The board groups by workspace, then thread, then the thread's windows.
-The attention queue lists threads that need a person, which is the
-question the board exists to answer. Entering a thread lands in its agent
-pane; `prefix g` comes back.
+The board groups by host, then workspace, then thread, then the thread's
+windows, and a level with one member does not draw its heading. The
+attention queue lists threads that need a person, which is the question
+the board exists to answer. Entering a thread lands in its agent pane;
+`prefix g` comes back.
 
-The first slice is `eg thread new WORKSPACE NAME`: the worktrees, the
-window group, the agent launched with the thread id, the row in SQLite,
-and the board grouping rows under it. No event sourcing and no new
-protocol. Owned services, cloned databases, and closing come after.
+### Why the workspace is above the thread
+
+A thread often touches several repositories, which raised the question
+of whether the thread should be the outer object and the workspace a
+detail of it. It should not. The workspace is the place and the thread
+is work done in the place. The place holds the slow and expensive
+things: clones, containers, databases, queues, tunnels. The work has to
+open in the time a worktree takes, and it can only be that cheap if it
+inherits an environment instead of defining one. A thread that spans
+several repositories is the ordinary case and it is already covered: the
+workspace is multi-repo, so a thread in it gets a worktree per component
+on one branch. T3 Code puts the project over the thread and HumanLayer
+puts the repository over the session for the same reason.
+
+The thing that made threads look like the outer object was the host
+side, where the only workspace was "everything under `~/projects`" and a
+thread had to be told which repositories it covered. The fix is to make
+the host workspace the stack it should have been: a folder with the
+repositories in it and a session named after it. Then the thread covers
+the folder and needs no list.
+
+When one change really spans two stacks, open a thread with the same
+name in each workspace. Two threads, one name, each with its own branch
+and agent. Nothing joins them except the name, and nothing will until
+some piece of work needs more than that.
+
+The first slice (done, 2026-10-31) was `eg thread new WORKSPACE NAME`:
+the worktrees, the window group, the agent launched with the thread id,
+the row in SQLite, and the board grouping rows under it. No event
+sourcing and no new protocol. Hosts, folder workspaces, and the blank
+screen are the second; owned services and cloned databases the third.
 
 ## Gaps to close, in order
 
 0. Done, 2026-10-31: threads open, close, and reconcile; the board groups
    by thread; the panel is the conversation from the transcript; the
-   pane mirror is gone. Owned services and cloned databases are phase 2
-   in threads.md.
+   pane mirror is gone. See threads.md. Next, and planned in
+   [hosts-and-workspaces.md](hosts-and-workspaces.md): hosts, workspaces
+   as folders with a session, the blank screen with `?` and `q`, and a
+   prompt that makes a workspace from a path or URL. Owned services and
+   cloned databases follow that.
 1. Install egdir on the workspace box, so `fulla-host` runs there.
 2. Done. Window state from hooks shows in `egdir status`, in `windows`,
    and on the picker rows, and `claude NAME` installs the same hook
