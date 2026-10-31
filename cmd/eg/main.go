@@ -12,6 +12,8 @@
 //	eg resume NAME          launch NAME again, continuing its last session
 //	eg workspace new NAME [--dir DIR] [URL|PATH...]
 //	                        a folder of repositories with a tmux session of its name (eg new is the same)
+//	eg workspace adopt NAME REPO...
+//	                        the same, from checkouts that exist: a name under [paths] projects, or a path
 //	eg workspace ls         every workspace: name, running or stopped, folder
 //	eg workspace start|stop|rm NAME
 //	eg interrupt AGENT      send the profile's interrupt key to the agent's pane
@@ -901,6 +903,8 @@ func cmdWorkspace(ctx context.Context, cfg config.Config, c *client.Client, args
 	switch sub {
 	case "new":
 		return cmdWorkspaceNew(ctx, cfg, c, rest)
+	case "adopt":
+		return cmdWorkspaceAdopt(ctx, cfg, c, rest)
 	case "ls":
 		return cmdWorkspaceLs(ctx, c, rest)
 	case "start", "stop", "rm":
@@ -984,6 +988,91 @@ func cmdWorkspaceNew(ctx context.Context, cfg config.Config, c *client.Client, a
 		return err
 	}
 	fmt.Fprintf(stdout, "%s open at %s; eg thread new NAME -w %s starts an agent there\n", w.Name, w.Location, w.Name)
+	return nil
+}
+
+const workspaceAdoptUsage = "usage: eg workspace adopt NAME REPO...   (REPO: a checkout's name under [paths] projects, or a path to one)"
+
+// workspaceAdoptParams parses eg workspace adopt: workspace.new at the
+// default folder with each REPO a path to a checkout that exists, so every
+// one is linked in and nothing is cloned. A bare name is a checkout under
+// [paths] projects; a path (one with a separator, or starting with ., /,
+// or ~) is taken as given. On this machine each is checked to be a
+// directory before anything is made; bound for another host it goes as
+// resolved, with this machine's [paths] projects, like every path.
+func workspaceAdoptParams(args []string, projects string, local bool) (proto.WorkspaceNewParams, error) {
+	if len(args) < 2 || strings.HasPrefix(args[0], "-") {
+		return proto.WorkspaceNewParams{}, fmt.Errorf("%s", workspaceAdoptUsage)
+	}
+	p := proto.WorkspaceNewParams{Name: args[0]}
+	for _, r := range args[1:] {
+		if isGitURL(r) {
+			return proto.WorkspaceNewParams{}, fmt.Errorf("%s is a URL; adopt links checkouts that exist, and eg workspace new clones", r)
+		}
+		switch {
+		case isBareName(r):
+			r = filepath.Join(projects, r)
+		case local:
+			r = absPath(expandTilde(r))
+		}
+		if local {
+			if st, err := os.Stat(r); err != nil || !st.IsDir() {
+				return proto.WorkspaceNewParams{}, fmt.Errorf("no checkout at %s", r)
+			}
+		}
+		p.Repos = append(p.Repos, r)
+	}
+	return p, nil
+}
+
+// isBareName is a repository named without a path: no separator, and not
+// starting with ., /, or ~.
+func isBareName(s string) bool {
+	return s != "" && !strings.ContainsAny(s, `/\`) && !strings.HasPrefix(s, ".") && !strings.HasPrefix(s, "~")
+}
+
+// expandTilde turns ~ and ~/x into a path under this user's home, for a
+// path that reached us quoted.
+func expandTilde(p string) string {
+	if p != "~" && !strings.HasPrefix(p, "~/") {
+		return p
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return p
+	}
+	return filepath.Join(home, p[1:])
+}
+
+// cmdWorkspaceAdopt moves a stack of existing checkouts, the box's
+// ~/projects typically, under one workspace: the folder under [paths] work
+// with a link per checkout, and a session. Windows already open on those
+// checkouts (main's) are left alone; new work there is a thread in the new
+// workspace. See docs/services.md, "Moving the box's main".
+func cmdWorkspaceAdopt(ctx context.Context, cfg config.Config, c *client.Client, args []string) error {
+	h, err := cliHost(cfg)
+	if err != nil {
+		return err
+	}
+	p, err := workspaceAdoptParams(args, cfg.Paths.Projects, h.Local())
+	if err != nil {
+		return err
+	}
+	var w model.Workspace
+	if err := c.Call(ctx, "workspace.new", p, &w); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "%s adopted at %s\n", w.Name, w.Location)
+	for _, repo := range p.Repos {
+		name, target := filepath.Base(repo), repo
+		if h.Local() {
+			if t, err := os.Readlink(filepath.Join(w.Location, name)); err == nil {
+				target = t
+			}
+		}
+		fmt.Fprintf(stdout, "  %s -> %s\n", name, target)
+	}
+	fmt.Fprintf(stdout, "eg thread new NAME -w %s starts an agent there; windows already open on these checkouts stay where they are\n", w.Name)
 	return nil
 }
 
@@ -1509,6 +1598,10 @@ const workspaceUsage = `eg workspace: a folder of repositories with a tmux sessi
                             make the folder (default ~/work/NAME), clone each URL into it as a
                             repository named after the URL, link each PATH to an existing checkout
                             in, and open the session with one shell. No agent starts: a thread does.
+  eg workspace adopt NAME REPO...
+                            the same from checkouts that exist, nothing cloned: a bare REPO is a
+                            checkout under [paths] projects (~/projects), a path is taken as given.
+                            Windows already open on those checkouts stay where they are.
   eg workspace ls           every workspace: name, running or stopped, folder
   eg workspace start NAME   open the session again at the folder
   eg workspace stop NAME    kill the session; the folder and the record stay
@@ -1532,6 +1625,8 @@ const usage = `eg: egdir's agent harness
   eg resume NAME          launch NAME again, continuing its last session
   eg workspace new NAME [--dir DIR] [URL|PATH...]
                           a folder of repositories with a tmux session of its name (eg new is the same)
+  eg workspace adopt NAME REPO...
+                          the same from checkouts that exist: a name under [paths] projects, or a path
   eg workspace ls         every workspace: name, running or stopped, folder
   eg workspace start|stop|rm NAME
                           open its session again, kill it, or forget it (eg workspace for more)

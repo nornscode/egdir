@@ -389,6 +389,68 @@ func TestWorkspaceNewParams(t *testing.T) {
 	}
 }
 
+func TestWorkspaceAdoptParams(t *testing.T) {
+	dir := t.TempDir()
+	dir, _ = filepath.EvalSymlinks(dir)
+	projects := filepath.Join(dir, "projects")
+	for _, name := range []string{"web", "api"} {
+		if err := os.MkdirAll(filepath.Join(projects, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	elsewhere := filepath.Join(dir, "elsewhere", "gamma")
+	if err := os.MkdirAll(elsewhere, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A bare name is a checkout under [paths] projects; a path is taken as given.
+	p, err := workspaceAdoptParams([]string{"shop", "web", filepath.Join(projects, "api"), elsewhere}, projects, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(projects, "web"), filepath.Join(projects, "api"), elsewhere}
+	if p.Name != "shop" || p.Dir != "" || strings.Join(p.Repos, " ") != strings.Join(want, " ") {
+		t.Fatalf("params: %+v\nwant repos %v", p, want)
+	}
+	// A relative path is made absolute, and ~ expanded, since the supervisor's cwd is not ours.
+	t.Setenv("HOME", dir)
+	wd, _ := os.Getwd()
+	if err := os.Chdir(projects); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(wd) })
+	p, err = workspaceAdoptParams([]string{"shop", "./web", "../elsewhere/gamma", "~/projects/api"}, projects, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = []string{filepath.Join(projects, "web"), elsewhere, filepath.Join(projects, "api")}
+	if strings.Join(p.Repos, " ") != strings.Join(want, " ") {
+		t.Fatalf("paths: %v\nwant %v", p.Repos, want)
+	}
+	// On this machine a checkout that is not there is an error before anything is made.
+	if _, err := workspaceAdoptParams([]string{"shop", "nope"}, projects, true); err == nil || !strings.Contains(err.Error(), "no checkout at "+filepath.Join(projects, "nope")) {
+		t.Fatalf("missing: %v", err)
+	}
+	// Bound for another host, nothing is checked; the name still resolves under projects.
+	p, err = workspaceAdoptParams([]string{"shop", "nope", "../gamma"}, "/home/b/projects", false)
+	if err != nil || strings.Join(p.Repos, " ") != "/home/b/projects/nope ../gamma" {
+		t.Fatalf("remote: %+v %v", p, err)
+	}
+	// A URL is not adopted; new clones.
+	if _, err := workspaceAdoptParams([]string{"shop", "https://github.com/nornscode/egdir.git"}, projects, true); err == nil || !strings.Contains(err.Error(), "eg workspace new clones") {
+		t.Fatalf("url: %v", err)
+	}
+	for _, args := range [][]string{nil, {"shop"}, {"-x", "web"}} {
+		if _, err := workspaceAdoptParams(args, projects, true); err == nil || !strings.Contains(err.Error(), "usage: eg workspace adopt") {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	for s, want := range map[string]bool{"web": true, "web.git": true, "./web": false, "../web": false, "/abs/web": false, "~/web": false, "a/b": false, "": false} {
+		if isBareName(s) != want {
+			t.Errorf("isBareName(%q) = %v", s, !want)
+		}
+	}
+}
+
 func TestWorkspaceLs(t *testing.T) {
 	st := fakeState()
 	st.Workspaces = append(st.Workspaces, model.Workspace{ID: "host:stack", Name: "stack", Kind: "host", Session: "stack", Location: "/Users/a/work/stack"})
@@ -460,12 +522,12 @@ func TestUsageMentionsThreadsAndWorkspaces(t *testing.T) {
 			t.Errorf("thread usage lacks %q", want)
 		}
 	}
-	for _, want := range []string{"eg workspace new NAME [--dir DIR] [URL|PATH...]", "eg workspace ls", "eg workspace start|stop|rm NAME"} {
+	for _, want := range []string{"eg workspace new NAME [--dir DIR] [URL|PATH...]", "eg workspace adopt NAME REPO...", "eg workspace ls", "eg workspace start|stop|rm NAME"} {
 		if !strings.Contains(usage, want) {
 			t.Errorf("usage lacks %q", want)
 		}
 	}
-	for _, want := range []string{"eg workspace new NAME [--dir DIR] [URL|PATH...]", "eg workspace ls", "eg workspace start NAME", "eg workspace stop NAME", "eg workspace rm NAME"} {
+	for _, want := range []string{"eg workspace new NAME [--dir DIR] [URL|PATH...]", "eg workspace adopt NAME REPO...", "eg workspace ls", "eg workspace start NAME", "eg workspace stop NAME", "eg workspace rm NAME"} {
 		if !strings.Contains(workspaceUsage, want) {
 			t.Errorf("workspace usage lacks %q", want)
 		}
@@ -666,6 +728,40 @@ func TestCommandsAgainstDaemon(t *testing.T) {
 	}
 	if err := cmdWorkspace(ctx, cfg, c, []string{"start", "stack"}); err == nil {
 		t.Fatal("start of a forgotten workspace succeeded")
+	}
+
+	// adopt: checkouts that exist under [paths] projects, by name or path,
+	// become links in a new folder under work, with the recipe skeleton.
+	for _, name := range []string{"web", "api"} {
+		checkout := filepath.Join(cfg.Paths.Projects, name)
+		gitIn(t, dir, "init", "-q", "-b", "main", checkout)
+		gitIn(t, checkout, "commit", "-q", "--allow-empty", "-m", "init")
+	}
+	shop := filepath.Join(dir, "work", "shop")
+	got = out(func() error {
+		return cmdWorkspace(ctx, cfg, c, []string{"adopt", "shop", "web", filepath.Join(cfg.Paths.Projects, "api")})
+	})
+	want := "shop adopted at " + shop + "\n  web -> " + filepath.Join(cfg.Paths.Projects, "web") + "\n  api -> " + filepath.Join(cfg.Paths.Projects, "api") + "\neg thread new NAME -w shop"
+	if !strings.HasPrefix(got, want) {
+		t.Fatalf("adopt:\n%s\nwant prefix:\n%s", got, want)
+	}
+	for _, name := range []string{"web", "api"} {
+		if target, err := os.Readlink(filepath.Join(shop, name)); err != nil || target != filepath.Join(cfg.Paths.Projects, name) {
+			t.Fatalf("%s not linked: %q %v", name, target, err)
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(shop, "egdir.json")); err != nil || !strings.Contains(string(data), `"web"`) || !strings.Contains(string(data), `"api"`) {
+		t.Fatalf("recipe skeleton: %v\n%s", err, data)
+	}
+	got = out(func() error { return cmdWorkspaceLs(ctx, c, nil) })
+	if !strings.Contains(got, "shop  running  "+shop) {
+		t.Fatalf("workspace ls after adopt: %q", got)
+	}
+	if err := cmdWorkspace(ctx, cfg, c, []string{"adopt", "shop2", "nope"}); err == nil || !strings.Contains(err.Error(), "no checkout at") {
+		t.Fatalf("adopt of a missing checkout: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "work", "shop2")); err == nil {
+		t.Fatal("a failed adopt made a folder")
 	}
 }
 
