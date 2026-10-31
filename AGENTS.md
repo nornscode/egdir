@@ -41,15 +41,22 @@ Everything the CLI does is plain tmux underneath; `tmux list-windows -t main`, `
 
 ## eg
 
-`eg` is the Go harness over the same tmux: `eg ls` lists every agent with
-its reported state and process health, `eg attention` the ones that need a
-person, `eg focus AGENT` hands the client to a pane, `eg launch`, `eg
-resume`, `eg interrupt`, `eg send`, `eg peek`, `eg event`, `eg log AGENT`
-(its conversation, from the transcript), and `eg thread new|ls|show|close|log`
-(a thread: worktrees on one branch, an agent, a window group). `eg` alone is the
-TUI; `prefix g` returns from an agent to it. It starts its supervisor on
-demand; `egdir status`, the hooks, and plain tmux keep working without it.
-See `docs/eg.md`.
+`eg` is the Go harness over the same tmux: `eg ls` lists the host's
+workspaces, threads, and windows with their reported state, grouped with a
+heading only where a level has more than one member, `eg attention` the ones
+that need a person, `eg focus AGENT` hands the client to a pane, `eg launch`,
+`eg resume`, `eg interrupt`, `eg send`, `eg peek`, `eg event`, `eg log AGENT`
+(its conversation, from the transcript). `eg workspace new NAME [--dir DIR]
+[URL|PATH...]` makes a workspace: a folder with each URL cloned and each path
+linked in, and a tmux session of its name with one shell (`eg new` is the
+same); `eg workspace ls|start|stop|rm` list, reopen, kill, and forget them,
+and never delete the folder. `eg thread new NAME [-w WORKSPACE] [-r REPO]...`
+opens a thread (worktrees on one branch, an agent, a window group) over every
+repository in the folder unless `-r` names some; on `main` it is required.
+`eg thread resume THREAD` starts a stopped workspace and resumes the thread's
+agent; `ls|show|close|log` as before. `eg` alone is the TUI; `prefix g`
+returns from an agent to it. It starts its supervisor on demand; `egdir
+status`, the hooks, and plain tmux keep working without it. See `docs/eg.md`.
 
 ## Workspace runtime
 
