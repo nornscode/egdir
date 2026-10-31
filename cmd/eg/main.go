@@ -2,9 +2,10 @@
 //
 //	eg                      open the TUI
 //	eg daemon               run the supervisor in the foreground
-//	eg ls [--json]          workspaces and agents with state
+//	eg ls [--json]          workspaces, threads, and agents with state
 //	eg show AGENT           one agent in detail, with its recent events
-//	eg attention            agents that need a person
+//	eg log AGENT [N]        the last N entries of the agent's conversation
+//	eg attention            threads and agents that need a person
 //	eg focus AGENT          hand this terminal (or this tmux client) to the agent
 //	eg back [TTY]           return a tmux client to its overview (bound to prefix+g)
 //	eg launch NAME [-p PROFILE] [-w WORKSPACE] [-d DIR] [-- extra args]
@@ -24,6 +25,11 @@
 //	eg config               print the effective configuration
 //	eg hooks                install the Claude Code hook here (what egdir apply does on a box)
 //	eg stop                 stop the on-demand supervisor on this machine
+//	eg thread new NAME [-w WORKSPACE] [-p PROJECT]... [-c COMPONENT]... [-m MESSAGE] [--profile P]
+//	eg thread ls [-a]       open threads with their rolled-up state
+//	eg thread show THREAD   one thread in detail, with its windows
+//	eg thread log THREAD [N]
+//	eg thread close THREAD  close a thread; the branch stays
 package main
 
 import (
@@ -44,6 +50,7 @@ import (
 	"syscall"
 	"text/tabwriter"
 	"time"
+	"unsafe"
 
 	"github.com/nornscode/egdir/internal/client"
 	"github.com/nornscode/egdir/internal/config"
@@ -106,6 +113,11 @@ func run(args []string) error {
 		return nil
 	case "stop":
 		return cmdStop(cfg)
+	case "thread":
+		if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+			fmt.Print(threadUsage)
+			return nil
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -119,8 +131,12 @@ func run(args []string) error {
 		return cmdLs(ctx, c, args)
 	case "show":
 		return cmdShow(ctx, c, args)
+	case "log":
+		return cmdLog(ctx, c, args)
 	case "attention":
 		return cmdAttention(ctx, c)
+	case "thread":
+		return cmdThread(ctx, c, args)
 	case "focus":
 		return cmdFocus(ctx, c, args)
 	case "back":
@@ -356,34 +372,148 @@ func cmdLs(ctx context.Context, c *client.Client, args []string) error {
 	return nil
 }
 
+// printAgents lists windows grouped by workspace, then thread, then window.
+// A thread line carries its rolled-up state and its windows sit indented
+// beneath it; windows outside any thread list under the workspace as before.
 func printAgents(w io.Writer, st proto.State, agents []proto.AgentView) {
+	printRows(w, st, groupRows(st, agents))
+}
+
+// lsRow is one line of a listing: a thread, or a window, indented when it
+// sits inside a thread.
+type lsRow struct {
+	thread *proto.ThreadView
+	agent  *proto.AgentView
+	indent bool
+}
+
+// groupRows orders windows by workspace, then thread, then window. Every
+// open thread of a workspace comes first, by name, with its windows beneath
+// it in the order given; windows outside any thread follow in the order
+// given. A window whose thread is closed or unknown counts as outside one.
+func groupRows(st proto.State, agents []proto.AgentView) []lsRow {
+	open := openThreads(st)
+	inThread := map[string][]*proto.AgentView{}
+	var loose []*proto.AgentView
+	for i := range agents {
+		a := &agents[i]
+		if _, ok := open[a.ThreadID]; ok {
+			inThread[a.ThreadID] = append(inThread[a.ThreadID], a)
+		} else {
+			loose = append(loose, a)
+		}
+	}
+	var rows []lsRow
+	for _, ws := range workspaceOrder(st, agents) {
+		var threads []*proto.ThreadView
+		for _, t := range open {
+			if t.WorkspaceID == ws {
+				threads = append(threads, t)
+			}
+		}
+		sort.Slice(threads, func(i, j int) bool { return threads[i].Name < threads[j].Name })
+		for _, t := range threads {
+			rows = append(rows, lsRow{thread: t})
+			for _, a := range inThread[t.ID] {
+				rows = append(rows, lsRow{agent: a, indent: true})
+			}
+		}
+		for _, a := range loose {
+			if a.WorkspaceID == ws {
+				rows = append(rows, lsRow{agent: a})
+			}
+		}
+	}
+	return rows
+}
+
+// openThreads indexes the state's open threads by id.
+func openThreads(st proto.State) map[string]*proto.ThreadView {
+	open := map[string]*proto.ThreadView{}
+	for i := range st.Threads {
+		if t := &st.Threads[i]; t.Open() {
+			open[t.ID] = t
+		}
+	}
+	return open
+}
+
+// workspaceOrder is the state's workspace order, then any workspace id a
+// thread or window names that the state does not list.
+func workspaceOrder(st proto.State, agents []proto.AgentView) []string {
+	var ids []string
+	seen := map[string]bool{}
+	add := func(id string) {
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	for _, w := range st.Workspaces {
+		add(w.ID)
+	}
+	for _, t := range st.Threads {
+		if t.Open() {
+			add(t.WorkspaceID)
+		}
+	}
+	for _, a := range agents {
+		add(a.WorkspaceID)
+	}
+	return ids
+}
+
+// printRows writes the listing table and its footer. The footer counts the
+// windows in the rows, not the threads.
+func printRows(w io.Writer, st proto.State, rows []lsRow) {
 	tw := tabwriter.NewWriter(w, 2, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "WORKSPACE\tAGENT\tSTATE\tSINCE\tATTENTION\tLIFECYCLE\tDIR")
-	for _, a := range agents {
-		state := string(a.Activity)
-		if a.Stale {
-			state += "?"
+	windows, running := 0, 0
+	for _, r := range rows {
+		if t := r.thread; t != nil {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\tthread\t%s\n", threadWorkspace(*t), t.Name, threadState(*t), age(t.CreatedAt), t.Attention, t.Dir)
+			continue
 		}
-		if a.Inferred && a.Activity != model.ActivityUnknown {
-			state += "~"
+		a := r.agent
+		ws, name := a.Workspace, a.Name
+		if r.indent {
+			ws, name = "", "  "+name
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", a.Workspace, a.Name, state, since(a), a.Attention, a.Lifecycle, a.Dir)
-	}
-	tw.Flush()
-	running := 0
-	for _, a := range agents {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", ws, name, agentState(*a), since(*a), a.Attention, a.Lifecycle, a.Dir)
+		windows++
 		if a.Profile != "" || a.Observation.Source == model.SourceHook {
 			running++
 		}
 	}
-	fmt.Fprintf(w, "%d windows on %s, %d running an agent; ? = reported long ago, ~ = inferred from tmux, not reported\n", len(agents), st.Host, running)
+	tw.Flush()
+	fmt.Fprintf(w, "%d windows on %s, %d running an agent; ? = reported long ago, ~ = inferred from tmux, not reported\n", windows, st.Host, running)
 }
 
+// agentState is the state column: the activity, ? when reported long ago,
+// ~ when inferred from tmux rather than reported.
+func agentState(a proto.AgentView) string {
+	state := string(a.Activity)
+	if a.Stale {
+		state += "?"
+	}
+	if a.Inferred && a.Activity != model.ActivityUnknown {
+		state += "~"
+	}
+	return state
+}
+
+// now is the clock the age columns count from; tests pin it.
+var now = time.Now
+
 func since(a proto.AgentView) string {
-	if a.Observation.At.IsZero() {
+	return age(a.Observation.At)
+}
+
+func age(t time.Time) string {
+	if t.IsZero() {
 		return "-"
 	}
-	return model.FormatAge(time.Since(a.Observation.At))
+	return model.FormatAge(now().Sub(t))
 }
 
 func cmdShow(ctx context.Context, c *client.Client, args []string) error {
@@ -433,19 +563,67 @@ func cmdAttention(ctx context.Context, c *client.Client) error {
 	if err != nil {
 		return err
 	}
-	var need []proto.AgentView
-	for _, a := range st.Agents {
-		if a.Attention != model.AttentionNone {
+	rows := attentionRows(st)
+	if len(rows) == 0 {
+		fmt.Println("nobody needs you")
+		return nil
+	}
+	printRows(os.Stdout, st, rows)
+	return nil
+}
+
+// attentionRows is the queue: threads that need a person first, the one
+// with the oldest ask on top, each with its own windows that need one
+// beneath it; then windows outside any thread, oldest first.
+func attentionRows(st proto.State) []lsRow {
+	var need []*proto.AgentView
+	for i := range st.Agents {
+		if a := &st.Agents[i]; a.Attention != model.AttentionNone {
 			need = append(need, a)
 		}
 	}
 	sort.SliceStable(need, func(i, j int) bool { return need[i].Observation.At.Before(need[j].Observation.At) })
-	if len(need) == 0 {
-		fmt.Println("nobody needs you")
-		return nil
+	open := openThreads(st)
+	type queued struct {
+		thread  *proto.ThreadView
+		windows []*proto.AgentView
 	}
-	printAgents(os.Stdout, st, need)
-	return nil
+	byThread := map[string]*queued{}
+	var threads []*queued
+	var loose []*proto.AgentView
+	for _, a := range need {
+		t, ok := open[a.ThreadID]
+		if !ok {
+			loose = append(loose, a)
+			continue
+		}
+		q := byThread[t.ID]
+		if q == nil {
+			q = &queued{thread: t}
+			byThread[t.ID] = q
+			threads = append(threads, q)
+		}
+		q.windows = append(q.windows, a)
+	}
+	// A thread whose rollup needs a person while none of its windows does
+	// should not happen, but the queue is the place to notice it.
+	for _, t := range open {
+		if t.Attention != model.AttentionNone && byThread[t.ID] == nil {
+			byThread[t.ID] = &queued{thread: t}
+			threads = append(threads, byThread[t.ID])
+		}
+	}
+	var rows []lsRow
+	for _, q := range threads {
+		rows = append(rows, lsRow{thread: q.thread})
+		for _, a := range q.windows {
+			rows = append(rows, lsRow{agent: a, indent: true})
+		}
+	}
+	for _, a := range loose {
+		rows = append(rows, lsRow{agent: a})
+	}
+	return rows
 }
 
 // clientInfo describes the tmux client we are running in, if any. On a
@@ -612,13 +790,417 @@ func flagsFirst(args []string) []string {
 	return append(flags, rest...)
 }
 
+// Threads. The supervisor resolves a thread ref (id, name, workspace/name)
+// for the methods that take one; show and log, which read state, resolve
+// it here the same way. See docs/threads.md.
+
+func cmdThread(ctx context.Context, c *client.Client, args []string) error {
+	sub, rest := args[0], args[1:]
+	switch sub {
+	case "new":
+		return cmdThreadNew(ctx, c, rest)
+	case "ls":
+		return cmdThreadLs(ctx, c, rest)
+	case "show":
+		return cmdThreadShow(ctx, c, rest)
+	case "log":
+		return cmdThreadLog(ctx, c, rest)
+	case "close":
+		return cmdThreadClose(ctx, c, rest)
+	}
+	return fmt.Errorf("unknown thread command %q; eg thread", sub)
+}
+
+// multi collects a repeatable flag (-p a -p b, or -p a,b).
+type multi []string
+
+func (m *multi) String() string { return strings.Join(*m, ",") }
+
+func (m *multi) Set(s string) error {
+	for _, v := range strings.Split(s, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			*m = append(*m, v)
+		}
+	}
+	return nil
+}
+
+const threadNewUsage = "usage: eg thread new NAME [-w WORKSPACE] [-p PROJECT]... [-c COMPONENT]... [-m MESSAGE] [--profile P]"
+
+func threadNewParams(args []string) (proto.ThreadNewParams, error) {
+	fs := flag.NewFlagSet("thread new", flag.ContinueOnError)
+	workspace := fs.String("w", "", "workspace (default main)")
+	var projects, components multi
+	fs.Var(&projects, "p", "a project under [paths] projects, on main (repeatable)")
+	fs.Var(&components, "c", "a recipe component, in a managed workspace (repeatable)")
+	message := fs.String("m", "", "the agent's first prompt")
+	profile := fs.String("profile", "", "profile")
+	if err := fs.Parse(flagsFirst(args)); err != nil {
+		return proto.ThreadNewParams{}, err
+	}
+	rest := fs.Args()
+	if len(rest) != 1 {
+		return proto.ThreadNewParams{}, fmt.Errorf("%s", threadNewUsage)
+	}
+	return proto.ThreadNewParams{Workspace: *workspace, Name: rest[0], Projects: projects, Components: components, Profile: *profile, Message: *message}, nil
+}
+
+func cmdThreadNew(ctx context.Context, c *client.Client, args []string) error {
+	p, err := threadNewParams(args)
+	if err != nil {
+		return err
+	}
+	var t proto.ThreadView
+	if err := c.Call(ctx, "thread.new", p, &t); err != nil {
+		return err
+	}
+	fmt.Printf("%s/%s open in %s (%s)\n", threadWorkspace(t), t.Name, t.Dir, t.ID)
+	return nil
+}
+
+func cmdThreadClose(ctx context.Context, c *client.Client, args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: eg thread close THREAD")
+	}
+	var t proto.ThreadView
+	if err := c.Call(ctx, "thread.close", proto.ThreadCloseParams{ThreadRef: proto.ThreadRef{Thread: args[0]}}, &t); err != nil {
+		return err
+	}
+	fmt.Printf("%s/%s closed; branch %s kept\n", threadWorkspace(t), t.Name, orDash(t.Branch))
+	return nil
+}
+
+func cmdThreadLs(ctx context.Context, c *client.Client, args []string) error {
+	fs := flag.NewFlagSet("thread ls", flag.ContinueOnError)
+	all := fs.Bool("a", false, "closed threads too")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("usage: eg thread ls [-a]")
+	}
+	var threads []proto.ThreadView
+	if err := c.Call(ctx, "thread.list", nil, &threads); err != nil {
+		return err
+	}
+	printThreads(os.Stdout, threads, *all)
+	return nil
+}
+
+// printThreads is one line per thread: where it is, what it adds up to,
+// and what it waits on. Closed threads show only with all.
+func printThreads(w io.Writer, threads []proto.ThreadView, all bool) {
+	shown := make([]proto.ThreadView, 0, len(threads))
+	for _, t := range threads {
+		if all || t.Open() {
+			shown = append(shown, t)
+		}
+	}
+	if len(shown) == 0 {
+		fmt.Fprintln(w, "no open threads; eg thread new NAME opens one")
+		return
+	}
+	sort.SliceStable(shown, func(i, j int) bool {
+		if a, b := threadWorkspace(shown[i]), threadWorkspace(shown[j]); a != b {
+			return a < b
+		}
+		return shown[i].Name < shown[j].Name
+	})
+	tw := tabwriter.NewWriter(w, 2, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "WORKSPACE\tTHREAD\tSTATE\tATTENTION\tAGENTS\tWAITING ON\tAGE")
+	for _, t := range shown {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n", threadWorkspace(t), t.Name, threadState(t), t.Attention, t.Agents, cut(oneLine(t.Waiting), 50), age(t.CreatedAt))
+	}
+	tw.Flush()
+}
+
+func threadWorkspace(t proto.ThreadView) string {
+	if t.Workspace != "" {
+		return t.Workspace
+	}
+	return t.WorkspaceID
+}
+
+// threadState is the rolled-up activity, done once closed.
+func threadState(t proto.ThreadView) string {
+	switch {
+	case !t.Open():
+		return string(model.ActivityDone)
+	case t.Activity == "":
+		return string(model.ActivityUnknown)
+	}
+	return string(t.Activity)
+}
+
+// findThread resolves a ref against the state: an id, a name, or
+// workspace/name. An open thread wins over closed ones of the same name;
+// a name two open threads share needs its workspace or the id.
+func findThread(st proto.State, ref string) (proto.ThreadView, error) {
+	ws, name, qualified := strings.Cut(ref, "/")
+	var hits, open []proto.ThreadView
+	for _, t := range st.Threads {
+		switch {
+		case t.ID == ref:
+			return t, nil
+		case qualified && t.Name == name && (t.Workspace == ws || t.WorkspaceID == ws):
+		case !qualified && t.Name == ref:
+		default:
+			continue
+		}
+		hits = append(hits, t)
+		if t.Open() {
+			open = append(open, t)
+		}
+	}
+	if len(open) > 0 {
+		hits = open
+	}
+	switch len(hits) {
+	case 0:
+		return proto.ThreadView{}, fmt.Errorf("no thread %q; eg thread ls lists them", ref)
+	case 1:
+		return hits[0], nil
+	}
+	var names []string
+	for _, t := range hits {
+		names = append(names, threadWorkspace(t)+"/"+t.Name+" ("+t.ID+")")
+	}
+	return proto.ThreadView{}, fmt.Errorf("%q is %d threads: %s; use workspace/name or the id", ref, len(hits), strings.Join(names, ", "))
+}
+
+// threadWindows are the windows inside a thread, in state order.
+func threadWindows(st proto.State, t proto.ThreadView) []proto.AgentView {
+	var out []proto.AgentView
+	for _, a := range st.Agents {
+		if a.ThreadID == t.ID {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// threadAgent is the window a thread's conversation is read from: the one
+// named after the thread, else the first that runs an agent.
+func threadAgent(st proto.State, t proto.ThreadView) (proto.AgentView, bool) {
+	var first *proto.AgentView
+	for _, a := range threadWindows(st, t) {
+		if a.Name == t.Name {
+			return a, true
+		}
+		if first == nil && (a.Profile != "" || a.Observation.Source == model.SourceHook) {
+			a := a
+			first = &a
+		}
+	}
+	if first != nil {
+		return *first, true
+	}
+	return proto.AgentView{}, false
+}
+
+func cmdThreadShow(ctx context.Context, c *client.Client, args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: eg thread show THREAD")
+	}
+	st, err := c.State(ctx)
+	if err != nil {
+		return err
+	}
+	t, err := findThread(st, args[0])
+	if err != nil {
+		return err
+	}
+	printThread(os.Stdout, st, t)
+	return nil
+}
+
+// printThread is the thread's fields, then its windows the way ls shows them.
+func printThread(w io.Writer, st proto.State, t proto.ThreadView) {
+	fmt.Fprintf(w, "%s/%s  id %s\n", threadWorkspace(t), t.Name, t.ID)
+	fmt.Fprintf(w, "  state      %s  attention %s  windows %d\n", threadState(t), orDash(string(t.Attention)), t.Agents)
+	fmt.Fprintf(w, "  branch     %s\n", orDash(t.Branch))
+	fmt.Fprintf(w, "  dir        %s\n", orDash(t.Dir))
+	fmt.Fprintf(w, "  components %s\n", orDash(strings.Join(t.Components, ", ")))
+	fmt.Fprintf(w, "  opened     %s\n", stamp(t.CreatedAt))
+	if !t.ClosedAt.IsZero() {
+		fmt.Fprintf(w, "  closed     %s\n", stamp(t.ClosedAt))
+	}
+	if t.Waiting != "" {
+		fmt.Fprintf(w, "  waiting    %s\n", oneLine(t.Waiting))
+	}
+	if t.Ask != nil {
+		fmt.Fprintf(w, "  ask        %s\n", askLine(*t.Ask))
+	}
+	windows := threadWindows(st, t)
+	if len(windows) == 0 {
+		fmt.Fprintln(w, "  no windows")
+		return
+	}
+	fmt.Fprintln(w, "  windows:")
+	tw := tabwriter.NewWriter(w, 2, 4, 2, ' ', 0)
+	for _, a := range windows {
+		fmt.Fprintf(tw, "    %s\t%s\t%s\t%s\t%s\t%s\n", a.Name, agentState(a), since(a), a.Attention, a.Lifecycle, a.Dir)
+	}
+	tw.Flush()
+}
+
+// stamp is a time with how long ago it was, or - when unset.
+func stamp(t time.Time) string {
+	if t.IsZero() {
+		return "-"
+	}
+	return t.Local().Format("2006-01-02 15:04") + " (" + age(t) + " ago)"
+}
+
+// askLine is an ask on one line: its kind, then the tool and its argument
+// or the message.
+func askLine(a proto.Ask) string {
+	return joinWords(a.Kind, a.Tool, a.Input, a.Message)
+}
+
+// The conversation. transcript.read serves an agent's last entries; log
+// prints them one per line, cut to the terminal.
+
+const logDefault = 40
+
+func cmdLog(ctx context.Context, c *client.Client, args []string) error {
+	if len(args) < 1 || len(args) > 2 {
+		return fmt.Errorf("usage: eg log AGENT [N]")
+	}
+	n, err := limitArg(args, 1)
+	if err != nil {
+		return err
+	}
+	return printTranscript(ctx, c, proto.AgentRef{Agent: args[0]}, n)
+}
+
+func cmdThreadLog(ctx context.Context, c *client.Client, args []string) error {
+	if len(args) < 1 || len(args) > 2 {
+		return fmt.Errorf("usage: eg thread log THREAD [N]")
+	}
+	n, err := limitArg(args, 1)
+	if err != nil {
+		return err
+	}
+	st, err := c.State(ctx)
+	if err != nil {
+		return err
+	}
+	t, err := findThread(st, args[0])
+	if err != nil {
+		return err
+	}
+	a, ok := threadAgent(st, t)
+	if !ok {
+		return fmt.Errorf("thread %s/%s has no agent window to read", threadWorkspace(t), t.Name)
+	}
+	return printTranscript(ctx, c, proto.AgentRef{Agent: a.ID}, n)
+}
+
+// limitArg is args[i] as a count, or the default when absent.
+func limitArg(args []string, i int) (int, error) {
+	if len(args) <= i {
+		return logDefault, nil
+	}
+	n, err := strconv.Atoi(args[i])
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("N is a number of entries, not %q", args[i])
+	}
+	return n, nil
+}
+
+func printTranscript(ctx context.Context, c *client.Client, ref proto.AgentRef, limit int) error {
+	var res proto.TranscriptResult
+	if err := c.Call(ctx, "transcript.read", proto.TranscriptParams{AgentRef: ref, Limit: limit}, &res); err != nil {
+		return err
+	}
+	if len(res.Entries) == 0 {
+		fmt.Println("nothing in the conversation yet")
+		return nil
+	}
+	printEntries(os.Stdout, res.Entries, termWidth())
+	return nil
+}
+
+// printEntries writes one line per entry, cut to width columns:
+//
+//	10:36 assistant  Hello. I'm here…
+//	10:37 tool  Bash go test ./...
+//	10:38 ask  permission Bash rm -rf build
+func printEntries(w io.Writer, entries []proto.Entry, width int) {
+	for _, e := range entries {
+		fmt.Fprintln(w, cut(entryLine(e), width))
+	}
+}
+
+func entryLine(e proto.Entry) string {
+	at := "--:--"
+	if !e.At.IsZero() {
+		at = e.At.Local().Format("15:04")
+	}
+	return at + " " + e.Role + "  " + joinWords(e.Text, e.Tool, e.Arg)
+}
+
+// joinWords puts the non-empty parts on one line, a space apart.
+func joinWords(parts ...string) string {
+	var out []string
+	for _, p := range parts {
+		if p = oneLine(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// oneLine folds runs of whitespace, newlines included, into one space.
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// cut shortens s to width columns, ending it with an ellipsis. Width 0 or
+// less leaves it alone.
+func cut(s string, width int) string {
+	if width <= 0 {
+		return s
+	}
+	r := []rune(s)
+	if len(r) <= width {
+		return s
+	}
+	return string(r[:width-1]) + "…"
+}
+
+// termWidth is stdout's width, or 120 when stdout is not a terminal.
+func termWidth() int {
+	var ws struct{ Row, Col, X, Y uint16 }
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdout.Fd(), uintptr(syscall.TIOCGWINSZ), uintptr(unsafe.Pointer(&ws))); errno == 0 && ws.Col > 0 {
+		return int(ws.Col)
+	}
+	return 120
+}
+
+const threadUsage = `eg thread: one piece of work inside a workspace, on its own branch
+
+  eg thread new NAME [-w WORKSPACE] [-p PROJECT]... [-c COMPONENT]... [-m MESSAGE] [--profile P]
+                            open a thread: a worktree per component on branch NAME, a window
+                            group named NAME, and an agent given MESSAGE as its first prompt
+  eg thread ls [-a]         open threads with their rolled-up state (-a: closed ones too)
+  eg thread show THREAD     one thread in detail, with its windows
+  eg thread log THREAD [N]  the last N entries of its agent's conversation (default 40)
+  eg thread close THREAD    close it: its windows and worktrees go, the branch and transcript stay
+
+On main, -p names projects under ~/projects. In a managed workspace, -c names recipe
+components (default: all of them). THREAD is an id, a name, or workspace/name.
+`
+
 const usage = `eg: egdir's agent harness
 
   eg                      open the TUI
   eg daemon               run the supervisor in the foreground
-  eg ls [--json]          workspaces and agents with state
+  eg ls [--json]          workspaces, threads, and agents with state
   eg show AGENT           one agent in detail, with recent events
-  eg attention            agents that need a person
+  eg log AGENT [N]        the last N entries of the agent's conversation (default 40)
+  eg attention            threads and agents that need a person
   eg focus AGENT          hand this terminal (or tmux client) to the agent
   eg back [TTY]           return a tmux client to its overview (prefix+g)
   eg launch NAME [-p PROFILE] [-w WORKSPACE] [-d DIR] [-- extra args]
@@ -637,8 +1219,13 @@ const usage = `eg: egdir's agent harness
   eg config               the effective configuration
   eg hooks                install the Claude Code hook on this machine, so local sessions report state
   eg stop                 stop this machine's on-demand supervisor (it also leaves by itself after idle_exit)
+  eg thread new NAME [-w WORKSPACE] [-p PROJECT]... [-c COMPONENT]... [-m MESSAGE] [--profile P]
+  eg thread ls [-a]       open threads with their rolled-up state
+  eg thread show THREAD   one thread in detail, with its windows
+  eg thread log THREAD [N]
+  eg thread close THREAD  close a thread; the branch stays (eg thread for more)
 
-AGENT is an id, workspace/name, or a window name. Config: ~/.config/egdir/eg.toml ($EG_CONFIG).
+AGENT is an id, workspace/name, or a window name; THREAD is a thread id, workspace/name, or name. Config: ~/.config/egdir/eg.toml ($EG_CONFIG).
 From a laptop, set [remote] host (or $EG_HOST) to the box: the supervisor runs there and
 every command above drives it over ssh. [environments.NAME] tables list several places
 (this machine with no host, boxes with one); the TUI shows them all, the CLI talks to
