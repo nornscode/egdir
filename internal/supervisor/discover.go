@@ -3,12 +3,9 @@ package supervisor
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -210,7 +207,7 @@ func (s *Service) reconcileWorkspace(ctx context.Context, w *model.Workspace, se
 		created := false
 		if a == nil {
 			a = &model.Agent{ID: newID("ag"), WorkspaceID: w.ID, Name: p.WindowName, CreatedAt: now, Lifecycle: model.LifecycleUnknown}
-			a.Profile = s.profileForPane(p.Command, p.PID)
+			a.Profile = s.profileForPane(p.Command, p.TTY)
 			s.agents[a.ID] = a
 			created = true
 		}
@@ -250,7 +247,7 @@ func (s *Service) reconcileWorkspace(ctx context.Context, w *model.Workspace, se
 		a.WindowID, a.PaneID, a.Name, a.Dir, a.Command, a.Lifecycle, a.LastActivityAt, a.Dead, a.ServerID = p.WindowID, p.PaneID, p.WindowName, p.Path, p.Command, lifecycle, p.Activity, p.Dead, p.ServerPID
 		s.panePIDs[a.ID] = p.PID
 		if a.Profile == "" && lifecycle == model.LifecycleLive {
-			a.Profile = s.profileForPane(p.Command, p.PID)
+			a.Profile = s.profileForPane(p.Command, p.TTY)
 		}
 		if changed {
 			s.save(ctx, a)
@@ -275,60 +272,38 @@ func (s *Service) profileFor(command string) string {
 	return ""
 }
 
-var versionName = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
-
-// profileForPane is profileFor plus one more look: Claude Code's native
-// install runs a binary named after its version ("2.1.314"), under a
-// directory named claude. The process's path settles it.
-func (s *Service) profileForPane(command string, pid int) string {
+// profileForPane is profileFor plus a look at the processes on the pane's
+// tty: tmux names the foreground command from one field (Claude Code's
+// native install shows as its version, "2.1.314"), ps from another, and
+// either may be what a profile's command is called.
+func (s *Service) profileForPane(command string, tty string) string {
 	if p := s.profileFor(command); p != "" {
 		return p
 	}
-	if !versionName.MatchString(command) || pid <= 0 {
+	if tty == "" {
 		return ""
 	}
-	if _, ok := s.cfg.Profiles["claude"]; !ok {
-		return ""
-	}
-	// The pane's pid is its shell; the agent is a child (or grandchild) of it.
-	for _, p := range append([]int{pid}, descendants(pid, 2)...) {
-		path := exePath(p)
-		if filepath.Base(path) == command && (strings.Contains(path, "/claude/") || strings.Contains(path, "/.claude/")) {
-			return "claude"
+	for _, name := range processNamesOnTTY(tty) {
+		if p := s.profileFor(name); p != "" {
+			return p
 		}
 	}
 	return ""
 }
 
-// descendants lists child pids down to depth levels, with pgrep -P.
-func descendants(pid, depth int) []int {
-	if depth == 0 {
-		return nil
-	}
-	out, err := exec.Command("pgrep", "-P", strconv.Itoa(pid)).Output()
+// processNamesOnTTY lists the base names of the processes attached to a tty.
+func processNamesOnTTY(tty string) []string {
+	out, err := exec.Command("ps", "-t", strings.TrimPrefix(tty, "/dev/"), "-o", "comm=").Output()
 	if err != nil {
 		return nil
 	}
-	var kids []int
-	for _, f := range strings.Fields(string(out)) {
-		if k, err := strconv.Atoi(f); err == nil {
-			kids = append(kids, k)
-			kids = append(kids, descendants(k, depth-1)...)
+	var names []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if n := strings.TrimLeft(filepath.Base(strings.TrimSpace(line)), "-"); n != "" && n != "." {
+			names = append(names, n)
 		}
 	}
-	return kids
-}
-
-// exePath is the executable path of a process, or "".
-func exePath(pid int) string {
-	if link, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid)); err == nil {
-		return link
-	}
-	out, err := exec.Command("ps", "-o", "comm=", "-p", strconv.Itoa(pid)).Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
+	return names
 }
 
 func (s *Service) record(ctx context.Context, e store.EventRecord) {

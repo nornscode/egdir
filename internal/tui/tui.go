@@ -65,6 +65,20 @@ type env struct {
 	state     proto.State
 	collapsed bool
 	client    proto.ClientInfo // the tmux client we run in, for the local env
+
+	loadHist []float64            // one sample per machine event (every poll), newest last
+	memHist  []float64            // bytes used
+	cpuHist  map[string][]float64 // container name -> cpu percent
+}
+
+const histLen = 180 // samples kept: six minutes at a two-second poll
+
+func push(h []float64, v float64) []float64 {
+	h = append(h, v)
+	if len(h) > histLen {
+		h = h[len(h)-histLen:]
+	}
+	return h
 }
 
 // row is one line of the list: an environment header, a workspace header,
@@ -79,9 +93,10 @@ type row struct {
 	note      string
 }
 
-// tileSpan is one board tile's rows on screen.
+// tileSpan is one board tile's place on screen.
 type tileSpan struct {
 	y0, y1 int
+	x0, x1 int // columns within the panel; 0..0 means the full width
 	agent  *proto.AgentView
 }
 
@@ -585,9 +600,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if ev.Type == "machine" {
 			if ev.Machine != nil {
 				e.state.Machine = ev.Machine
+				e.loadHist = push(e.loadHist, ev.Machine.Load1)
+				e.memHist = push(e.memHist, float64(ev.Machine.MemUsed))
 			}
 			if ev.Containers != nil {
 				e.state.Containers = ev.Containers
+				if e.cpuHist == nil {
+					e.cpuHist = map[string][]float64{}
+				}
+				for name, cs := range ev.Containers {
+					e.cpuHist[name] = push(e.cpuHist[name], cs.CPU)
+				}
 			}
 			if ev.Extras != nil && !extrasEqual(e.state.Extras, ev.Extras) {
 				e.state.Extras = ev.Extras
@@ -925,6 +948,16 @@ func extrasEqual(a, b map[string]proto.Extras) bool {
 	return string(x) == string(y)
 }
 
+func maxOf(vs []float64, floor float64) float64 {
+	m := floor
+	for _, v := range vs {
+		if v > m {
+			m = v
+		}
+	}
+	return m
+}
+
 // fmtBytes renders bytes as G, M, or K with one decimal where it matters.
 func fmtBytes(n uint64) string {
 	switch {
@@ -979,8 +1012,9 @@ func (m *Model) click(mo tea.Mouse) (tea.Model, tea.Cmd) {
 			return m, m.interactStart()
 		}
 		// A board tile: select that window and type into it.
+		px := mo.X - listW - 1 // column within the panel
 		for _, ts := range m.tileSpans {
-			if mo.Y >= ts.y0-1 && mo.Y <= ts.y1 {
+			if mo.Y >= ts.y0-1 && mo.Y <= ts.y1 && (ts.x1 == 0 || (px >= ts.x0 && px < ts.x1)) {
 				m.selectID(ts.agent.ID)
 				if ts.agent.Lifecycle == model.LifecycleLive || ts.agent.Lifecycle == model.LifecycleShell {
 					return m, m.interactStart()
@@ -1411,13 +1445,14 @@ func (m *Model) listHeight() int { return max(1, m.height-2) }
 // Rendering.
 
 var (
-	dim      = lipgloss.NewStyle().Faint(true)
-	bold     = lipgloss.NewStyle().Bold(true)
-	headerSt = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("4"))
-	cursorSt = lipgloss.NewStyle().Reverse(true)
-	attnSt   = lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true)
-	errSt    = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
-	colors   = map[model.Activity]lipgloss.Style{
+	dim         = lipgloss.NewStyle().Faint(true)
+	bold        = lipgloss.NewStyle().Bold(true)
+	headerSt    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("4"))
+	cursorSt    = lipgloss.NewStyle().Reverse(true)
+	attnSt      = lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true)
+	interactBar = lipgloss.NewStyle().Background(lipgloss.Color("3")).Foreground(lipgloss.Color("0")).Bold(true)
+	errSt       = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
+	colors      = map[model.Activity]lipgloss.Style{
 		model.ActivityWorking:     lipgloss.NewStyle().Foreground(lipgloss.Color("6")),
 		model.ActivityWaiting:     lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true),
 		model.ActivityIdle:        lipgloss.NewStyle().Foreground(lipgloss.Color("2")),
@@ -1487,8 +1522,8 @@ func (m *Model) viewHeader() string {
 	right := dim.Render(time.Now().Format("15:04:05") + " ")
 	if e := m.env(); e != nil {
 		if mc := e.state.Machine; mc != nil && mc.MemTotal > 0 {
-			stats := fmt.Sprintf("%s: load %.2f  mem %s/%s  disk %s/%s  %d procs  up %s  ", e.Name,
-				mc.Load1, fmtBytes(mc.MemUsed), fmtBytes(mc.MemTotal), fmtBytes(mc.DiskUsed), fmtBytes(mc.DiskTotal), mc.Procs, model.FormatAge(mc.Uptime))
+			stats := fmt.Sprintf("%s: load %s %.2f  mem %s/%s  disk %s/%s  %d procs  up %s  ", e.Name,
+				spark(e.loadHist, 12, 1), mc.Load1, fmtBytes(mc.MemUsed), fmtBytes(mc.MemTotal), fmtBytes(mc.DiskUsed), fmtBytes(mc.DiskTotal), mc.Procs, model.FormatAge(mc.Uptime))
 			if m.width-ansi.StringWidth(left)-ansi.StringWidth(right) > len(stats)+2 {
 				right = dim.Render(stats) + right
 			}
@@ -1523,6 +1558,11 @@ func (m *Model) viewMain() string {
 	if m.dragging {
 		divider = headerSt.Render(strings.Repeat("┃\n", h-1) + "┃")
 	}
+	if m.mode == modeInteract {
+		// Unmistakable: the list fades, the frame turns the attention colour.
+		list = dim.Render(ansi.Strip(list))
+		divider = attnSt.Render(strings.Repeat("┃\n", h-1) + "┃")
+	}
 	return lipgloss.JoinHorizontal(lipgloss.Top, list, divider, right)
 }
 
@@ -1541,7 +1581,7 @@ func (m *Model) viewInteract(w, h int) string {
 	if a == nil {
 		return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, dim.Render("select an agent"))
 	}
-	title := attnSt.Render(" "+a.Workspace+"/"+a.Name) + dim.Render("  keys go here · "+leaveKey+" back")
+	title := interactBar.Render(" TYPING INTO "+a.Workspace+"/"+a.Name+" ") + dim.Render("  every key goes to this window · "+leaveKey+" back to the list")
 	if pw, ph := m.panelSize(); m.screen.Width > 0 && (m.screen.Width != pw || m.screen.Height != ph) {
 		title += dim.Render(fmt.Sprintf("  pane %dx%d, panel %dx%d (%d viewer%s): bottom shown; palette: fit",
 			m.screen.Width, m.screen.Height, pw, ph, m.screen.Clients, map[bool]string{true: "", false: "s"}[m.screen.Clients == 1]))
@@ -1716,8 +1756,27 @@ func (m *Model) viewEnv(e *env, w, h int) string {
 		b.WriteString(errSt.Render(" "+e.Err) + "\n")
 	}
 	if mc := e.state.Machine; mc != nil && mc.MemTotal > 0 {
-		b.WriteString(fmt.Sprintf(" load      %.2f\n mem       %s of %s\n disk      %s of %s\n procs     %d\n up        %s\n",
-			mc.Load1, fmtBytes(mc.MemUsed), fmtBytes(mc.MemTotal), fmtBytes(mc.DiskUsed), fmtBytes(mc.DiskTotal), mc.Procs, model.FormatAge(mc.Uptime)))
+		cw := max(20, min(w-14, histLen))
+		span := model.FormatAge(time.Duration(min(len(e.loadHist), cw)) * m.cfg.Supervisor.Poll.Duration)
+		b.WriteString("\n" + bold.Render(" load") + dim.Render(fmt.Sprintf("  %.2f now · last %s", mc.Load1, span)) + "\n")
+		for i, row := range chart(e.loadHist, cw, 4, 1) {
+			label := "    "
+			if i == 0 {
+				label = fmt.Sprintf("%4.1f", maxOf(e.loadHist, 1))
+			} else if i == 3 {
+				label = "   0"
+			}
+			b.WriteString(dim.Render(" "+label+" ") + headerSt.Render(row) + "\n")
+		}
+		b.WriteString("\n" + bold.Render(" memory") + dim.Render(fmt.Sprintf("  %s of %s", fmtBytes(mc.MemUsed), fmtBytes(mc.MemTotal))) + "\n")
+		for i, row := range chart(e.memHist, cw, 2, float64(mc.MemTotal)) {
+			label := "    "
+			if i == 0 {
+				label = fmt.Sprintf("%4s", fmtBytes(mc.MemTotal))
+			}
+			b.WriteString(dim.Render(" "+label+" ") + colors[model.ActivityIdle].Render(row) + "\n")
+		}
+		b.WriteString(fmt.Sprintf("\n disk      %s of %s\n procs     %d\n up        %s\n", fmtBytes(mc.DiskUsed), fmtBytes(mc.DiskTotal), mc.Procs, model.FormatAge(mc.Uptime)))
 	}
 	windows, agents := 0, 0
 	for _, a := range e.state.Agents {
@@ -1738,7 +1797,7 @@ func (m *Model) viewEnv(e *env, w, h int) string {
 		sort.Strings(names)
 		for _, n := range names {
 			cs := e.state.Containers[n]
-			b.WriteString(fmt.Sprintf("   %-40s %5.1f%% cpu  %s\n", ansi.Truncate(n, 40, "…"), cs.CPU, cs.Mem))
+			b.WriteString(fmt.Sprintf("   %-28s %s %5.1f%% cpu  %s\n", ansi.Truncate(n, 28, "…"), headerSt.Render(spark(e.cpuHist[n], 16, 100)), cs.CPU, cs.Mem))
 		}
 	}
 	b.WriteString("\n" + dim.Render(" Enter folds or unfolds this environment in the list"))
@@ -1817,8 +1876,10 @@ func (m *Model) viewItem(it *item, w, h int) string {
 	return strings.Join(out[:h], "\n")
 }
 
-// viewBoard is a workspace's windows as tiles: each window's tail, live,
-// taller for those that need you. Click a tile to type into that window.
+// viewBoard is a workspace's windows as tiles in a spiral: the first window
+// takes half the panel, the next half of what is left, and so on, like a
+// fibonacci tiling. Windows that need you come first, so they are largest.
+// Click a tile to type into that window.
 func (m *Model) viewBoard(e *env, wsID string, w, h int) string {
 	var wins []*proto.AgentView
 	for i := range e.state.Agents {
@@ -1832,57 +1893,119 @@ func (m *Model) viewBoard(e *env, wsID string, w, h int) string {
 		if ai != aj {
 			return ai
 		}
+		li, lj := wins[i].Lifecycle == model.LifecycleLive, wins[j].Lifecycle == model.LifecycleLive
+		if li != lj {
+			return li
+		}
 		return wins[i].Name < wins[j].Name
 	})
 	m.tileSpans = nil
 	if len(wins) == 0 {
 		return m.viewWorkspace(e, wsID, w, h)
 	}
-	title := m.workspaceTitle(e, wsID)
-	lines := []string{ansi.Truncate(title, w, "…")}
-	// Rows per tile: attention tiles weigh double; every tile has a one-line heading.
-	weight := 0
-	for _, a := range wins {
-		weight += 1
-		if a.Attention != model.AttentionNone {
-			weight += 1
+	title := ansi.Truncate(m.workspaceTitle(e, wsID), w, "…")
+	const maxTiles = 6
+	more := ""
+	if len(wins) > maxTiles {
+		names := make([]string, 0, len(wins)-maxTiles)
+		for _, a := range wins[maxTiles:] {
+			names = append(names, a.Name)
 		}
+		more = fmt.Sprintf(" and %d more: %s", len(names), strings.Join(names, ", "))
+		wins = wins[:maxTiles]
 	}
-	unit := max(2, min(12, (h-1-len(wins))/max(1, weight)))
-	y := 2 // screen row of the first tile heading (header row 0, board title row 1)
-	for _, a := range wins {
-		rows := unit
-		if a.Attention != model.AttentionNone {
-			rows = min(24, unit*2)
+	body := h - 1
+	if more != "" {
+		body--
+	}
+	rects := spiral(0, 0, w, body, len(wins))
+	canvas := make([][]string, body) // per row: segments in x order
+	type seg struct {
+		x    int
+		text string
+	}
+	rows := make([][]seg, body)
+	for i, a := range wins {
+		r := rects[i]
+		if r.w < 8 || r.h < 2 {
+			continue
 		}
-		if len(lines)+1+rows > h {
-			rows = max(0, h-len(lines)-1)
+		lines := []string{ansi.Truncate(m.tileHeading(a, r.w), r.w, "…")}
+		tail := m.tiles[a.ID].Lines
+		if len(tail) > r.h-1 {
+			tail = tail[len(tail)-(r.h-1):]
 		}
-		if rows <= 0 {
+		for k := 0; k < r.h-1; k++ {
+			l := ""
+			if k < len(tail) {
+				l = " " + tail[k] + "\x1b[0m"
+			}
+			lines = append(lines, l)
+		}
+		for k, l := range lines {
+			y := r.y + k
+			if y >= body {
+				break
+			}
+			cut := ansi.Truncate(l, r.w, "")
+			rows[y] = append(rows[y], seg{r.x, cut + strings.Repeat(" ", max(0, r.w-ansi.StringWidth(cut)))})
+		}
+		m.tileSpans = append(m.tileSpans, tileSpan{y0: r.y + 2, y1: r.y + 1 + r.h, x0: r.x, x1: r.x + r.w, agent: a}) // screen rows: header + title
+		_ = canvas
+	}
+	out := []string{title}
+	for y := 0; y < body; y++ {
+		segs := rows[y]
+		sort.Slice(segs, func(i, j int) bool { return segs[i].x < segs[j].x })
+		var b strings.Builder
+		x := 0
+		for _, sg := range segs {
+			for x < sg.x {
+				b.WriteString(dim.Render("│"))
+				x++
+			}
+			b.WriteString(sg.text)
+			x += ansi.StringWidth(sg.text)
+		}
+		line := b.String()
+		out = append(out, line+strings.Repeat(" ", max(0, w-ansi.StringWidth(line))))
+	}
+	if more != "" {
+		out = append(out, dim.Render(ansi.Truncate(more, w, "…")))
+	}
+	for len(out) < h {
+		out = append(out, strings.Repeat(" ", w))
+	}
+	return strings.Join(out[:h], "\n")
+}
+
+// rect is a tile's place on the board.
+type rect struct{ x, y, w, h int }
+
+// spiral splits a w×h area into n rectangles fibonacci-style: each takes
+// half of what is left, alternating a vertical cut (left/right) and a
+// horizontal one (top/bottom); the last takes the remainder. One column is
+// left between side-by-side tiles for a divider.
+func spiral(x, y, w, h, n int) []rect {
+	var out []rect
+	vertical := true
+	for i := 0; i < n; i++ {
+		if i == n-1 {
+			out = append(out, rect{x, y, w, h})
 			break
 		}
-		lines = append(lines, m.tileHeading(a, w))
-		tail := m.tiles[a.ID].Lines
-		if len(tail) > rows {
-			tail = tail[len(tail)-rows:]
+		if vertical {
+			w1 := w / 2
+			out = append(out, rect{x, y, w1, h})
+			x, w = x+w1+1, w-w1-1
+		} else {
+			h1 := h / 2
+			out = append(out, rect{x, y, w, h1})
+			y, h = y+h1, h-h1
 		}
-		for i := 0; i < rows; i++ {
-			l := ""
-			if i < len(tail) {
-				l = tail[i] + "\x1b[0m"
-			}
-			lines = append(lines, " "+ansi.Truncate(l, w-1, ""))
-		}
-		m.tileSpans = append(m.tileSpans, tileSpan{y0: y, y1: y + rows, agent: a})
-		y += 1 + rows
+		vertical = !vertical
 	}
-	for len(lines) < h {
-		lines = append(lines, "")
-	}
-	for i, l := range lines[:h] {
-		lines[i] = ansi.Truncate(l, w, "") + strings.Repeat(" ", max(0, w-ansi.StringWidth(l)))
-	}
-	return strings.Join(lines[:h], "\n")
+	return out
 }
 
 // tileHeading is a tile's one-line heading: glyph, name, state, and a rule.
@@ -2203,7 +2326,7 @@ func (m *Model) viewFooter() string {
 	case modeHelp:
 		return dim.Render(" esc closes help")
 	case modeInteract:
-		return " " + bold.Render(leaveKey) + dim.Render(" back to list   every other key goes to the agent   click a row to switch agent")
+		return interactBar.Render(" "+leaveKey+" back to the list ") + dim.Render("  every other key goes to the window · click a row to switch")
 	}
 	if m.flash != "" && time.Since(m.flashAt) < 6*time.Second {
 		if strings.HasPrefix(m.flash, "error") {

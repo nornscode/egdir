@@ -337,3 +337,13 @@ func TestRebuildKeepsTheCursorOnAHeader(t *testing.T) {
 		t.Fatalf("cursor jumped to row %d: %+v", m.cursor, m.rows[m.cursor])
 	}
 }
+
+func TestSpiralTilesCoverTheArea(t *testing.T) {
+	rs := spiral(0, 0, 100, 30, 4)
+	if len(rs) != 4 || rs[0] != (rect{0, 0, 50, 30}) || rs[1] != (rect{51, 0, 49, 15}) || rs[2] != (rect{51, 15, 24, 15}) || rs[3] != (rect{76, 15, 24, 15}) {
+		t.Fatalf("%+v", rs)
+	}
+	if one := spiral(0, 0, 100, 30, 1); one[0] != (rect{0, 0, 100, 30}) {
+		t.Fatalf("%+v", one)
+	}
+}

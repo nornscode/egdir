@@ -103,6 +103,7 @@ type Pane struct {
 	PaneIndex  int
 	Dead       bool   // the pane's command exited and remain-on-exit kept the pane
 	ServerPID  string // the tmux server's pid: window ids are only meaningful within one server lifetime
+	TTY        string // the pane\'s tty, where its processes can be found
 	Command    string // pane_current_command
 	Path       string
 	PID        int
@@ -114,7 +115,7 @@ type Pane struct {
 const sep = "|||"
 
 const paneFormat = "#{session_name}" + sep + "#{window_id}" + sep + "#{window_name}" + sep + "#{pane_id}" + sep +
-	"#{pane_index}" + sep + "#{pane_current_command}" + sep + "#{pane_current_path}" + sep + "#{pane_pid}" + sep + "#{window_activity}" + sep + "#{window_index}" + sep + "#{pane_dead}" + sep + "#{pid}"
+	"#{pane_index}" + sep + "#{pane_current_command}" + sep + "#{pane_current_path}" + sep + "#{pane_pid}" + sep + "#{window_activity}" + sep + "#{window_index}" + sep + "#{pane_dead}" + sep + "#{pid}" + sep + "#{pane_tty}"
 
 // Panes lists every pane of one session. A missing session is not an error:
 // it returns no panes and ok=false.
@@ -136,14 +137,14 @@ func ParsePanes(out string) []Pane {
 	var panes []Pane
 	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		f := strings.Split(line, sep)
-		if len(f) != 12 {
+		if len(f) != 13 {
 			continue
 		}
 		idx, _ := strconv.Atoi(f[4])
 		pid, _ := strconv.Atoi(f[7])
 		act, _ := strconv.ParseInt(f[8], 10, 64)
 		widx, _ := strconv.Atoi(f[9])
-		p := Pane{Session: f[0], WindowID: f[1], WindowName: f[2], PaneID: f[3], PaneIndex: idx, Command: f[5], Path: f[6], PID: pid, WindowIdx: widx, Dead: f[10] == "1", ServerPID: f[11]}
+		p := Pane{Session: f[0], WindowID: f[1], WindowName: f[2], PaneID: f[3], PaneIndex: idx, Command: f[5], Path: f[6], PID: pid, WindowIdx: widx, Dead: f[10] == "1", ServerPID: f[11], TTY: f[12]}
 		if act > 0 {
 			p.Activity = time.Unix(act, 0)
 		}
