@@ -290,11 +290,33 @@ func (s *Service) profileForPane(command string, pid int) string {
 	if _, ok := s.cfg.Profiles["claude"]; !ok {
 		return ""
 	}
-	path := exePath(pid)
-	if strings.Contains(path, "/claude/") || strings.Contains(path, "/.claude/") {
-		return "claude"
+	// The pane's pid is its shell; the agent is a child (or grandchild) of it.
+	for _, p := range append([]int{pid}, descendants(pid, 2)...) {
+		path := exePath(p)
+		if filepath.Base(path) == command && (strings.Contains(path, "/claude/") || strings.Contains(path, "/.claude/")) {
+			return "claude"
+		}
 	}
 	return ""
+}
+
+// descendants lists child pids down to depth levels, with pgrep -P.
+func descendants(pid, depth int) []int {
+	if depth == 0 {
+		return nil
+	}
+	out, err := exec.Command("pgrep", "-P", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return nil
+	}
+	var kids []int
+	for _, f := range strings.Fields(string(out)) {
+		if k, err := strconv.Atoi(f); err == nil {
+			kids = append(kids, k)
+			kids = append(kids, descendants(k, depth-1)...)
+		}
+	}
+	return kids
 }
 
 // exePath is the executable path of a process, or "".
