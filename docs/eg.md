@@ -129,9 +129,12 @@ the agent's cursor where tmux says it is, and every key you press is
 forwarded to that pane in order (`send-keys`). `ctrl+]` returns to the
 list; no agent uses that key. The list keeps one width in every mode, and
 the pane is sized to the panel whenever no tmux client is attached to its
-window, so the agent lays itself out once for the space you see. A window
-someone is attached to keeps its size, and you see its bottom rows, where
-the prompt is; the palette's "fit" action resizes it anyway. There is no
+session (a container, or a box session nobody is in), so the agent lays
+itself out once for the space you see. A session someone is attached to
+owns its windows' size, so those keep it and you see the bottom rows,
+where the prompt is; the palette's "fit" action resizes anyway. Frames are
+pushed only once two consecutive samples agree, so a program's mid-repaint
+states never show. There is no
 terminal emulator in the middle: tmux is the terminal, the TUI is a window
 onto it.
 

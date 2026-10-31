@@ -85,18 +85,32 @@ func (s *Service) watch(ctx context.Context, p proto.WatchParams, push func(prot
 		w.Sink = sink
 	}
 	go func() {
-		var last, heldSum uint64
+		var last, pendingSum uint64
 		var prev []string
 		sized := p.Width == 0 || p.Height == 0
+		resized := false
+		defer func() {
+			if resized {
+				// Let the window follow its clients again once nobody watches it through eg.
+				bg, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_ = server.UnsizeWindow(bg, window)
+			}
+		}()
 		for ctx.Err() == nil {
 			err := server.StreamScreen(ctx, pane, interval, func(sc tmuxScreen, err error) bool {
 				if err != nil {
 					prev = nil
 					return push(proto.ScreenResult{Agent: id, Lines: []string{"(" + err.Error() + ")"}})
 				}
-				if !sized && sc.Clients == 0 && (sc.Width != p.Width || sc.Height != p.Height) {
+				// Size the pane to the panel only when no client is attached to its session:
+				// an attached client owns the window size, and fighting it makes the program
+				// redraw endlessly.
+				if !sized && sc.Attached == 0 && (sc.Width != p.Width || sc.Height != p.Height) {
 					sized = true
-					_ = server.ResizeWindow(ctx, window, p.Width, p.Height)
+					if server.ResizeWindow(ctx, window, p.Width, p.Height) == nil {
+						resized = true
+					}
 					return true // the next frame shows the laid-out pane
 				}
 				sized = true
@@ -105,18 +119,15 @@ func (s *Service) watch(ctx context.Context, p proto.WatchParams, push func(prot
 				h.Write([]byte{byte(sc.CursorX), byte(sc.CursorX >> 8), byte(sc.CursorY), byte(sc.CursorY >> 8)})
 				sum := h.Sum64()
 				if sum == last {
+					pendingSum = 0
 					return true
 				}
-				// A full-screen program repaints by clearing and redrawing; a sample taken in
-				// between is mostly blank. Hold such a frame until the next sample agrees, so
-				// the panel does not flash black for a repaint.
-				if prev != nil && nonBlank(sc.Lines)*2 < nonBlank(prev) {
-					if sum != heldSum {
-						heldSum = sum
-						return true
-					}
+				// A full-screen program repaints in several writes; a sample taken between
+				// them is half a screen. Push a frame only once two consecutive samples agree.
+				if sum != pendingSum {
+					pendingSum = sum
+					return true
 				}
-				heldSum = 0
 				last = sum
 				frame := proto.ScreenResult{Agent: id, CursorX: sc.CursorX, CursorY: sc.CursorY, Width: sc.Width, Height: sc.Height, InMode: sc.InMode, Clients: sc.Clients}
 				if prev != nil && len(prev) == len(sc.Lines) {

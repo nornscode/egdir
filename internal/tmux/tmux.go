@@ -417,27 +417,28 @@ func (s Server) PrivateSessions(ctx context.Context, prefix string, grace time.D
 
 // Screen is a pane as rendered by tmux: styled lines plus the cursor.
 type Screen struct {
-	Lines   []string // with SGR escapes, one per row
-	CursorX int
-	CursorY int
-	Width   int
-	Height  int
-	InMode  bool // copy mode or similar: keys are tmux's, not the program's
-	Clients int  // clients looking at the window right now
+	Lines    []string // with SGR escapes, one per row
+	CursorX  int
+	CursorY  int
+	Width    int
+	Height   int
+	InMode   bool // copy mode or similar: keys are tmux's, not the program's
+	Clients  int  // clients looking at the window right now
+	Attached int  // clients attached to the window's session: they own its size
 }
 
 // CaptureScreen returns the visible pane with its colors, and where the
 // cursor is. tmux is the terminal emulator; this is a snapshot of it, taken
 // with one tmux invocation (two commands) so a frame costs one process.
 func (s Server) CaptureScreen(ctx context.Context, target string) (Screen, error) {
-	const infoFormat = "#{cursor_x}" + sep + "#{cursor_y}" + sep + "#{pane_width}" + sep + "#{pane_height}" + sep + "#{pane_in_mode}" + sep + "#{window_active_clients}"
+	const infoFormat = "#{cursor_x}" + sep + "#{cursor_y}" + sep + "#{pane_width}" + sep + "#{pane_height}" + sep + "#{pane_in_mode}" + sep + "#{window_active_clients}" + sep + "#{session_attached}"
 	out, err := s.run(ctx, "display-message", "-p", "-t", target, infoFormat, ";", "capture-pane", "-e", "-p", "-t", target)
 	if err != nil {
 		return Screen{}, err
 	}
 	info, body, _ := strings.Cut(out, "\n")
 	f := strings.Split(strings.TrimSpace(info), sep)
-	if len(f) != 6 {
+	if len(f) != 7 {
 		return Screen{}, fmt.Errorf("unexpected pane info %q", info)
 	}
 	var sc Screen
@@ -447,6 +448,7 @@ func (s Server) CaptureScreen(ctx context.Context, target string) (Screen, error
 	sc.Height, _ = strconv.Atoi(f[3])
 	sc.InMode = f[4] == "1"
 	sc.Clients, _ = strconv.Atoi(f[5])
+	sc.Attached, _ = strconv.Atoi(f[6])
 	sc.Lines = strings.Split(strings.TrimRight(body, "\n"), "\n")
 	return sc, nil
 }
@@ -455,6 +457,14 @@ func (s Server) CaptureScreen(ctx context.Context, target string) (Screen, error
 // looking at it; attached clients own the size otherwise.
 func (s Server) ResizeWindow(ctx context.Context, window string, width, height int) error {
 	_, err := s.run(ctx, "resize-window", "-t", window, "-x", strconv.Itoa(width), "-y", strconv.Itoa(height))
+	return err
+}
+
+// UnsizeWindow undoes ResizeWindow: the window follows its clients again.
+// resize-window pins a window to a manual size, which would otherwise
+// outlive the watch that asked for it.
+func (s Server) UnsizeWindow(ctx context.Context, window string) error {
+	_, err := s.run(ctx, "set-option", "-w", "-t", window, "-u", "window-size")
 	return err
 }
 
@@ -470,7 +480,7 @@ func (s Server) SendLiteral(ctx context.Context, target, text string) error {
 // one per frame, which is what makes typing into a container agent feel
 // local. Frames are separated by an ASCII record separator line.
 func (s Server) StreamScreen(ctx context.Context, target string, interval time.Duration, fn func(Screen, error) bool) error {
-	const infoFormat = "#{cursor_x}" + sep + "#{cursor_y}" + sep + "#{pane_width}" + sep + "#{pane_height}" + sep + "#{pane_in_mode}" + sep + "#{window_active_clients}"
+	const infoFormat = "#{cursor_x}" + sep + "#{cursor_y}" + sep + "#{pane_width}" + sep + "#{pane_height}" + sep + "#{pane_in_mode}" + sep + "#{window_active_clients}" + sep + "#{session_attached}"
 	tmuxCmd := "tmux"
 	if s.SocketName != "" {
 		tmuxCmd += " -L " + Quote([]string{s.SocketName})
@@ -519,7 +529,7 @@ func (s Server) StreamScreen(ctx context.Context, target string, interval time.D
 		frame := strings.TrimRight(sc.Text(), "\n")
 		info, body, _ := strings.Cut(frame, "\n")
 		f := strings.Split(strings.TrimSpace(info), sep)
-		if len(f) != 6 {
+		if len(f) != 7 {
 			if !fn(Screen{}, fmt.Errorf("%s", strings.TrimSpace(info))) {
 				return nil
 			}
@@ -532,6 +542,7 @@ func (s Server) StreamScreen(ctx context.Context, target string, interval time.D
 		scr.Height, _ = strconv.Atoi(f[3])
 		scr.InMode = f[4] == "1"
 		scr.Clients, _ = strconv.Atoi(f[5])
+		scr.Attached, _ = strconv.Atoi(f[6])
 		scr.Lines = strings.Split(strings.TrimRight(body, "\n"), "\n")
 		if !fn(scr, nil) {
 			return nil

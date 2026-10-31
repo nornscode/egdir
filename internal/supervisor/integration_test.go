@@ -467,3 +467,31 @@ func TestSweepForgetsVanishedClients(t *testing.T) {
 		t.Fatalf("main's current window moved to %q", cur)
 	}
 }
+
+// TestWatchRestoresWindowSize: a pane sized to the panel follows its clients
+// again once the watch ends.
+func TestWatchRestoresWindowSize(t *testing.T) {
+	srv := testServer(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	if _, err := srv.NewSession(ctx, "main", "app", dir, "sleep 300"); err != nil {
+		t.Fatal(err)
+	}
+	svc, st := testService(t, srv, dir)
+	defer st.Close()
+	svc.Reconcile(ctx)
+	a, _ := svc.Agent("main/app")
+	w, perr := svc.watch(ctx, proto.WatchParams{AgentRef: proto.AgentRef{Agent: a.ID}, Width: 70, Height: 20}, func(proto.ScreenResult) bool { return true })
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	time.Sleep(400 * time.Millisecond)
+	if size, _ := srv.Display(ctx, a.WindowID, "#{window_width}x#{window_height}"); size != "70x20" {
+		t.Fatalf("watched pane sized %s, want 70x20", size)
+	}
+	w.Stop()
+	time.Sleep(300 * time.Millisecond)
+	if manual, _ := srv.Display(ctx, a.WindowID, "#{window-size}"); manual == "manual" {
+		t.Fatal("window still pinned to a manual size after the watch ended")
+	}
+}
