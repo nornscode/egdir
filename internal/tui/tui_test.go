@@ -905,3 +905,40 @@ func TestEmptyThenGrowsThenEmptyAgain(t *testing.T) {
 
 // m0projects is the default projects root the test model's config carries.
 func m0projects() string { return config.Default().Paths.Projects }
+
+func TestOpensFolded(t *testing.T) {
+	m := newModel(config.Default())
+	m.width, m.height = 120, 24
+	f := &fake{replies: map[string]func(params, out any) error{}}
+	m.dial = f.dial
+	m.foldNew = true
+	m.envs = []*env{{Env: Env{Name: "box"}, collapsed: true}}
+	m.Update(stateMsg{0, mixedState()})
+	if len(m.rows) != 1 || !m.rows[0].envHeader {
+		t.Fatalf("eg opens on environment names alone, got %d rows", len(m.rows))
+	}
+	press(m, "esc")
+	press(m, "z") // unfold the environment: its workspaces, still folded
+	for _, r := range m.rows {
+		if r.agent != nil || r.thread != nil {
+			t.Fatalf("workspaces stay folded under an unfolded environment: %+v", r)
+		}
+	}
+	if !m.folded["box/main"] || !m.folded["box/ws1"] {
+		t.Fatalf("workspaces folded on arrival: %v", m.folded)
+	}
+	press(m, "j")
+	press(m, "z") // open main by hand; a later state leaves it open
+	m.Update(stateMsg{0, mixedState()})
+	if m.folded["box/main"] {
+		t.Fatal("a workspace opened by hand is refolded by the next state")
+	}
+	// A thread just asked for unfolds its path so its row can be selected.
+	m.envs[0].collapsed = true
+	m.folded["box/main"] = true
+	m.pendingThread = "fix-login"
+	m.Update(stateMsg{0, mixedState()})
+	if th := m.selectedThread(); th == nil || th.ID != "th1" {
+		t.Fatalf("a new thread is revealed and selected, got %+v", m.rows[m.cursor])
+	}
+}

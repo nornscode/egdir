@@ -140,6 +140,7 @@ type Model struct {
 	attentionOnly bool
 	showGone      bool
 	folded        map[string]bool // "env/ws" or "env/th:id" -> folded
+	foldNew       bool            // environments and workspaces start folded; eg opens as a list of names
 	filter        string
 	flash         string
 	flashAt       time.Time
@@ -209,8 +210,9 @@ type (
 func Run(cfg config.Config, envs []Env) error {
 	m := newModel(cfg)
 	m.listPref = loadPrefs().ListWidth
+	m.foldNew = true
 	for i, e := range envs {
-		ev := &env{Env: e, idx: i}
+		ev := &env{Env: e, idx: i, collapsed: true}
 		if e.Box == nil {
 			ev.client = tmuxClient(cfg)
 		}
@@ -1062,6 +1064,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.env < len(m.envs) {
 			m.envs[msg.env].state = msg.st
 			m.envs[msg.env].Err = ""
+			m.foldArrivals(m.envs[msg.env])
 		}
 		m.rebuild()
 		return m, m.sync()
@@ -1646,7 +1649,46 @@ func (m *Model) applyEvent(e *env, ev proto.Event) {
 
 // rebuild recomputes rows from every environment's state, keeping the
 // selected thread or agent selected.
+// foldArrivals folds each workspace the first time it is seen, when eg
+// starts folded. A workspace once opened or closed by hand keeps its entry
+// and is left alone.
+func (m *Model) foldArrivals(e *env) {
+	if !m.foldNew {
+		return
+	}
+	if m.folded == nil {
+		m.folded = map[string]bool{}
+	}
+	for _, ws := range e.state.Workspaces {
+		key := e.Name + "/" + ws.ID
+		if _, seen := m.folded[key]; !seen {
+			m.folded[key] = true
+		}
+	}
+}
+
+// revealPending unfolds the environment and workspace of a thread just asked
+// for, so its row can appear and be selected.
+func (m *Model) revealPending() {
+	if m.pendingThread == "" {
+		return
+	}
+	for _, e := range m.envs {
+		for _, th := range e.state.Threads {
+			if th.Name != m.pendingThread || !th.Open() {
+				continue
+			}
+			e.collapsed = false
+			if m.folded != nil {
+				m.folded[e.Name+"/"+th.WorkspaceID] = false
+			}
+			return
+		}
+	}
+}
+
 func (m *Model) rebuild() {
+	m.revealPending()
 	q := strings.ToLower(strings.TrimSpace(m.filter))
 	var rows []row
 	for _, e := range m.envs {
@@ -1977,9 +2019,10 @@ func (m *Model) nextAttention() {
 	}
 	h := hits[start%len(hits)]
 	h.env.collapsed = false
-	if m.folded != nil {
-		delete(m.folded, h.env.Name+"/"+m.rowWorkspace(h))
+	if m.folded == nil {
+		m.folded = map[string]bool{}
 	}
+	m.folded[h.env.Name+"/"+m.rowWorkspace(h)] = false
 	m.selKey = rowKey(h)
 	m.rebuild()
 }

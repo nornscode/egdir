@@ -85,7 +85,9 @@ cloud, only `[remote] host` changes. Workspace ports still come back with
 The list is grouped by environment: this machine, a box, a cloud box, each
 with its own supervisor and its own row at the top of its group, folded or
 unfolded with Tab or `z`; a digit shows that environment alone and the
-same digit again shows all. On a machine, every tmux session is listed: the
+same digit again shows all. eg opens with every environment and workspace
+folded, a list of names; `n` and a thread you just asked for unfold their
+own path. On a machine, every tmux session is listed: the
 configured `main_session` is where projects live and launches go, and each
 other session is a workspace of its own, read and typed into the same way.
 Selecting the environment's row shows how it is reached and what it
