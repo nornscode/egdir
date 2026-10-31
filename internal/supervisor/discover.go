@@ -106,6 +106,7 @@ func (s *Service) reconcileManaged(ctx context.Context) {
 			continue
 		}
 		s.reconcileWorkspace(ctx, w, s.server(w))
+		s.ensureContainerHook(ctx, w.Container)
 		s.pollContainerHookFiles(ctx, w)
 	}
 	s.mu.Lock()

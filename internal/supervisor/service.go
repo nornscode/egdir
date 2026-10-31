@@ -54,6 +54,7 @@ type Service struct {
 	panePIDs   map[string]int             // agent id -> pane pid
 	git        map[string]*proto.GitStats // agent id -> checkout state
 	extras     map[string]proto.Extras    // workspace id -> servers and tunnels
+	hooked     map[string]bool            // containers known to carry the hook
 	forward    *Forwarder                 // posts managed workspaces\' waiting events to Fulla; nil when not configured
 }
 
@@ -101,7 +102,7 @@ func New(cfg config.Config, st *store.Store, logger *log.Logger) *Service {
 		cfg: cfg, store: st, host: host, exe: exe, hub: NewHub(), log: logger,
 		local:      tmux.Server{SocketName: cfg.Tmux.SocketName},
 		workspaces: map[string]*model.Workspace{}, agents: map[string]*model.Agent{}, unreachable: map[string]bool{},
-		panePIDs: map[string]int{}, git: map[string]*proto.GitStats{},
+		panePIDs: map[string]int{}, git: map[string]*proto.GitStats{}, hooked: map[string]bool{},
 		now: time.Now, skipCmd: filepath.Base(exe),
 	}
 	s.forward = NewForwarderFromEnv(logger.Printf)

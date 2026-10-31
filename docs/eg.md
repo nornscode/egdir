@@ -275,6 +275,9 @@ default server.
 
 ## Limits
 
+- The supervisor puts the hook into every ready workspace container once
+  per run, so a Claude started there by any means reports state after its
+  next restart.
 - Launching inside a managed workspace was exercised with a synthetic
   hook-reporting agent (arguments, working directory, hook reporting, exit,
   resume, supervisor restart). Claude itself is not logged in inside the
