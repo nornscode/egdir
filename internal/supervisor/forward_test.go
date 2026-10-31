@@ -26,7 +26,7 @@ func TestForwarderPostsHookShapedBody(t *testing.T) {
 	f := &Forwarder{URL: srv.URL, Secret: "s3", Client: srv.Client()}
 	at := time.Date(2026, 10, 30, 9, 0, 0, 0, time.UTC)
 	f.Post(context.Background(), "niflheim", "demo-a:claude", proto.ReportParams{Event: "Notification", NotificationType: "permission_prompt",
-		Message: "may I?", SessionID: "s-1", At: at}, model.ActivityWaiting)
+		Message: "may I?", SessionID: "s-1", At: at, Thread: "fix-login", Tool: "Bash", ToolInput: "rm -rf build"}, model.ActivityWaiting)
 	if auth != "Bearer s3" {
 		t.Fatalf("auth %q", auth)
 	}
@@ -36,6 +36,25 @@ func TestForwarderPostsHookShapedBody(t *testing.T) {
 	}
 	if _, ok := got["cwd"]; !ok || got["cwd"] != nil {
 		t.Fatalf("cwd should be present and null like the hook's: %v", got["cwd"])
+	}
+	if got["thread"] != "fix-login" || got["tool"] != "Bash" || got["tool_input"] != "rm -rf build" {
+		t.Fatalf("thread and ask fields missing: %v", got)
+	}
+}
+
+// Without a thread or an ask the new fields stay out of the body, so Fulla's route sees the old shape.
+func TestForwarderOmitsThreadAndAskWhenAbsent(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+	}))
+	defer srv.Close()
+	f := &Forwarder{URL: srv.URL, Client: srv.Client()}
+	f.Post(context.Background(), "h", "w", proto.ReportParams{Event: "Stop", At: time.Now()}, model.ActivityIdle)
+	for _, k := range []string{"thread", "tool", "tool_input"} {
+		if _, ok := got[k]; ok {
+			t.Fatalf("%s should be omitted: %v", k, got)
+		}
 	}
 }
 

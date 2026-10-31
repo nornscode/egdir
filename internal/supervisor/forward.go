@@ -77,6 +77,9 @@ type body struct {
 	Title            *string `json:"title"`
 	NotificationType *string `json:"notification_type"`
 	State            string  `json:"state"`
+	Thread           *string `json:"thread,omitempty"`     // the thread the window belongs to, by name
+	Tool             *string `json:"tool,omitempty"`       // a permission ask: the tool Claude wants to run
+	ToolInput        *string `json:"tool_input,omitempty"` // and its argument, shortened
 }
 
 func optional(s string) *string {
@@ -89,7 +92,8 @@ func optional(s string) *string {
 // Post sends one event; failures are logged without the URL or token.
 func (f *Forwarder) Post(ctx context.Context, host, window string, p proto.ReportParams, state model.Activity) {
 	b := body{Host: host, Window: window, At: p.At.UTC().Format("2006-01-02T15:04:05Z"), Event: p.Event, SessionID: optional(p.SessionID),
-		Cwd: optional(p.Cwd), Message: optional(p.Message), NotificationType: optional(p.NotificationType), State: string(state)}
+		Cwd: optional(p.Cwd), Message: optional(p.Message), NotificationType: optional(p.NotificationType), State: string(state),
+		Thread: optional(p.Thread), Tool: optional(p.Tool), ToolInput: optional(p.ToolInput)}
 	data, _ := json.Marshal(b)
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
