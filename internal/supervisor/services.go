@@ -187,6 +187,10 @@ func parseTunnels(out string) []proto.Tunnel {
 		if !ok || !tunnelRE.MatchString(args) || strings.Contains(args, "ControlMaster") || strings.Contains(args, "[mux]") {
 			continue
 		}
+		// Show the tunnel itself, not a shell wrapper around it.
+		if i := tunnelRE.FindStringIndex(args); i != nil {
+			args = strings.TrimLeft(args[i[0]:], "/ ")
+		}
 		t := proto.Tunnel{Command: args}
 		t.PID, _ = strconv.Atoi(pid)
 		t.Ports = portsIn(args)

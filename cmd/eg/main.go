@@ -19,6 +19,7 @@
 //	eg event WINDOW EVENT [--state S] [--message M] [--workspace W]
 //	                        report a lifecycle event (what egdir-notify does)
 //	eg config               print the effective configuration
+//	eg hooks                install the Claude Code hook here (what egdir apply does on a box)
 package main
 
 import (
@@ -40,6 +41,7 @@ import (
 
 	"github.com/nornscode/egdir/internal/client"
 	"github.com/nornscode/egdir/internal/config"
+	"github.com/nornscode/egdir/internal/hook"
 	"github.com/nornscode/egdir/internal/model"
 	"github.com/nornscode/egdir/internal/proto"
 	"github.com/nornscode/egdir/internal/remote"
@@ -80,6 +82,17 @@ func run(args []string) error {
 	case "config":
 		b, _ := json.MarshalIndent(cfg, "", "  ")
 		fmt.Println(string(b))
+		return nil
+	case "hooks":
+		changed, err := hook.Install()
+		if err != nil {
+			return err
+		}
+		if len(changed) == 0 {
+			fmt.Println("hooks already installed; Claude Code sessions on this machine report their state to eg")
+			return nil
+		}
+		fmt.Println("installed: " + strings.Join(changed, ", ") + "\nnew Claude Code sessions on this machine now report their state to eg")
 		return nil
 	case "help", "-h", "--help":
 		fmt.Print(usage)
@@ -515,6 +528,7 @@ const usage = `eg: egdir's agent harness
   eg reset AGENT          discard its recorded state (shows unknown until it reports)
   eg event WINDOW EVENT [--state S] [--message M] [--workspace W]
   eg config               the effective configuration
+  eg hooks                install the Claude Code hook on this machine, so local sessions report state
 
 AGENT is an id, workspace/name, or a window name. Config: ~/.config/egdir/eg.toml ($EG_CONFIG).
 From a laptop, set [remote] host (or $EG_HOST) to the box: the supervisor runs there and

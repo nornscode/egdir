@@ -422,9 +422,10 @@ func (m *Model) pickEnv(n int) tea.Cmd {
 		}
 	}
 	for _, e := range m.envs {
-		e.collapsed = alreadySolo != (e == target) // solo it; a second press unfolds everything
 		if alreadySolo {
-			e.collapsed = false
+			e.collapsed = false // a second press shows everything again
+		} else {
+			e.collapsed = e != target // show this one alone
 		}
 	}
 	m.selectedID = ""
