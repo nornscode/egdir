@@ -63,6 +63,7 @@ func (s *Service) Focus(ctx context.Context, p proto.FocusParams) (proto.FocusRe
 		if err := s.local.NewGroupedSession(ctx, viewer, ws.Session); err != nil {
 			return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 		}
+		s.styleViewer(ctx, viewer)
 		if err := s.local.SelectWindow(ctx, viewer+":"+agent.WindowID); err != nil {
 			_ = s.local.KillSession(ctx, viewer)
 			return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
@@ -110,6 +111,7 @@ func (s *Service) Focus(ctx context.Context, p proto.FocusParams) (proto.FocusRe
 			if err := s.local.NewGroupedSession(ctx, viewer, ws.Session); err != nil {
 				return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 			}
+			s.styleViewer(ctx, viewer)
 		}
 		if err := s.local.SelectWindow(ctx, viewer+":"+agent.WindowID); err != nil {
 			return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
@@ -180,6 +182,7 @@ func (s *Service) returnClient(ctx context.Context, rec *store.ClientRecord) err
 				if err := s.local.NewGroupedSession(ctx, viewer, ovSession); err != nil {
 					return err
 				}
+				s.styleViewer(ctx, viewer)
 			}
 			if err := s.local.SelectWindow(ctx, viewer+":"+rec.OverviewWindow); err != nil {
 				return err
@@ -308,3 +311,12 @@ func quoteArgv(argv []string) string {
 }
 
 var _ = filepath.Base
+
+// styleViewer gives a handoff session its status line on a server of eg's own.
+func (s *Service) styleViewer(ctx context.Context, viewer string) {
+	if s.cfg.Tmux.Styled() {
+		if err := s.local.StyleViewer(ctx, viewer, s.cfg.Tmux.ReturnKey); err != nil {
+			s.log.Printf("style %s: %v", viewer, err)
+		}
+	}
+}

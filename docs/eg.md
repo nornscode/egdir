@@ -117,8 +117,12 @@ are left alone and unseen. `eg` from a plain terminal goes there itself: it
 starts the main session if needed, opens itself in a window named `eg`, and
 attaches, so full screen and `eg back` stay on one server. From inside
 another tmux server it says so and stops, since nesting servers helps
-nobody; `EG_TMUX=no` runs it there anyway. On the box the default server is
-eg's, so nothing is set there.
+nobody; `EG_TMUX=no` runs it there anyway. That server is eg's to style:
+the status line is off, since eg draws its own header and footer, the mouse
+is on, and prefix plus the return key runs `eg back`; a handoff session is
+the one place a status line appears, naming the window and the way back.
+`style = false` under `[tmux]` leaves the server as your tmux.conf made it.
+On the box the default server is eg's, so nothing is set there.
 
 ## Managing windows
 

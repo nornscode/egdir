@@ -53,6 +53,7 @@ import (
 	"github.com/nornscode/egdir/internal/remote"
 	"github.com/nornscode/egdir/internal/store"
 	"github.com/nornscode/egdir/internal/supervisor"
+	"github.com/nornscode/egdir/internal/tmux"
 	"github.com/nornscode/egdir/internal/tui"
 )
 
@@ -287,6 +288,11 @@ func insideRightTmux(cfg config.Config) error {
 		}
 	}
 	exe, _ := os.Executable()
+	if cfg.Tmux.Styled() {
+		if err := (tmux.Server{SocketName: name}).StyleServer(context.Background(), exe, cfg.Tmux.ReturnKey); err != nil {
+			return fmt.Errorf("style tmux -L %s: %w", name, err)
+		}
+	}
 	out, _ := t("list-windows", "-t", "="+main+":", "-F", "#{window_name}")
 	if slices.Contains(strings.Fields(string(out)), "eg") {
 		_, _ = t("select-window", "-t", "="+main+":eg")

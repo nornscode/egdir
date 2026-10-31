@@ -280,6 +280,55 @@ func (s Server) NewGroupedSession(ctx context.Context, name, target string) erro
 	return err
 }
 
+// StyleServer sets up a server that is eg's own: no status line (eg draws
+// its own header and footer), the mouse on, and prefix+returnKey running
+// `exe back` for the client that pressed it. Options set here override
+// whatever the user's tmux.conf gave this server.
+func (s Server) StyleServer(ctx context.Context, exe, returnKey string) error {
+	cmds := [][]string{
+		{"set-option", "-g", "status", "off"},
+		{"set-option", "-g", "mouse", "on"},
+		{"set-option", "-g", "focus-events", "on"},
+		{"set-option", "-g", "renumber-windows", "on"},
+		{"set-option", "-s", "escape-time", "10"},
+	}
+	if returnKey != "" && exe != "" {
+		cmds = append(cmds, []string{"bind-key", returnKey, "run-shell", "-b", exe + " back '#{client_tty}'"})
+	}
+	for _, c := range cmds {
+		if _, err := s.run(ctx, c...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// StyleViewer gives a handoff session the one status line eg's server
+// shows: the window you are in, and the way back.
+func (s Server) StyleViewer(ctx context.Context, session, returnKey string) error {
+	back := "prefix " + returnKey + " back to eg"
+	if returnKey == "" {
+		back = "eg back returns"
+	}
+	cmds := [][]string{
+		{"set-option", "-t", "=" + session, "status", "on"},
+		{"set-option", "-t", "=" + session, "status-position", "bottom"},
+		{"set-option", "-t", "=" + session, "status-style", "bg=colour3,fg=colour0"},
+		{"set-option", "-t", "=" + session, "status-left-length", "60"},
+		{"set-option", "-t", "=" + session, "status-left", " eg → #{window_name} "},
+		{"set-option", "-t", "=" + session, "status-right-length", "40"},
+		{"set-option", "-t", "=" + session, "status-right", " " + back + " "},
+		{"set-option", "-t", "=" + session, "window-status-format", ""},
+		{"set-option", "-t", "=" + session, "window-status-current-format", ""},
+	}
+	for _, c := range cmds {
+		if _, err := s.run(ctx, c...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // SelectWindow makes target the current window of its session.
 func (s Server) SelectWindow(ctx context.Context, target string) error {
 	_, err := s.run(ctx, "select-window", "-t", target)

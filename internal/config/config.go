@@ -46,7 +46,11 @@ type Tmux struct {
 	MainSession string `toml:"main_session"`
 	SocketName  string `toml:"socket_name"` // -L; empty for the default server
 	ReturnKey   string `toml:"return_key"`  // documentation of the prefix binding that runs `eg back`
+	Style       *bool  `toml:"style"`       // on a server of eg's own: hide the status line and bind the return key (default true)
 }
+
+// Styled says whether eg sets up its own tmux server's look and keys.
+func (t Tmux) Styled() bool { return t.SocketName != "" && (t.Style == nil || *t.Style) }
 
 // Remote names the box to drive from this machine. Empty means "this is the box".
 type Remote struct {
@@ -225,6 +229,9 @@ func merge(cfg *Config, f Config, meta toml.MetaData) {
 	}
 	if set("tmux", "return_key") {
 		cfg.Tmux.ReturnKey = f.Tmux.ReturnKey
+	}
+	if set("tmux", "style") {
+		cfg.Tmux.Style = f.Tmux.Style
 	}
 	if set("defaults", "profile") {
 		cfg.Defaults.Profile = f.Defaults.Profile
