@@ -19,7 +19,7 @@ type call struct {
 	params any
 }
 
-// fake stands in for every environment's supervisor: it records calls and
+// fake stands in for every host's supervisor: it records calls and
 // answers the ones a test gave a reply for.
 type fake struct {
 	calls   []call
@@ -53,13 +53,13 @@ func (f *fake) last(method string) (call, bool) {
 	return call{}, false
 }
 
-// testModel is a Model on one environment with the given state, 120 by 24.
+// testModel is a Model on one host with the given state, 120 by 24.
 func testModel(st proto.State) (*Model, *fake) {
 	m := newModel(config.Default())
 	m.width, m.height = 120, 24
 	f := &fake{replies: map[string]func(params, out any) error{}}
 	m.dial = f.dial
-	m.envs = []*env{{Env: Env{Name: "box"}}}
+	m.envs = []*env{{Host: Host{Name: "box"}}}
 	m.envs[0].state = st
 	m.rebuild()
 	run(m, m.sync())
@@ -160,7 +160,7 @@ func TestEmptyStateIsThePromptAlone(t *testing.T) {
 	m.envs[0].state.Workspaces = nil
 	m.rebuild()
 	if len(m.rows) != 2 || !m.rows[0].envHeader || m.rows[1].note == "" {
-		t.Fatalf("an unreachable environment should show as such: %+v", m.rows)
+		t.Fatalf("an unreachable host should show as such: %+v", m.rows)
 	}
 }
 
@@ -231,7 +231,7 @@ func TestPromptOnMainAsksForTheProject(t *testing.T) {
 		Agents:     []proto.AgentView{{Agent: model.Agent{ID: "a1", WorkspaceID: "main", Name: "egdir", Dir: m0projects() + "/egdir/sub", Lifecycle: model.LifecycleLive}, Workspace: "main", Activity: model.ActivityIdle}},
 	})
 	m.lastFocused = "a1"
-	m.cursor = 0 // the environment heading: nothing targeted
+	m.cursor = 0 // the host heading: nothing targeted
 	for i, r := range m.rows {
 		if r.wsID == "main" {
 			m.cursor = i
@@ -848,7 +848,7 @@ func TestRebuildKeepsTheCursorOnAHeader(t *testing.T) {
 	m := mixedModel()
 	press(m, "esc")
 	press(m, "g")
-	press(m, "g") // the environment header
+	press(m, "g") // the host header
 	if !m.rows[m.cursor].envHeader {
 		t.Fatal("expected the env header")
 	}

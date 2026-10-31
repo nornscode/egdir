@@ -51,15 +51,16 @@ both. On the laptop set the box once:
 
 ```
 go build -o ~/.local/bin/eg ./cmd/eg
-mkdir -p ~/.config/egdir && printf '[remote]\nhost = "amackera@10.0.0.143"\n' > ~/.config/egdir/eg.toml
+mkdir -p ~/.config/egdir && printf '[hosts.box]\nssh = "amackera@10.0.0.143"\nsession = "main"\n' > ~/.config/egdir/eg.toml
 eg
 ```
 
-`$EG_HOST` overrides the file. In this mode nothing runs locally but the
-UI: the supervisor runs on the box (started on demand over ssh), its socket
-is forwarded to `~/.local/state/egdir/remote/<host>/eg.sock` through a
-shared ssh connection, every command drives it, and entering an agent runs
-`ssh -t BOX tmux attach …` in your terminal. The header says `via ssh`.
+The box's supervisor starts on demand over ssh, its socket is forwarded to
+`~/.local/state/egdir/remote/<host>/eg.sock` through a shared ssh
+connection, and entering one of its agents runs `ssh -t BOX tmux attach …`
+in your terminal. Its heading says `via ssh`. CLI commands talk to this
+machine unless `$EG_HOST=box` (or `[defaults] host = "box"`) says
+otherwise; `$EG_HOST` may also be a `user@host` that is not in the file.
 
 Coming back: the box's own `prefix g` or `prefix d` works when your terminal
 is not inside a laptop tmux. Inside a laptop tmux, the laptop's prefix wins,
@@ -77,29 +78,36 @@ delay) and kept open; keepalives drop it within a minute of the box going
 away, and `eg` checks it before use and replaces a stale one on its own. If
 one ever wedges, `ssh -O exit -o ControlPath=~/.ssh/egdir-%r@%h:%p HOST`
 clears it by hand. When the box moves to the
-cloud, only `[remote] host` changes. Workspace ports still come back with
+cloud, only its `ssh` changes. Workspace ports still come back with
 `bin/egdir-remote tunnel NAME`.
 
-## Environments
+## Hosts
 
-The list is grouped by environment: this machine, a box, a cloud box, each
-with its own supervisor and its own row at the top of its group, folded or
-unfolded with Tab or `z`; a digit shows that environment alone and the
-same digit again shows all. On a machine, every tmux session is listed: the
-configured `main_session` is where projects live and launches go, and each
-other session is a workspace of its own, read and typed into the same way.
-Selecting the environment's row shows how it is reached and what it
-holds. Configure them as
-`[environments.NAME]` tables (`examples/eg.toml`); without that table,
-`[remote] host` is one environment called `box`, and nothing at all is
-this machine, `local`. `n` jumps to the next window that needs you.
+A host is a machine: this one, a box, a cloud box. Each has its own
+supervisor and its own row at the top of its group, folded or unfolded
+with Tab or `z`; a digit shows that host alone and the same digit again
+shows all. On a host, every tmux session is listed: the configured
+`main_session` is where projects live and launches go, and each other
+session is a workspace of its own, read and typed into the same way.
+Selecting the host's row shows how it is reached and what it holds.
+Configure hosts as `[hosts.NAME]` tables (`examples/eg.toml`): `ssh` is
+how a box is reached and is left out for this machine. Without the table
+there is one host, this machine, `local`. `n` jumps to the next window
+that needs you.
+
+Upgrading from before 2026-10-31: `[environments.NAME]` is now
+`[hosts.NAME]` and its `host =` is `ssh =`; `[remote] host` is
+`[hosts.box] ssh =`; `$EG_ENV` is `$EG_HOST`; `[keys] env.toggle` is
+`host.toggle`. The old spellings still load, each with one line on
+stderr saying what to rename. The CLI now defaults to this machine where
+it used to default to the box.
 
 ## The prompt, threads, and the conversation
 
 `eg` opens as a prompt and nothing else. A sentence typed there starts a
 thread (`thread.new`, named from its first three words: "Fix the login,
 please" becomes `fix-the-login`), and the thread's rows appear above
-the prompt: the environment, the workspace, the thread with its rolled-up
+the prompt: the host, the workspace, the thread with its rolled-up
 state, what it is waiting on, and its age, and beneath it, indented, the
 thread's windows. Windows outside any thread sit under their workspace as
 before. Closed threads are not shown. The header and footer come with the
@@ -183,7 +191,7 @@ by name with its keys, and an action that does not apply says why.
 | `'`            | attach to the agent you were in last                      |
 | `n`            | next thread that needs you, then next window outside a thread |
 | `1` `2` `3`, `y` `n` | answer an open permission ask (shown above the prompt); a digit on an empty prompt line answers too |
-| `tab`, `z`     | fold or unfold this level: the environment, workspace, or thread under the cursor (on a window, what holds it) |
+| `tab`, `z`     | fold or unfold this level: the host, workspace, or thread under the cursor (on a window, what holds it) |
 | `shift+left` `shift+right` | narrow or widen the list (`<` `>` too, or drag the divider); the width is remembered |
 | `s`            | new shell in this workspace (shell, shell2, …)            |
 | `c`            | new window in this workspace: `name [claude\|codex\|shell] [dir]` |

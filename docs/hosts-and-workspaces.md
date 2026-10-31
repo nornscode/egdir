@@ -1,6 +1,6 @@
 # Hosts, workspaces, and the blank screen: the plan
 
-Status: planned, 2026-10-31; slice A in progress. Phase 2 of the work
+Status: in progress, 2026-10-31; slice A (the rename) is on main. Phase 2 of the work
 that began in [threads.md](threads.md). The decisions below were settled
 in a design review the same day; the two that are hard to undo are
 [ADR 0001](adr/0001-workspace-above-thread.md) and
@@ -189,7 +189,7 @@ Tests: a config with `[hosts]`, one with `[environments]`, one with
 `[remote]`; `EG_HOST` as a name, as `user@h`, and as nonsense. Done when
 `go test ./...` passes and `eg --help` says host.
 
-Merges first; every other slice branches from it.
+Done 2026-10-31. Every other slice branches from main after it.
 
 ### B. Workspaces as folders with sessions (supervisor)
 

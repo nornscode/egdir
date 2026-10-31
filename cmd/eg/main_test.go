@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nornscode/egdir/internal/config"
 	"github.com/nornscode/egdir/internal/model"
 	"github.com/nornscode/egdir/internal/proto"
 )
@@ -306,5 +307,42 @@ func TestUsageMentionsThreads(t *testing.T) {
 		if !strings.HasPrefix(want, "eg log") && !strings.Contains(threadUsage, want) {
 			t.Errorf("thread usage lacks %q", want)
 		}
+	}
+}
+
+func TestCLIHostDefaultsToThisMachine(t *testing.T) {
+	cfg := config.Default()
+	cfg.Hosts = map[string]config.Host{"local": {}, "box": {SSH: "me@box"}}
+	t.Setenv("EG_HOST", "")
+	t.Setenv("EG_ENV", "")
+	if h, err := cliHost(cfg); err != nil || h.Name != "local" || box(cfg) != nil {
+		t.Fatal(h, err)
+	}
+	t.Setenv("EG_HOST", "box")
+	if h, err := cliHost(cfg); err != nil || h.Name != "box" || box(cfg) == nil || box(cfg).Host != "me@box" {
+		t.Fatal(h, err)
+	}
+	t.Setenv("EG_HOST", "other@cloud")
+	if h, err := cliHost(cfg); err != nil || h.SSH != "other@cloud" {
+		t.Fatal(h, err)
+	}
+	t.Setenv("EG_HOST", "cloud")
+	if _, err := cliHost(cfg); err == nil {
+		t.Fatal("an unknown host name should be an error")
+	}
+	t.Setenv("EG_HOST", "")
+	t.Setenv("EG_ENV", "box")
+	if h, err := cliHost(cfg); err != nil || h.Name != "box" {
+		t.Fatal("EG_ENV should still pick a host:", h, err)
+	}
+	t.Setenv("EG_ENV", "")
+	cfg.Defaults.Host = "box"
+	if h, err := cliHost(cfg); err != nil || h.Name != "box" {
+		t.Fatal("[defaults] host should pick a host:", h, err)
+	}
+	cfg.Defaults.Host = ""
+	cfg.Hosts = map[string]config.Host{"box": {SSH: "me@box"}}
+	if h, err := cliHost(cfg); err != nil || h.Name != "box" {
+		t.Fatal("with no local host the first host is the default:", h, err)
 	}
 }

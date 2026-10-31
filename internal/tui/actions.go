@@ -94,7 +94,7 @@ func (m *Model) actions() []Action {
 			return needsTarget(m)
 		}, func(m *Model) tea.Cmd { return m.setFocus(focusPanel) }},
 		{"list.focus", "Back to the list", always, func(m *Model) tea.Cmd { return m.setFocus(focusList) }},
-		{"env.toggle", "Fold or unfold this level: the environment, workspace, or thread under the cursor (on a window, what holds it)", needsRows, (*Model).toggleEnv},
+		{"host.toggle", "Fold or unfold this level: the host, workspace, or thread under the cursor (on a window, what holds it)", needsRows, (*Model).toggleEnv},
 		{"agent.last", "Attach to the agent you were in last", func(m *Model) (bool, string) {
 			if m.lastFocused == "" {
 				return false, "nothing focused yet"
@@ -157,7 +157,7 @@ func (m *Model) actions() []Action {
 		}},
 		{"window.shell", "New shell in this workspace", func(m *Model) (bool, string) {
 			if m.env() == nil {
-				return false, "no environment"
+				return false, "no host"
 			}
 			return true, ""
 		}, (*Model).newShell},

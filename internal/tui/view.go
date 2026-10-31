@@ -343,7 +343,7 @@ func (m *Model) renderAgent(a *proto.AgentView, w int, selected bool, indent boo
 	return pad + " " + mark + " " + st.Render(glyph) + " " + name + " " + st.Render(stateCol) + " " + dim.Render(ageCol)
 }
 
-// renderEnv draws an environment's header row.
+// renderEnv draws a host's header row.
 func (m *Model) renderEnv(e *env, w int, selected bool) string {
 	arrow := "▾"
 	if e.collapsed {
@@ -624,7 +624,7 @@ func (m *Model) viewThread(th *proto.ThreadView, w, h int) string {
 	return fit(lines, w, h)
 }
 
-// viewEnv is the panel for an environment: the machine itself.
+// viewEnv is the panel for a host: the machine itself.
 func (m *Model) viewEnv(e *env, w, h int) string {
 	title := " " + e.Name
 	if e.state.Host != "" {
@@ -654,7 +654,7 @@ func (m *Model) viewEnv(e *env, w, h int) string {
 		}
 	}
 	lines = append(lines, fmt.Sprintf(" threads   %d", threads), fmt.Sprintf(" windows   %d in %d workspaces, %d running an agent", windows, len(e.state.Workspaces), agents))
-	lines = append(lines, "", dim.Render(" Enter folds or unfolds this environment in the list"))
+	lines = append(lines, "", dim.Render(" Enter folds or unfolds this host in the list"))
 	return fit(lines, w, h)
 }
 
@@ -696,7 +696,7 @@ func (m *Model) viewWorkspace(e *env, wsID string, w, h int) string {
 		ex := e.state.Extras[wsID]
 		lines = append(lines, fmt.Sprintf(" threads   %d", threads), fmt.Sprintf(" windows   %d (%d need you)", n, need), fmt.Sprintf(" servers   %d", len(ex.Services)), fmt.Sprintf(" tunnels   %d", len(ex.Tunnels)))
 	}
-	lines = append(lines, "", dim.Render(" Enter or "+m.keysFor("env.toggle")+" folds or unfolds this workspace; a line at the prompt starts a thread here"))
+	lines = append(lines, "", dim.Render(" Enter or "+m.keysFor("host.toggle")+" folds or unfolds this workspace; a line at the prompt starts a thread here"))
 	return fit(lines, w, h)
 }
 

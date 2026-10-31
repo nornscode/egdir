@@ -15,14 +15,21 @@ import (
 )
 
 type Config struct {
-	Paths        Paths                  `toml:"paths"`
-	Supervisor   Supervisor             `toml:"supervisor"`
-	Tmux         Tmux                   `toml:"tmux"`
+	Paths      Paths               `toml:"paths"`
+	Supervisor Supervisor          `toml:"supervisor"`
+	Tmux       Tmux                `toml:"tmux"`
+	Hosts      map[string]Host     `toml:"hosts"`
+	Keys       map[string][]string `toml:"keys"`
+	Profiles   map[string]Profile  `toml:"profiles"`
+	Defaults   Defaults            `toml:"defaults"`
+
+	// Spellings from before 2026-10-31, read into Hosts with a warning.
 	Remote       Remote                 `toml:"remote"`
 	Environments map[string]Environment `toml:"environments"`
-	Keys         map[string][]string    `toml:"keys"`
-	Profiles     map[string]Profile     `toml:"profiles"`
-	Defaults     Defaults               `toml:"defaults"`
+
+	// Warnings is what Load found that still works but should change: a
+	// legacy table, a renamed key. The CLI prints them once to stderr.
+	Warnings []string `toml:"-"`
 }
 
 type Paths struct {
@@ -53,16 +60,23 @@ type Tmux struct {
 // Styled says whether eg sets up its own tmux server's look and keys.
 func (t Tmux) Styled() bool { return t.SocketName != "" && (t.Style == nil || *t.Style) }
 
-// Remote names the box to drive from this machine. Empty means "this is the box".
-type Remote struct {
-	Host string `toml:"host"` // user@host or an ssh config Host; $EG_HOST overrides
+// Host is one machine agents run on: this one (no ssh) or a box reached
+// over ssh. Each has its own supervisor and runs its own workspaces; the
+// TUI shows them all. See docs/hosts-and-workspaces.md.
+type Host struct {
+	SSH     string `toml:"ssh"`     // user@host or an ssh config Host; empty means this machine
+	Session string `toml:"session"` // the tmux session that keeps the workspace id "main" there (this machine only; default [tmux] main_session)
 }
 
-// Environment is one place agents live: this machine (no host) or a box
-// reached over ssh. Each has its own supervisor; the TUI shows them all.
+// Remote is the pre-hosts way to name one box. Read into Hosts as "box".
+type Remote struct {
+	Host string `toml:"host"`
+}
+
+// Environment is the pre-2026-10-31 spelling of Host. Read into Hosts.
 type Environment struct {
-	Host    string `toml:"host"`    // user@host or an ssh config Host; empty means this machine
-	Session string `toml:"session"` // the tmux session that holds projects there (local only; default [tmux] main_session)
+	Host    string `toml:"host"`
+	Session string `toml:"session"`
 }
 
 type Profile struct {
@@ -76,6 +90,7 @@ type Profile struct {
 
 type Defaults struct {
 	Profile    string `toml:"profile"`
+	Host       string `toml:"host"`        // the host CLI commands talk to when $EG_HOST is unset; default this machine
 	Open       string `toml:"open"`        // command that opens a local directory; {dir} is replaced (default: the OS opener)
 	OpenRemote string `toml:"open_remote"` // command that opens a directory on a box; {host} and {dir} are replaced (default: VS Code over ssh)
 }
@@ -100,7 +115,7 @@ var Actions = []string{
 	"window.close", "window.shell", "window.rename", "window.move_up", "window.move_down",
 	"prompt.focus", "panel.focus", "list.focus",
 	"view.filter", "view.attention", "view.gone", "view.refresh", "view.list_narrower", "view.list_wider",
-	"palette.open", "help.toggle", "app.quit", "env.toggle", "open.dir",
+	"palette.open", "help.toggle", "app.quit", "host.toggle", "open.dir",
 }
 
 func DefaultKeys() map[string][]string {
@@ -114,7 +129,7 @@ func DefaultKeys() map[string][]string {
 		"prompt.focus": {"i", "m"}, "panel.focus": {"l", "right"}, "list.focus": {"h", "left"},
 		"view.filter": {"/"}, "view.attention": {"A"}, "view.gone": {"."}, "view.refresh": {"r"},
 		"view.list_narrower": {"shift+left", "<", "H"}, "view.list_wider": {"shift+right", ">", "L"},
-		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "env.toggle": {"tab", "z"}, "open.dir": {"o"},
+		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "host.toggle": {"tab", "z"}, "open.dir": {"o"},
 	}
 }
 
@@ -130,6 +145,7 @@ func Default() Config {
 		Supervisor: Supervisor{Poll: Duration{2 * time.Second}, StaleAfter: Duration{10 * time.Minute}, Containers: Duration{6 * time.Second}, ForgetGoneAfter: Duration{7 * 24 * time.Hour}, IdleExit: Duration{15 * time.Minute}},
 		Tmux:       Tmux{MainSession: "main", ReturnKey: "g"},
 		Keys:       DefaultKeys(),
+		Hosts:      map[string]Host{},
 		Profiles: map[string]Profile{
 			"claude": {Command: []string{"claude"}, Resume: []string{"claude", "--continue"}, ResumeSession: []string{"claude", "--resume", "{session}"}, Interrupt: []string{"Escape"}},
 			"codex":  {Command: []string{"codex"}, Resume: []string{"codex", "resume", "--last"}, Interrupt: []string{"Escape"}},
@@ -154,11 +170,7 @@ func Load() (Config, error) {
 }
 
 func LoadFile(path string) (Config, error) {
-	cfg, err := loadFile(path)
-	if h := os.Getenv("EG_HOST"); h != "" {
-		cfg.Remote.Host = h
-	}
-	return cfg, err
+	return loadFile(path)
 }
 
 func loadFile(path string) (Config, error) {
@@ -186,7 +198,39 @@ func loadFile(path string) (Config, error) {
 	}
 	// Merge: scalars that were set win; maps merge per entry.
 	merge(&cfg, fileCfg, meta)
+	cfg.Warnings = legacy(&cfg, fileCfg, meta)
 	return cfg, cfg.Validate()
+}
+
+// legacy reads the tables and keys from before the host rename into their
+// new places and says so, one line each, so a config keeps working while
+// its owner updates it.
+func legacy(cfg *Config, f Config, meta toml.MetaData) []string {
+	var warns []string
+	if len(f.Environments) > 0 {
+		if len(f.Hosts) > 0 {
+			warns = append(warns, "[environments] is ignored because [hosts] is set; remove it")
+		} else {
+			for name, e := range f.Environments {
+				cfg.Hosts[name] = Host{SSH: e.Host, Session: e.Session}
+			}
+			warns = append(warns, "[environments.NAME] is now [hosts.NAME], and its host = is now ssh =; rename them in "+Path())
+		}
+	}
+	if meta.IsDefined("remote", "host") && f.Remote.Host != "" {
+		if len(cfg.Hosts) > 0 {
+			warns = append(warns, "[remote] host is ignored because hosts are configured; remove it")
+		} else {
+			cfg.Hosts["box"] = Host{SSH: f.Remote.Host}
+			warns = append(warns, `[remote] host is now [hosts.box] ssh = "..."; rename it in `+Path())
+		}
+	}
+	if keys, ok := f.Keys["env.toggle"]; ok {
+		cfg.Keys["host.toggle"] = keys
+		delete(cfg.Keys, "env.toggle")
+		warns = append(warns, "[keys] env.toggle is now host.toggle")
+	}
+	return warns
 }
 
 func merge(cfg *Config, f Config, meta toml.MetaData) {
@@ -248,14 +292,11 @@ func merge(cfg *Config, f Config, meta toml.MetaData) {
 	if set("defaults", "open_remote") {
 		cfg.Defaults.OpenRemote = f.Defaults.OpenRemote
 	}
-	if set("remote", "host") {
-		cfg.Remote.Host = f.Remote.Host
+	if set("defaults", "host") {
+		cfg.Defaults.Host = f.Defaults.Host
 	}
-	for name, e := range f.Environments {
-		if cfg.Environments == nil {
-			cfg.Environments = map[string]Environment{}
-		}
-		cfg.Environments[name] = e
+	for name, h := range f.Hosts {
+		cfg.Hosts[name] = h
 	}
 	for action, keys := range f.Keys {
 		cfg.Keys[action] = keys
@@ -331,25 +372,29 @@ func (c Config) Validate() error {
 	if c.Tmux.MainSession == "" {
 		return errors.New("[tmux] main_session cannot be empty")
 	}
-	for name := range c.Environments {
-		if strings.ContainsAny(name, " /:") || name == "" {
-			return fmt.Errorf("[environments.%s]: names cannot be empty or contain spaces, '/' or ':'", name)
+	for name := range c.Hosts {
+		if strings.ContainsAny(name, " /:@") || name == "" {
+			return fmt.Errorf("[hosts.%s]: names cannot be empty or contain spaces, '/', ':' or '@'", name)
+		}
+	}
+	if h := c.Defaults.Host; h != "" && !strings.Contains(h, "@") {
+		if _, ok := c.Hosts[h]; !ok && !(h == "local" && len(c.Hosts) == 0) {
+			return fmt.Errorf("[defaults] host = %q names no [hosts.%s] table", h, h)
 		}
 	}
 	return nil
 }
 
-// Envs lists the environments to show, local first then by name. With no
-// [environments] table, [remote] host alone means one environment named
-// "box", and nothing at all means this machine, named "local".
-func (c Config) Envs() []NamedEnvironment {
-	var out []NamedEnvironment
-	if len(c.Environments) > 0 {
-		for name, e := range c.Environments {
-			out = append(out, NamedEnvironment{Name: name, Environment: e})
+// HostList lists the hosts to show, this machine first then by name. With
+// no [hosts] table there is one host, this machine, named "local".
+func (c Config) HostList() []NamedHost {
+	var out []NamedHost
+	if len(c.Hosts) > 0 {
+		for name, h := range c.Hosts {
+			out = append(out, NamedHost{Name: name, Host: h})
 		}
 		sort.Slice(out, func(i, j int) bool {
-			li, lj := out[i].Host == "", out[j].Host == ""
+			li, lj := out[i].SSH == "", out[j].SSH == ""
 			if li != lj {
 				return li
 			}
@@ -357,25 +402,46 @@ func (c Config) Envs() []NamedEnvironment {
 		})
 		return out
 	}
-	if c.Remote.Host != "" {
-		return []NamedEnvironment{{Name: "box", Environment: Environment{Host: c.Remote.Host}}}
-	}
-	return []NamedEnvironment{{Name: "local"}}
+	return []NamedHost{{Name: "local"}}
 }
 
-type NamedEnvironment struct {
+// NamedHost is a Host with its name from the [hosts] table.
+type NamedHost struct {
 	Name string
-	Environment
+	Host
 }
 
-// LocalEnv is the environment for this machine, if one is configured.
-func (c Config) LocalEnv() (NamedEnvironment, bool) {
-	for _, e := range c.Envs() {
-		if e.Host == "" {
-			return e, true
+// Local says whether the host is this machine.
+func (h NamedHost) Local() bool { return h.SSH == "" }
+
+// LocalHost is this machine, if it is among the hosts.
+func (c Config) LocalHost() (NamedHost, bool) {
+	for _, h := range c.HostList() {
+		if h.Local() {
+			return h, true
 		}
 	}
-	return NamedEnvironment{}, false
+	return NamedHost{}, false
+}
+
+// FindHost resolves what $EG_HOST or [defaults] host says: a configured
+// name, or an ad hoc user@host reached over ssh. Anything else is an error
+// that lists the names there are.
+func (c Config) FindHost(want string) (NamedHost, error) {
+	hosts := c.HostList()
+	for _, h := range hosts {
+		if h.Name == want {
+			return h, nil
+		}
+	}
+	if strings.Contains(want, "@") {
+		return NamedHost{Name: want, Host: Host{SSH: want}}, nil
+	}
+	names := make([]string, len(hosts))
+	for i, h := range hosts {
+		names[i] = h.Name
+	}
+	return NamedHost{}, fmt.Errorf("%q is not a configured host (have %s); a user@host value reaches an unconfigured box", want, strings.Join(names, ", "))
 }
 
 func contains(xs []string, s string) bool {

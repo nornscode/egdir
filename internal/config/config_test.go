@@ -70,3 +70,76 @@ func TestErrorsNameTheFix(t *testing.T) {
 		}
 	}
 }
+
+func TestHostsTable(t *testing.T) {
+	cfg, err := LoadFile(write(t, `
+[hosts.local]
+[hosts.box]
+ssh = "me@box"
+session = "main"
+[defaults]
+host = "box"
+`))
+	if err != nil || len(cfg.Warnings) != 0 {
+		t.Fatal(err, cfg.Warnings)
+	}
+	hosts := cfg.HostList()
+	if len(hosts) != 2 || hosts[0].Name != "local" || !hosts[0].Local() || hosts[1].SSH != "me@box" || hosts[1].Session != "main" {
+		t.Fatalf("%+v", hosts)
+	}
+	if h, err := cfg.FindHost("box"); err != nil || h.SSH != "me@box" {
+		t.Fatal(h, err)
+	}
+	if h, err := cfg.FindHost("x@y"); err != nil || h.SSH != "x@y" || h.Name != "x@y" {
+		t.Fatal(h, err)
+	}
+	if _, err := cfg.FindHost("cloud"); err == nil || !strings.Contains(err.Error(), "local, box") {
+		t.Fatalf("an unknown name should list the hosts: %v", err)
+	}
+	if _, err := LoadFile(write(t, "[defaults]\nhost = \"nowhere\"\n")); err == nil || !strings.Contains(err.Error(), "[hosts.nowhere]") {
+		t.Fatalf("defaults.host must name a host: %v", err)
+	}
+}
+
+func TestLegacyTablesLoadWithWarnings(t *testing.T) {
+	cfg, err := LoadFile(write(t, `
+[environments.local]
+session = "main"
+[environments.box]
+host = "me@box"
+[keys]
+"env.toggle" = ["f"]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Warnings) != 2 || !strings.Contains(cfg.Warnings[0], "[hosts.NAME]") || !strings.Contains(cfg.Warnings[1], "host.toggle") {
+		t.Fatalf("%q", cfg.Warnings)
+	}
+	hosts := cfg.HostList()
+	if len(hosts) != 2 || hosts[0].Name != "local" || hosts[0].Session != "main" || hosts[1].SSH != "me@box" {
+		t.Fatalf("%+v", hosts)
+	}
+	if k := cfg.Keys["host.toggle"]; len(k) != 1 || k[0] != "f" {
+		t.Fatalf("env.toggle should rebind host.toggle: %v", cfg.Keys["host.toggle"])
+	}
+	if _, old := cfg.Keys["env.toggle"]; old {
+		t.Fatal("env.toggle should not survive as an action")
+	}
+
+	cfg, err = LoadFile(write(t, "[remote]\nhost = \"me@box\"\n"))
+	if err != nil || len(cfg.Warnings) != 1 || !strings.Contains(cfg.Warnings[0], "[hosts.box]") {
+		t.Fatal(err, cfg.Warnings)
+	}
+	if hosts := cfg.HostList(); len(hosts) != 1 || hosts[0].Name != "box" || hosts[0].SSH != "me@box" {
+		t.Fatalf("%+v", hosts)
+	}
+	if _, ok := cfg.LocalHost(); ok {
+		t.Fatal("a [remote]-only config has no local host")
+	}
+
+	cfg, err = LoadFile(filepath.Join(t.TempDir(), "none.toml"))
+	if err != nil || len(cfg.HostList()) != 1 || cfg.HostList()[0].Name != "local" {
+		t.Fatal(err, cfg.HostList())
+	}
+}

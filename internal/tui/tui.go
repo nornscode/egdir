@@ -60,9 +60,9 @@ const (
 // transcriptLimit is how much of a conversation is asked for on select.
 const transcriptLimit = 200
 
-// Env is one place agents live, with its own supervisor: this machine, a
+// Host is one place agents live, with its own supervisor: this machine, a
 // box over ssh, a cloud box. The TUI shows them all, each under its name.
-type Env struct {
+type Host struct {
 	Name   string
 	Client *client.Client // nil while unreachable
 	Box    *remote.Target // nil for this machine
@@ -70,16 +70,16 @@ type Env struct {
 	Redial func() (*client.Client, error)
 }
 
-// env is an Env plus what the TUI knows about it.
+// env is a Host plus what the TUI knows about it.
 type env struct {
-	Env
+	Host
 	idx       int
 	state     proto.State
 	collapsed bool
 	client    proto.ClientInfo // the tmux client we run in, for the local env
 }
 
-// row is one line of the list: an environment header, a workspace header,
+// row is one line of the list: a host header, a workspace header,
 // a thread, an agent (any window), a server or tunnel, or a note such as
 // "2 gone".
 type row struct {
@@ -162,7 +162,7 @@ type Model struct {
 	dragging bool // the divider is being dragged
 	listW    int  // width of the list column at last render
 
-	dial func(e *env) caller // how a method reaches an environment's supervisor; tests swap it
+	dial func(e *env) caller // how a method reaches a host's supervisor; tests swap it
 }
 
 // Messages.
@@ -204,13 +204,13 @@ type (
 	disconnect struct{ env int }
 )
 
-// Run shows the overview until the person quits. Each Env has its own
+// Run shows the overview until the person quits. Each Host has its own
 // supervisor; one that is unreachable is shown as such and redialed.
-func Run(cfg config.Config, envs []Env) error {
+func Run(cfg config.Config, envs []Host) error {
 	m := newModel(cfg)
 	m.listPref = loadPrefs().ListWidth
 	for i, e := range envs {
-		ev := &env{Env: e, idx: i}
+		ev := &env{Host: e, idx: i}
 		if e.Box == nil {
 			ev.client = tmuxClient(cfg)
 		}
@@ -227,7 +227,7 @@ func Run(cfg config.Config, envs []Env) error {
 	return err
 }
 
-// newModel is a Model with no environments: the prompt, focused.
+// newModel is a Model with no hosts: the prompt, focused.
 func newModel(cfg config.Config) *Model {
 	line := textinput.New()
 	line.Prompt = "> "
@@ -242,7 +242,7 @@ func newModel(cfg config.Config) *Model {
 	return m
 }
 
-// dialEnv reaches an environment's supervisor over its client, with a
+// dialEnv reaches a host's supervisor over its client, with a
 // timeout long enough for a launch.
 func dialEnv(e *env) caller {
 	if e == nil || e.Client == nil {
@@ -256,7 +256,7 @@ func dialEnv(e *env) caller {
 	}
 }
 
-// env is the environment of the selected row, else the first one.
+// env is the host of the selected row, else the first one.
 func (m *Model) env() *env {
 	if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].env != nil {
 		return m.rows[m.cursor].env
@@ -298,7 +298,7 @@ func (m *Model) Init() tea.Cmd {
 // tick redraws once a second so ages stay current and a selected shell's glance is refreshed.
 func tick() tea.Cmd { return tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) }) }
 
-// reload fetches every environment's state.
+// reload fetches every host's state.
 func (m *Model) reload(force bool) tea.Cmd {
 	var cmds []tea.Cmd
 	for _, e := range m.envs {
@@ -307,7 +307,7 @@ func (m *Model) reload(force bool) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// reloadEnv fetches one environment's state (and subscribes to its changes).
+// reloadEnv fetches one host's state (and subscribes to its changes).
 func (m *Model) reloadEnv(e *env, force bool) tea.Cmd {
 	c, idx := e.Client, e.idx
 	if c == nil {
@@ -331,7 +331,7 @@ func (m *Model) reloadEnv(e *env, force bool) tea.Cmd {
 	}
 }
 
-// listenEnv waits for one event from an environment's supervisor.
+// listenEnv waits for one event from a host's supervisor.
 func (m *Model) listenEnv(e *env) tea.Cmd {
 	c, idx := e.Client, e.idx
 	if c == nil {
@@ -618,7 +618,7 @@ func (m *Model) peekIfShell() tea.Cmd {
 // call runs a supervisor method off the UI thread and flashes the outcome;
 // an empty okf flashes nothing on success.
 func (m *Model) call(e *env, method string, params, out any, okf string) tea.Cmd {
-	name := "environment"
+	name := "host"
 	if e != nil {
 		name = e.Name
 	}
@@ -683,7 +683,7 @@ func (m *Model) submitLine() tea.Cmd {
 	}
 	wsID := m.promptWorkspace()
 	if m.workspaceKind(e, wsID) == "" && e != nil && len(e.state.Workspaces) > 0 {
-		wsID = e.state.Workspaces[0].ID // on an environment heading: its first workspace
+		wsID = e.state.Workspaces[0].ID // on a host heading: its first workspace
 	}
 	if m.workspaceKind(e, wsID) != "managed" {
 		// A managed workspace's thread covers its recipe; on main the thread
@@ -732,7 +732,7 @@ func (m *Model) guessProject(e *env, wsID string) string {
 
 // threadName derives a thread's name from its first prompt: the first three
 // words, lowercased, letters and digits only, dashed; a number is added
-// when the environment already has a thread of that name.
+// when the host already has a thread of that name.
 func (m *Model) threadName(e *env, text string) string {
 	base := deriveName(text)
 	taken := map[string]bool{}
@@ -822,7 +822,7 @@ func (m *Model) closeThread() tea.Cmd {
 }
 
 // promptWorkspace is the workspace a new window or thread goes in: the one
-// under the cursor, else the environment's main one.
+// under the cursor, else the host's main one.
 func (m *Model) promptWorkspace() string {
 	if m.cursor >= 0 && m.cursor < len(m.rows) {
 		if ws := m.rowWorkspace(m.rows[m.cursor]); ws != "" {
@@ -894,7 +894,7 @@ func (m *Model) moveWindow(d int) tea.Cmd {
 	return m.call(m.env(), "window.move", proto.MoveParams{AgentRef: proto.AgentRef{Agent: a.ID}, Delta: d}, nil, "")
 }
 
-// rowWorkspace is the workspace a row belongs to, or "" for an environment header.
+// rowWorkspace is the workspace a row belongs to, or "" for a host header.
 func (m *Model) rowWorkspace(r row) string {
 	switch {
 	case r.wsID != "":
@@ -909,7 +909,7 @@ func (m *Model) rowWorkspace(r row) string {
 	return ""
 }
 
-// foldAll folds every environment and workspace except the path to the row
+// foldAll folds every host and workspace except the path to the row
 // under the cursor, which stays open as a breadcrumb; when nothing else is
 // open it unfolds everything instead (org-mode's global cycle).
 func (m *Model) foldAll() tea.Cmd {
@@ -951,7 +951,7 @@ func (m *Model) foldAll() tea.Cmd {
 	return nil
 }
 
-// pickEnv jumps to environment n, unfolds it, and folds the others when it
+// pickEnv jumps to host n, unfolds it, and folds the others when it
 // was the only one asked for (press the same digit again to see all).
 func (m *Model) pickEnv(n int) tea.Cmd {
 	if n >= len(m.envs) {
@@ -995,7 +995,7 @@ func (m *Model) foldKey(r row) string {
 	return ""
 }
 
-// toggleEnv folds or unfolds the environment, workspace, or thread under
+// toggleEnv folds or unfolds the host, workspace, or thread under
 // the cursor; on a window, the thread or workspace it is in.
 func (m *Model) toggleEnv() tea.Cmd {
 	if m.cursor < 0 || m.cursor >= len(m.rows) {
@@ -1327,7 +1327,7 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if cmd, ok := m.answerKey(k); ok {
 		return m, cmd
 	}
-	// A digit picks an environment: 1 is the first group, and so on.
+	// A digit picks a host: 1 is the first group, and so on.
 	if len(k) == 1 && k[0] >= '1' && k[0] <= '9' && m.pendingKey == "" {
 		return m, tea.Batch(m.pickEnv(int(k[0]-'1')), m.sync())
 	}
@@ -1644,7 +1644,7 @@ func (m *Model) applyEvent(e *env, ev proto.Event) {
 	m.rebuild()
 }
 
-// rebuild recomputes rows from every environment's state, keeping the
+// rebuild recomputes rows from every host's state, keeping the
 // selected thread or agent selected.
 func (m *Model) rebuild() {
 	q := strings.ToLower(strings.TrimSpace(m.filter))
@@ -1747,7 +1747,7 @@ func rowKey(r row) string {
 	return ""
 }
 
-// envRows lists one environment's workspaces, each with its threads and
+// envRows lists one host's workspaces, each with its threads and
 // their windows, then the windows outside any thread, servers, and tunnels.
 // A workspace with nothing to show adds no row, unless a person made it (a
 // managed container). Closed threads are not shown.
@@ -1940,7 +1940,7 @@ func isAgent(a proto.AgentView) bool {
 }
 
 // attentionHits lists what needs a person, in the order n visits it:
-// threads first, in list order across every environment, then windows
+// threads first, in list order across every host, then windows
 // outside any thread.
 func (m *Model) attentionHits() []row {
 	var threads, loose []row
@@ -1960,7 +1960,7 @@ func (m *Model) attentionHits() []row {
 func (m *Model) attentionCount() int { return len(m.attentionHits()) }
 
 // nextAttention moves to the next thread, then window, that needs a person,
-// wrapping around; a folded environment or workspace is unfolded to show it.
+// wrapping around; a folded host or workspace is unfolded to show it.
 func (m *Model) nextAttention() {
 	hits := m.attentionHits()
 	if len(hits) == 0 {
@@ -1984,7 +1984,7 @@ func (m *Model) nextAttention() {
 	m.rebuild()
 }
 
-// envRowsUnfolded lists an environment's rows as if nothing were folded.
+// envRowsUnfolded lists a host's rows as if nothing were folded.
 func (m *Model) envRowsUnfolded(e *env) []row {
 	saved := m.folded
 	m.folded = nil

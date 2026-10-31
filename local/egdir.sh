@@ -14,7 +14,7 @@ egdir-ssh() { ssh "$EGDIR_HOST" "$@"; }
 egdir-port() { ssh -N -L "${2:-$1}:localhost:$1" "$EGDIR_HOST"; }
 
 # eg, the agent TUI, drives the box from here: build it (go build -o ~/.local/bin/eg ./cmd/eg)
-# and set [remote] host in ~/.config/egdir/eg.toml (or EG_HOST). Then `eg`.
+# and add a [hosts.box] table with ssh = "user@host" to ~/.config/egdir/eg.toml. Then `eg`.
 # Laptop tmux: prefix-g returns from an agent to the eg overview (the laptop prefix
 # swallows the box's). Add to ~/.tmux.conf:
 #   bind-key g run-shell "~/.local/bin/eg back"
