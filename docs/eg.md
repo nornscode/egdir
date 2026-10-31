@@ -98,19 +98,27 @@ this machine, `local`. Who needs you is pinned above all of them.
 Select a workspace's row and the right side becomes its board: one tile per
 window, each showing that window's bottom rows live (a few frames a second,
 one capture per workspace per tick, inside the container for a container
-workspace). A server tile is its log tail, a shell tile its last command and
-prompt, an agent tile what it is doing. Tiles for windows that need you are
-twice as tall and come first. Click a tile to select that window and type
-into it.
+workspace). Tiles are laid out fibonacci-style: the first takes half the
+panel, the next half of the rest, and so on, up to six, with the windows
+that need you first and therefore largest. A server tile is its log tail, a
+shell tile its last command and prompt, an agent tile what it is doing.
+Click a tile to select that window and type into it. While you are typing
+into a window the list dims, the frame turns yellow, and a banner names
+the window; `ctrl+]` returns.
 
 ## What else it shows
 
-The header carries the box's load, memory, disk for the projects
-filesystem, process count, and uptime, refreshed every poll. A workspace
+The header carries the box's load (with a sparkline of the last samples),
+memory, disk for the projects filesystem, process count, and uptime,
+refreshed every poll. An environment's row shows charts of load and memory
+over the last minutes and a CPU sparkline per container. A workspace
 row carries its container's CPU and memory from `docker stats`, refreshed
 on the slow tick. An agent's block shows its process tree (pid, CPU, RSS,
 process count, time up) and, for agents in `main`, its git branch and how
-many tracked files it has changed. `eg ls` prints the box line too.
+many tracked files it has changed. `eg ls` prints the box line too. A
+window counts as running an agent when a profile's command is found among
+the processes on its pane's tty, which is how Claude Code's native install,
+whose binary is named after its version, is recognised.
 
 ## The keyboard
 
