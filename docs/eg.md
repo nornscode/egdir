@@ -33,8 +33,10 @@ eg help                                  # every command
 On a box, `egdir apply` builds it when Go is installed and runs the
 supervisor as the `eg-daemon` systemd user service, restarted on every apply
 (it is disposable; agents live in tmux). Elsewhere the supervisor starts on
-demand from any `eg` command and stays up (`eg daemon` runs it in the
-foreground). Two starts race to one lock file; the loser exits. The socket is
+demand from any `eg` command, does only the cheap work (tmux and hook
+files) while nobody is connected, and exits by itself after `idle_exit`
+(15 minutes) without a client; `eg stop` ends it now, and `eg daemon` runs
+one in the foreground. Two starts race to one lock file; the loser exits. The socket is
 owner-only under `~/.local/state/egdir/`.
 
 Configuration lives in `~/.config/egdir/eg.toml` (`$EG_CONFIG` overrides).

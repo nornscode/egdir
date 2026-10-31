@@ -39,6 +39,7 @@ type Supervisor struct {
 	StaleAfter      Duration `toml:"stale_after"`       // a working claim older than this is shown as stale
 	Containers      Duration `toml:"containers"`        // how often managed containers are read (slower: docker exec)
 	ForgetGoneAfter Duration `toml:"forget_gone_after"` // drop the record of a window gone this long; 0 keeps forever
+	IdleExit        Duration `toml:"idle_exit"`         // an on-demand daemon exits after this long with no client; 0 never
 }
 
 type Tmux struct {
@@ -115,7 +116,7 @@ func Default() Config {
 			Events: filepath.Join(state, "events"), Workspaces: filepath.Join(state, "workspaces"),
 			Projects: filepath.Join(home, "projects"), Log: filepath.Join(state, "eg.log"),
 		},
-		Supervisor: Supervisor{Poll: Duration{2 * time.Second}, StaleAfter: Duration{10 * time.Minute}, Containers: Duration{6 * time.Second}, ForgetGoneAfter: Duration{7 * 24 * time.Hour}},
+		Supervisor: Supervisor{Poll: Duration{2 * time.Second}, StaleAfter: Duration{10 * time.Minute}, Containers: Duration{6 * time.Second}, ForgetGoneAfter: Duration{7 * 24 * time.Hour}, IdleExit: Duration{15 * time.Minute}},
 		Tmux:       Tmux{MainSession: "main", ReturnKey: "g"},
 		Keys:       DefaultKeys(),
 		Profiles: map[string]Profile{
@@ -208,6 +209,9 @@ func merge(cfg *Config, f Config, meta toml.MetaData) {
 	}
 	if set("supervisor", "forget_gone_after") {
 		cfg.Supervisor.ForgetGoneAfter = f.Supervisor.ForgetGoneAfter
+	}
+	if set("supervisor", "idle_exit") {
+		cfg.Supervisor.IdleExit = f.Supervisor.IdleExit
 	}
 	if set("tmux", "main_session") {
 		cfg.Tmux.MainSession = f.Tmux.MainSession

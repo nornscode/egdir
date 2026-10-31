@@ -43,6 +43,11 @@ type Service struct {
 	sockOnce    sync.Once
 	sockPath    string
 
+	clients    int           // connections open right now
+	lastClient time.Time     // when the last one left
+	Idle       time.Duration // exit after this long with no client; 0 never (a service)
+	stopCh     chan struct{}
+
 	machine    proto.Machine
 	containers map[string]proto.ContainerStats
 	procs      map[int]procRow
@@ -51,6 +56,40 @@ type Service struct {
 	extras     map[string]proto.Extras    // workspace id -> servers and tunnels
 	forward    *Forwarder                 // posts managed workspaces\' waiting events to Fulla; nil when not configured
 }
+
+// ClientOpened and ClientClosed keep the count that decides whether the
+// expensive polls (docker stats, git status, screen scans) run at all, and
+// when an on-demand daemon may exit.
+func (s *Service) ClientOpened() {
+	s.mu.Lock()
+	s.clients++
+	s.mu.Unlock()
+}
+
+func (s *Service) ClientClosed() {
+	s.mu.Lock()
+	s.clients--
+	s.lastClient = s.now()
+	s.mu.Unlock()
+}
+
+// busy says whether anyone is looking.
+func (s *Service) busy() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.clients > 0
+}
+
+// Stop asks the daemon to exit. Done is closed when it should.
+func (s *Service) Stop() {
+	select {
+	case <-s.stopCh:
+	default:
+		close(s.stopCh)
+	}
+}
+
+func (s *Service) Done() <-chan struct{} { return s.stopCh }
 
 func New(cfg config.Config, st *store.Store, logger *log.Logger) *Service {
 	host, _ := os.Hostname()
@@ -78,6 +117,17 @@ func (s *Service) socketPath(ctx context.Context) string {
 		}
 	})
 	return s.sockPath
+}
+
+// maybeIdleExit stops an on-demand daemon that nobody has used for Idle.
+func (s *Service) maybeIdleExit() {
+	s.mu.Lock()
+	idle := s.Idle > 0 && s.clients == 0 && s.now().Sub(s.lastClient) > s.Idle
+	s.mu.Unlock()
+	if idle {
+		s.log.Printf("no client for %s; exiting (a client starts a new daemon)", s.Idle)
+		s.Stop()
+	}
 }
 
 // Hub exposes the event stream to the socket server.
@@ -124,13 +174,18 @@ func (s *Service) loop(ctx context.Context) {
 			s.reconcileLocal(ctx)
 			s.pollHookFiles(ctx)
 			s.sweep(ctx)
-			s.pollMachine(ctx)
-			s.pollAlerts(ctx, false)
+			if s.busy() {
+				s.pollMachine(ctx)
+				s.pollAlerts(ctx, false)
+			}
+			s.maybeIdleExit()
 		case <-slow.C:
 			s.reconcileManaged(ctx)
 			s.sweepContainers(ctx)
-			s.pollSlowStats(ctx)
-			s.pollAlerts(ctx, true)
+			if s.busy() {
+				s.pollSlowStats(ctx)
+				s.pollAlerts(ctx, true)
+			}
 		}
 	}
 }

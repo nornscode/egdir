@@ -69,13 +69,16 @@ func (d *Daemon) Serve(ctx context.Context) error {
 	}
 	d.svc.log.Printf("listening on %s", d.socket)
 	go func() {
-		<-ctx.Done()
+		select {
+		case <-ctx.Done():
+		case <-d.svc.Done():
+		}
 		ln.Close()
 	}()
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || isStopped(d.svc) {
 				// Let connections stop their watches (and the loops those hold) before we go.
 				time.Sleep(300 * time.Millisecond)
 				return nil
@@ -97,8 +100,19 @@ func (w *connWriter) send(v any) error {
 	return w.enc.Encode(v)
 }
 
+func isStopped(s *Service) bool {
+	select {
+	case <-s.Done():
+		return true
+	default:
+		return false
+	}
+}
+
 func (d *Daemon) serveConn(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
+	d.svc.ClientOpened()
+	defer d.svc.ClientClosed()
 	w := &connWriter{enc: json.NewEncoder(conn)}
 	var sub *Sub
 	var watch *Watch
@@ -281,6 +295,9 @@ func decode[T any](raw json.RawMessage) (T, *proto.Error) {
 func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.Error) {
 	s := d.svc
 	switch req.Method {
+	case "daemon.stop":
+		s.Stop()
+		return map[string]bool{"ok": true}, nil
 	case "ping":
 		return map[string]any{"pid": os.Getpid(), "host": s.host, "seq": s.hub.Seq()}, nil
 	case "state":

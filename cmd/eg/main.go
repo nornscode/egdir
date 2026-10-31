@@ -20,6 +20,7 @@
 //	                        report a lifecycle event (what egdir-notify does)
 //	eg config               print the effective configuration
 //	eg hooks                install the Claude Code hook here (what egdir apply does on a box)
+//	eg stop                 stop the supervisor this command talks to
 package main
 
 import (
@@ -139,6 +140,12 @@ func run(args []string) error {
 		return cmdEvent(ctx, c, args)
 	case "reconcile":
 		return c.Call(ctx, "reconcile", nil, nil)
+	case "stop":
+		if err := c.Call(ctx, "daemon.stop", nil, nil); err != nil {
+			return err
+		}
+		fmt.Println("supervisor stopping; the next eg command starts a fresh one")
+		return nil
 	}
 	return fmt.Errorf("unknown command %q; eg help", cmd)
 }
@@ -199,6 +206,9 @@ func runDaemon(cfg config.Config) error {
 	}
 	defer st.Close()
 	svc := supervisor.New(cfg, st, logger)
+	if os.Getenv("INVOCATION_ID") == "" { // not under systemd: an on-demand daemon, which leaves when unused
+		svc.Idle = cfg.Supervisor.IdleExit.Duration
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	err = supervisor.NewDaemon(svc, cfg.Paths.Socket).Serve(ctx)
@@ -535,6 +545,7 @@ const usage = `eg: egdir's agent harness
   eg event WINDOW EVENT [--state S] [--message M] [--workspace W]
   eg config               the effective configuration
   eg hooks                install the Claude Code hook on this machine, so local sessions report state
+  eg stop                 stop the supervisor (an on-demand one also leaves by itself after idle_exit)
 
 AGENT is an id, workspace/name, or a window name. Config: ~/.config/egdir/eg.toml ($EG_CONFIG).
 From a laptop, set [remote] host (or $EG_HOST) to the box: the supervisor runs there and
