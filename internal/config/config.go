@@ -22,6 +22,7 @@ type Config struct {
 	Keys       map[string][]string `toml:"keys"`
 	Profiles   map[string]Profile  `toml:"profiles"`
 	Defaults   Defaults            `toml:"defaults"`
+	Ports      Ports               `toml:"ports"`
 
 	// Spellings from before 2026-10-31, read into Hosts with a warning.
 	Remote       Remote                 `toml:"remote"`
@@ -94,6 +95,14 @@ type Defaults struct {
 	Host       string `toml:"host"`        // the host CLI commands talk to when $EG_HOST is unset; default this machine
 	Open       string `toml:"open"`        // command that opens a local directory; {dir} is replaced (default: the OS opener)
 	OpenRemote string `toml:"open_remote"` // command that opens a directory on a box; {host} and {dir} are replaced (default: VS Code over ssh)
+	Postgres   string `toml:"postgres"`    // a postgres:// URL a workspace without Docker creates its databases on; empty means run a container
+}
+
+// Ports is where workspace and thread services listen. One counter per
+// host hands out ports from Base upward; a recipe's own port is a request
+// honoured when free. See docs/services.md.
+type Ports struct {
+	Base int `toml:"base"`
 }
 
 // Duration parses "2s", "10m" in TOML.
@@ -153,6 +162,7 @@ func Default() Config {
 			"shell":  {Command: []string{}, Interrupt: []string{"C-c"}},
 		},
 		Defaults: Defaults{Profile: "claude"},
+		Ports:    Ports{Base: 4000},
 	}
 }
 
@@ -301,6 +311,12 @@ func merge(cfg *Config, f Config, meta toml.MetaData) {
 	if set("defaults", "host") {
 		cfg.Defaults.Host = f.Defaults.Host
 	}
+	if set("defaults", "postgres") {
+		cfg.Defaults.Postgres = f.Defaults.Postgres
+	}
+	if set("ports", "base") {
+		cfg.Ports.Base = f.Ports.Base
+	}
 	for name, h := range f.Hosts {
 		cfg.Hosts[name] = h
 	}
@@ -387,6 +403,12 @@ func (c Config) Validate() error {
 		if _, ok := c.Hosts[h]; !ok && !(h == "local" && len(c.Hosts) == 0) {
 			return fmt.Errorf("[defaults] host = %q names no [hosts.%s] table", h, h)
 		}
+	}
+	if b := c.Ports.Base; b < 1024 || b > 65535 {
+		return fmt.Errorf("[ports] base = %d must be between 1024 and 65535; services take ports from there upward", b)
+	}
+	if pg := c.Defaults.Postgres; pg != "" && !strings.HasPrefix(pg, "postgres://") && !strings.HasPrefix(pg, "postgresql://") {
+		return fmt.Errorf("[defaults] postgres = %q must be a postgres:// URL, such as postgres://user:pass@localhost:5432", pg)
 	}
 	return nil
 }

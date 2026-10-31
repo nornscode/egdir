@@ -29,6 +29,15 @@ profile = "claude"
 # open       = "open {dir}"                                   # this machine; default: the OS opener (open, xdg-open)
 # open_remote = "code --remote ssh-remote+{host} {dir}"       # a box; default: VS Code over ssh when `code` is installed
 # host = "box"                                                 # the host CLI commands talk to; default: this machine
+# A recipe's databases need a Postgres. With Docker the workspace runs its own
+# container; without it, name a server here and the workspace creates its
+# databases there, prefixed with the workspace name.
+# postgres = "postgres://postgres:postgres@localhost:5432"
+
+# Services a workspace or thread starts take the next free port from one
+# counter per host, starting here. A recipe's own port is honoured when free.
+[ports]
+base = 4000
 
 # Hosts: the machines agents run on. Each gets its own group in the list,
 # folded with z or Enter on its row, and runs its own supervisor (started on

@@ -147,3 +147,22 @@ host = "me@box"
 		t.Fatal(err, cfg.HostList())
 	}
 }
+
+func TestPortsAndPostgres(t *testing.T) {
+	cfg, err := LoadFile(write(t, ""))
+	if err != nil || cfg.Ports.Base != 4000 || cfg.Defaults.Postgres != "" {
+		t.Fatalf("defaults: %v ports %+v postgres %q", err, cfg.Ports, cfg.Defaults.Postgres)
+	}
+	cfg, err = LoadFile(write(t, "[ports]\nbase = 5000\n[defaults]\npostgres = \"postgres://me:pw@localhost:5432\"\n"))
+	if err != nil || cfg.Ports.Base != 5000 || cfg.Defaults.Postgres != "postgres://me:pw@localhost:5432" || cfg.Defaults.Profile != "claude" {
+		t.Fatalf("merged: %v ports %+v defaults %+v", err, cfg.Ports, cfg.Defaults)
+	}
+	for body, want := range map[string]string{
+		"[ports]\nbase = 80\n":                   "[ports] base = 80 must be between 1024 and 65535",
+		"[defaults]\npostgres = \"localhost\"\n": "[defaults] postgres = \"localhost\" must be a postgres:// URL",
+	} {
+		if _, err := LoadFile(write(t, body)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%q: %v, want %q", body, err, want)
+		}
+	}
+}
