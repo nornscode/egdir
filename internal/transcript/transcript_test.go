@@ -39,6 +39,9 @@ func TestLocate(t *testing.T) {
 			}
 		})
 	}
+	if Encode("/Users/dev/.emacs.d/my_proj") != "-Users-dev--emacs-d-my-proj" {
+		t.Fatalf("Encode should dash every non-alphanumeric character: %q", Encode("/Users/dev/.emacs.d/my_proj"))
+	}
 	if Encode("/Users/dev/projects/egdir") != "-Users-dev-projects-egdir" {
 		t.Fatalf("Encode: %q", Encode("/Users/dev/projects/egdir"))
 	}

@@ -36,7 +36,17 @@ const (
 // Encode is the directory name Claude Code gives a project: its cwd with
 // every "/" replaced by "-".
 func Encode(cwd string) string {
-	return strings.ReplaceAll(cwd, "/", "-")
+	// Every character that is not a letter or digit becomes a dash: /Users/x/.emacs.d
+	// is kept as -Users-x--emacs-d, as the directory names under ~/.claude/projects show.
+	var b strings.Builder
+	for _, r := range cwd {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
 }
 
 // Path is where Claude Code writes the transcript of sessionID for a
