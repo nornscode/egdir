@@ -113,9 +113,12 @@ workspace) and faster while you type.
 tmux's namespace is the server socket. With `socket_name = "eg"` under
 `[tmux]`, everything eg opens lives on `tmux -L eg`: plain `tmux ls` does
 not show it, `tmux -L eg attach` does, and sessions on the default server
-are left alone and unseen. Run `eg` from inside that server (or any
-terminal) so full screen and `eg back` stay on one server. On the box the
-default server is eg's, so nothing is set there.
+are left alone and unseen. `eg` from a plain terminal goes there itself: it
+starts the main session if needed, opens itself in a window named `eg`, and
+attaches, so full screen and `eg back` stay on one server. From inside
+another tmux server it says so and stops, since nesting servers helps
+nobody; `EG_TMUX=no` runs it there anyway. On the box the default server is
+eg's, so nothing is set there.
 
 ## Managing windows
 

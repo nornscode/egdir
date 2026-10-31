@@ -36,6 +36,8 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -249,7 +251,55 @@ func runDaemon(cfg config.Config) error {
 	return err
 }
 
+// insideRightTmux moves eg into its own tmux server when it has one: from a
+// plain terminal it attaches (creating the main session when needed) with eg
+// in a window of its own, replacing this process; from inside another tmux
+// server it explains instead, since nesting servers is not what anyone wants.
+// EG_TMUX=no skips both.
+func insideRightTmux(cfg config.Config) error {
+	name := cfg.Tmux.SocketName
+	if _, local := cfg.LocalEnv(); name == "" || !local || os.Getenv("EG_TMUX") == "no" {
+		return nil
+	}
+	if t := os.Getenv("TMUX"); t != "" {
+		sock, _, _ := strings.Cut(t, ",")
+		if filepath.Base(sock) == name {
+			return nil // already home
+		}
+		return fmt.Errorf("eg's tmux is `tmux -L %s`, and this is another tmux server (%s).\nRun eg from a plain terminal and it opens there itself; EG_TMUX=no runs it here anyway", name, filepath.Base(sock))
+	}
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		return err
+	}
+	main := cfg.Tmux.MainSession
+	t := func(args ...string) ([]byte, error) {
+		return exec.Command(tmuxPath, append([]string{"-L", name}, args...)...).Output()
+	}
+	if _, err := t("has-session", "-t", "="+main+":"); err != nil {
+		home, _ := os.UserHomeDir()
+		dir := cfg.Paths.Projects
+		if dir == "" {
+			dir = home
+		}
+		if _, err := t("new-session", "-d", "-s", main, "-c", dir); err != nil {
+			return fmt.Errorf("start tmux -L %s: %w", name, err)
+		}
+	}
+	exe, _ := os.Executable()
+	out, _ := t("list-windows", "-t", "="+main+":", "-F", "#{window_name}")
+	if slices.Contains(strings.Fields(string(out)), "eg") {
+		_, _ = t("select-window", "-t", "="+main+":eg")
+	} else if _, err := t("new-window", "-n", "eg", "-t", "="+main+":", exe); err != nil {
+		return fmt.Errorf("open eg's window: %w", err)
+	}
+	return syscall.Exec(tmuxPath, []string{"tmux", "-L", name, "attach", "-t", "=" + main}, os.Environ())
+}
+
 func runTUI(cfg config.Config) error {
+	if err := insideRightTmux(cfg); err != nil {
+		return err
+	}
 	var envs []tui.Env
 	var errs []string
 	for _, e := range cfg.Envs() {
