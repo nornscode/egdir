@@ -99,7 +99,12 @@ Two changes, planned together because they share the contract:
   - The pane is never guessed at. If eg cannot describe what Claude is
     showing, it says so and offers the pane, one key away.
 - **Shells** have no transcript. A shell row is its name, cwd, and
-  current command. Enter attaches.
+  current command. Selecting one shows the last lines of its pane in
+  the panel, from `agent.peek` (one `capture-pane`), refreshed on each
+  poll tick while it is selected: a glance, not a mirror, with no
+  cursor, no resizing, and no key stream. Typing goes to the prompt
+  line as for an agent and is sent with `agent.send`. Enter attaches
+  for anything more.
 - **The pane mirror goes.** `StreamScreen`, `CapturePanes`, `watch.go`'s
   screen stream, the board tiles, interact mode's pane, `ScreenResult`,
   `WatchParams`, the resize-to-panel logic. The `KeySink` stays; it is
@@ -230,6 +235,9 @@ D stops using it.
   message and "enter to answer in the pane", where Enter attaches.
 - Prompt semantics as decided: thread.new with a derived name, or
   agent.send, or `:` for the palette.
+- A selected shell shows `agent.peek` output (its last lines, as many
+  as the panel holds) refreshed each tick while selected; the prompt
+  line sends to it with `agent.send`.
 - `n`, Enter, `f` as decided. `x` on a thread closes it after a confirm
   naming it.
 - Delete the board (`viewBoard`, `boardPanels`, tiles, tabs), interact
@@ -295,7 +303,8 @@ methods), `internal/tmux/tmux.go` (`StreamScreen`, `CaptureScreen`,
 `KeySink`), `internal/proto` (`ScreenResult`, `WatchParams`,
 `KeysParams`, `ScreenParams`), their tests, `docs/eg.md`.
 
-Runs after D and E merge, so nothing goes dark. Done when
+`Peek` stays: it is `eg peek` and the shell glance. Runs after D and E
+merge, so nothing goes dark. Done when
 `go test ./...` passes, `grep -r capture-pane` finds only `Peek`, and
 `docs/eg.md` describes the conversation view and attach, not the
 mirror.
