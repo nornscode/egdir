@@ -1,0 +1,3 @@
+{"parentUuid":null,"isSidechain":false,"cwd":"/home/dev/projects/demo","sessionId":"sess-2","type":"user","message":{"role":"user","content":"hello there"},"uuid":"p1","timestamp":"2026-10-30T11:00:00.000Z"}
+{"type":"last-prompt","lastPrompt":"hello there","uuid":"p2"}
+{"parentUuid":"p1","isSidechain":false,"cwd":"/home/dev/projects/demo","sessionId":"sess-2","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Hello. What should I work on?"}]},"uuid":"p3","timestamp":"2026-10-30T11:00:02.000Z"}

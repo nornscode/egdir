@@ -1,0 +1,2 @@
+{"parentUuid":null,"isSidechain":false,"cwd":"/home/dev/projects/demo","sessionId":"sess-3","type":"user","message":{"role":"user","content":"ship it"},"uuid":"t1","timestamp":"2026-10-30T12:00:00.000Z"}
+{"parentUuid":"t1","isSidechain":false,"cwd":"/home/dev/projects/demo","sessionId":"sess-3","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Shipping
