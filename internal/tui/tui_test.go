@@ -223,13 +223,13 @@ func TestInteractNeedsLiveAgent(t *testing.T) {
 
 func TestFirstLoadSelectsWhoNeedsYouElseALiveAgent(t *testing.T) {
 	m := newModel()
-	m.selectedID = ""
+	m.selectedID, m.rows = "", nil // as on first load
 	m.rebuild()
 	if m.selected().Name != "norns" {
 		t.Fatalf("first load should land on the waiting agent, got %s", m.selected().Name)
 	}
 	m2 := newModel()
-	m2.selectedID = ""
+	m2.selectedID, m2.rows = "", nil
 	m2.envs[0].state.Agents[2].Attention = model.AttentionNone
 	m2.envs[0].state.Agents[0].Lifecycle = model.LifecycleGone
 	m2.rebuild()
