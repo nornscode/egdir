@@ -138,6 +138,8 @@ type Model struct {
 
 	screen    proto.ScreenResult // the selected agent's pane, pushed by the supervisor as it changes
 	screenFor string
+	paneTop   int                           // screen row where the live pane starts in interact mode
+	paneSkip  int                           // pane rows above the panel when the pane is taller
 	tiles     map[string]proto.ScreenResult // a workspace board: window id -> tail
 	tileSpans []tileSpan                    // where each tile was drawn, for clicks
 	watching  string                        // agent id the supervisor streams frames for on this connection
@@ -381,7 +383,10 @@ func hasPane(a *proto.AgentView) bool {
 // panelSize is the pane area of the right panel in interact mode.
 func (m *Model) panelSize() (int, int) {
 	w := m.width - m.listWidth() - 1
-	h := m.listHeight() - 1 // the panel's title row
+	h := m.listHeight() - 1 // minus the banner
+	if a := m.selected(); a != nil {
+		h -= len(m.detailHeader(a, w))
+	}
 	return max(10, w), max(3, h)
 }
 
@@ -1488,8 +1493,8 @@ func (m *Model) View() tea.View {
 	v.SetContent(content)
 	if m.mode == modeInteract && m.screenFor != "" && m.screen.Height > 0 {
 		// The agent's own cursor, placed where tmux says it is, inside the panel.
-		x, y := m.listW+1+m.screen.CursorX, 2+m.screen.CursorY-m.screenSkip(m.listHeight()-1)
-		if x < m.width && y >= 2 && y < m.height-1 {
+		x, y := m.listW+1+m.screen.CursorX, m.paneTop+m.screen.CursorY-m.paneSkip
+		if x < m.width && y >= m.paneTop && y < m.height-1 {
 			v.Cursor = tea.NewCursor(x, y)
 		}
 	}
@@ -1548,12 +1553,7 @@ func (m *Model) viewMain() string {
 	if !showPanel {
 		return list
 	}
-	var right string
-	if m.mode == modeInteract {
-		right = m.viewInteract(m.width-listW-1, h)
-	} else {
-		right = m.viewDetail(m.width-listW-1, h)
-	}
+	right := m.viewDetail(m.width-listW-1, h)
 	divider := dim.Render(strings.Repeat("│\n", h-1) + "│")
 	if m.dragging {
 		divider = headerSt.Render(strings.Repeat("┃\n", h-1) + "┃")
@@ -1564,47 +1564,6 @@ func (m *Model) viewMain() string {
 		divider = attnSt.Render(strings.Repeat("┃\n", h-1) + "┃")
 	}
 	return lipgloss.JoinHorizontal(lipgloss.Top, list, divider, right)
-}
-
-// screenSkip is how many top rows of the pane fall outside a panel of
-// height rows: the bottom is shown, since that is where prompts live.
-func (m *Model) screenSkip(rows int) int {
-	if n := len(m.screen.Lines); n > rows {
-		return n - rows
-	}
-	return 0
-}
-
-// viewInteract is the agent's pane as tmux renders it, one title line above.
-func (m *Model) viewInteract(w, h int) string {
-	a := m.selected()
-	if a == nil {
-		return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, dim.Render("select an agent"))
-	}
-	title := interactBar.Render(" TYPING INTO "+a.Workspace+"/"+a.Name+" ") + dim.Render("  every key goes to this window · "+leaveKey+" back to the list")
-	if pw, ph := m.panelSize(); m.screen.Width > 0 && (m.screen.Width != pw || m.screen.Height != ph) {
-		title += dim.Render(fmt.Sprintf("  pane %dx%d, panel %dx%d (%d viewer%s): bottom shown; palette: fit",
-			m.screen.Width, m.screen.Height, pw, ph, m.screen.Clients, map[bool]string{true: "", false: "s"}[m.screen.Clients == 1]))
-	}
-	lines := []string{ansi.Truncate(title, w, "…")}
-	rows := m.screen.Lines
-	if m.screenFor != a.ID {
-		rows = []string{dim.Render("…")}
-	}
-	if skip := m.screenSkip(h - 1); skip > 0 {
-		rows = rows[skip:]
-	}
-	for i := 0; i < h-1; i++ {
-		l := ""
-		if i < len(rows) {
-			l = rows[i] + "\x1b[0m"
-		}
-		lines = append(lines, l)
-	}
-	for i, l := range lines {
-		lines[i] = ansi.Truncate(l, w, "") + strings.Repeat(" ", max(0, w-ansi.StringWidth(l)))
-	}
-	return strings.Join(lines, "\n")
 }
 
 func (m *Model) viewList(w, h int) string {
@@ -2121,20 +2080,9 @@ func (m *Model) viewWorkspace(e *env, wsID string, w, h int) string {
 	return strings.Join(out[:h], "\n")
 }
 
-func (m *Model) viewDetail(w, h int) string {
-	if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].envHeader {
-		return m.viewEnv(m.rows[m.cursor].env, w, h)
-	}
-	if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].wsID != "" {
-		return m.viewBoard(m.rows[m.cursor].env, m.rows[m.cursor].wsID, w, h)
-	}
-	if it := m.selectedItem(); it != nil {
-		return m.viewItem(it, w, h)
-	}
-	a := m.selected()
-	if a == nil {
-		return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, dim.Render("select an agent"))
-	}
+// detailHeader is what eg knows about a window: the block above its pane,
+// shown whether you are reading the pane or typing into it.
+func (m *Model) detailHeader(a *proto.AgentView, w int) []string {
 	var b strings.Builder
 	title := bold.Render(" "+a.Workspace+"/"+a.Name) + dim.Render("  "+a.Target)
 	b.WriteString(ansi.Truncate(title, w, "…") + "\n")
@@ -2219,10 +2167,55 @@ func (m *Model) viewDetail(w, h int) string {
 		}
 	}
 	b.WriteString(ansi.Truncate(dim.Render(" "+a.Dir), w, "…") + "\n")
+	return strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
+}
+
+func (m *Model) viewDetail(w, h int) string {
+	if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].envHeader {
+		return m.viewEnv(m.rows[m.cursor].env, w, h)
+	}
+	if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].wsID != "" {
+		return m.viewBoard(m.rows[m.cursor].env, m.rows[m.cursor].wsID, w, h)
+	}
+	if it := m.selectedItem(); it != nil {
+		return m.viewItem(it, w, h)
+	}
+	a := m.selected()
+	if a == nil {
+		return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, dim.Render("select an agent"))
+	}
+	header := m.detailHeader(a, w)
+	var b strings.Builder
+	for _, l := range header {
+		b.WriteString(l + "\n")
+	}
 	used := strings.Count(b.String(), "\n")
 	if a.Lifecycle == model.LifecycleGone {
 		b.WriteString(dim.Render(strings.Repeat("─", max(0, w))) + "\n")
 		b.WriteString(dim.Render(" no window to show. "+m.cfg.KeyFor("agent.resume")+" opens a new one here, the same way it ran before.") + "\n")
+	} else if m.mode == modeInteract {
+		// The banner replaces the rule; below it the pane, live, with its cursor.
+		banner := interactBar.Render(" TYPING INTO "+a.Workspace+"/"+a.Name+" ") + dim.Render("  every key goes to this window · "+leaveKey+" back to the list")
+		b.WriteString(ansi.Truncate(banner, w, "…") + "\n")
+		used++
+		m.paneTop = 1 + used // screen row of the pane's first line (the header row is 0)
+		avail := h - used
+		rows := m.screen.Lines
+		if m.screenFor != a.ID {
+			rows = []string{dim.Render("…")}
+		}
+		m.paneSkip = 0
+		if len(rows) > avail {
+			m.paneSkip = len(rows) - avail
+			rows = rows[m.paneSkip:]
+		}
+		for i := 0; i < avail; i++ {
+			l := ""
+			if i < len(rows) {
+				l = rows[i] + "\x1b[0m"
+			}
+			b.WriteString(ansi.Truncate(l, w, "") + "\n")
+		}
 	} else if m.showPreview && h-used > 2 {
 		// A labelled rule in the header colour: above it is what eg knows, below it the pane itself.
 		label := " " + a.Target + " "
