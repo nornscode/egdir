@@ -74,10 +74,16 @@ func (s *Service) NewWorkspace(ctx context.Context, p proto.WorkspaceNewParams) 
 			return model.Workspace{}, &proto.Error{Code: proto.ErrInternal, Message: err.Error()}
 		}
 	}
+	// The recipe skeleton: each repository as a component with no run. A
+	// folder that already has an egdir.json keeps it as it is.
+	if err := writeSkeleton(ctx, p.Name, dir); err != nil {
+		s.log.Printf("workspace %s: %s not written: %v", p.Name, RecipeFile, err)
+	}
 	if _, err := runner.Run(ctx, s.local.Argv("new-session", "-d", "-s", p.Name, "-c", dir)); err != nil {
 		return model.Workspace{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 	}
 	w := &model.Workspace{ID: hostWorkspaceID(s.cfg.Tmux.MainSession, p.Name), Name: p.Name, Kind: "host", Session: p.Name, Location: dir, Running: true}
+	s.readRecipeInto(w)
 	s.mu.Lock()
 	s.putWorkspace(ctx, w)
 	s.mu.Unlock()
@@ -173,6 +179,7 @@ func (s *Service) StartWorkspace(ctx context.Context, p proto.WorkspaceRef) (mod
 		}
 	}
 	w.Running = true
+	s.readRecipeInto(&w)
 	s.mu.Lock()
 	s.putWorkspace(ctx, &w)
 	s.mu.Unlock()
@@ -317,6 +324,8 @@ func (s *Service) reconcileLocal(ctx context.Context) {
 				continue
 			}
 		}
+		// The recipe is read every pass, so a hand edit shows up.
+		s.readRecipeInto(w)
 		// Threads first, so the windows matched below land in them on the same pass.
 		s.reconcileThreads(ctx, w)
 		s.reconcileWorkspace(ctx, w, s.local)
