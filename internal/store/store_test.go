@@ -89,3 +89,45 @@ func TestClients(t *testing.T) {
 		t.Fatal("deleted client still present")
 	}
 }
+
+func TestThreadRoundTripAndAgentThreadColumns(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	now := time.Unix(1761700000, 0)
+	th := model.Thread{ID: "th1", WorkspaceID: "main", Name: "login-bug", Branch: "login-bug", Dir: "/t/login-bug", Components: []string{"egdir", "norns"}, CreatedAt: now}
+	if err := s.PutThread(ctx, th); err != nil {
+		t.Fatal(err)
+	}
+	th.ClosedAt = now.Add(time.Hour)
+	if err := s.PutThread(ctx, th); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Threads(ctx)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("threads: %v %v", got, err)
+	}
+	if got[0].Name != "login-bug" || len(got[0].Components) != 2 || !got[0].ClosedAt.Equal(th.ClosedAt) || got[0].Open() {
+		t.Fatalf("round trip lost something: %+v", got[0])
+	}
+	if err := s.PutWorkspace(ctx, model.Workspace{ID: "main", Name: "main", Kind: "main", Session: "main"}, now); err != nil {
+		t.Fatal(err)
+	}
+	a := model.Agent{ID: "ag1", WorkspaceID: "main", ThreadID: "th1", Name: "login-bug", Lifecycle: model.LifecycleLive, CreatedAt: now, UpdatedAt: now,
+		Observation: model.Observation{Activity: model.ActivityWaiting, Source: model.SourceHook, At: now, Event: "PermissionRequest", Tool: "Bash", ToolInput: "go test ./..."}}
+	if err := s.PutAgent(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	agents, err := s.Agents(ctx)
+	if err != nil || len(agents) != 1 {
+		t.Fatalf("agents: %v %v", agents, err)
+	}
+	if agents[0].ThreadID != "th1" || agents[0].Observation.Tool != "Bash" || agents[0].Observation.ToolInput != "go test ./..." {
+		t.Fatalf("thread and ask columns not kept: %+v", agents[0])
+	}
+	if err := s.DeleteThread(ctx, "th1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Threads(ctx); len(got) != 0 {
+		t.Fatalf("thread not deleted: %v", got)
+	}
+}

@@ -7,6 +7,7 @@ database   = "~/.local/state/egdir/eg.db"     # SQLite: identities, observations
 events     = "~/.local/state/egdir/events"    # where egdir-notify writes <window>.json
 workspaces = "~/.local/state/egdir/workspaces" # the managed runtime's records
 projects   = "~/projects"                      # one project per tmux window in `main`
+threads    = "~/threads"                       # a directory per thread, a worktree per component inside
 log        = "~/.local/state/egdir/eg.log"
 
 [supervisor]

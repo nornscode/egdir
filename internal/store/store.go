@@ -37,6 +37,9 @@ CREATE TABLE IF NOT EXISTS events (
   kind TEXT NOT NULL, activity TEXT, source TEXT NOT NULL, at INTEGER NOT NULL, received_at INTEGER NOT NULL,
   message TEXT, payload TEXT, dedupe TEXT UNIQUE);
 CREATE INDEX IF NOT EXISTS events_agent ON events(agent_id, at);
+CREATE TABLE IF NOT EXISTS threads (
+  id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, name TEXT NOT NULL, branch TEXT NOT NULL, dir TEXT NOT NULL,
+  components TEXT, created_at INTEGER NOT NULL, closed_at INTEGER, UNIQUE(workspace_id, name));
 CREATE TABLE IF NOT EXISTS clients (
   tty TEXT PRIMARY KEY, origin_session TEXT, overview_window TEXT, viewer_session TEXT, wrapper_session TEXT,
   agent_id TEXT, updated_at INTEGER NOT NULL);
@@ -58,6 +61,9 @@ func Open(path string) (*Store, error) {
 	}
 	// Columns added after the first release; adding twice is the only error expected.
 	_, _ = db.Exec(`ALTER TABLE agents ADD COLUMN server_id TEXT`)
+	_, _ = db.Exec(`ALTER TABLE agents ADD COLUMN thread_id TEXT`)
+	_, _ = db.Exec(`ALTER TABLE agents ADD COLUMN tool TEXT`)
+	_, _ = db.Exec(`ALTER TABLE agents ADD COLUMN tool_input TEXT`)
 	_ = os.Chmod(path, 0o600)
 	return &Store{db: db}, nil
 }
@@ -118,35 +124,79 @@ func (s *Store) DeleteWorkspace(ctx context.Context, id string) error {
 // Agents
 
 const agentCols = `id,workspace_id,name,profile,window_id,pane_id,dir,command,external_session,lifecycle,last_activity_at,
-	activity,source,observed_at,event,message,ack_at,created_at,updated_at,server_id`
+	activity,source,observed_at,event,message,ack_at,created_at,updated_at,server_id,thread_id,tool,tool_input`
 
 func scanAgent(sc interface{ Scan(...any) error }) (model.Agent, error) {
 	var a model.Agent
-	var profile, win, pane, dir, cmd, ext, act, src, ev, msg, srv sql.NullString
+	var profile, win, pane, dir, cmd, ext, act, src, ev, msg, srv, thread, tool, toolInput sql.NullString
 	var lastAct, obs, ack sql.NullInt64
 	var created, updated int64
 	err := sc.Scan(&a.ID, &a.WorkspaceID, &a.Name, &profile, &win, &pane, &dir, &cmd, &ext, &a.Lifecycle, &lastAct,
-		&act, &src, &obs, &ev, &msg, &ack, &created, &updated, &srv)
+		&act, &src, &obs, &ev, &msg, &ack, &created, &updated, &srv, &thread, &tool, &toolInput)
 	if err != nil {
 		return a, err
 	}
 	a.Profile, a.WindowID, a.PaneID, a.Dir, a.Command, a.ExternalSession, a.ServerID = profile.String, win.String, pane.String, dir.String, cmd.String, ext.String, srv.String
+	a.ThreadID = thread.String
 	a.LastActivityAt = fromUnix(lastAct)
-	a.Observation = model.Observation{Activity: model.Activity(act.String), Source: model.Source(src.String), At: fromUnix(obs), Event: ev.String, Message: msg.String}
+	a.Observation = model.Observation{Activity: model.Activity(act.String), Source: model.Source(src.String), At: fromUnix(obs), Event: ev.String, Message: msg.String,
+		Tool: tool.String, ToolInput: toolInput.String}
 	a.AckAt, a.CreatedAt, a.UpdatedAt = fromUnix(ack), time.Unix(created, 0), time.Unix(updated, 0)
 	return a, nil
 }
 
 func (s *Store) PutAgent(ctx context.Context, a model.Agent) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO agents(`+agentCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO agents(`+agentCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET workspace_id=excluded.workspace_id, name=excluded.name, profile=excluded.profile,
 		window_id=excluded.window_id, pane_id=excluded.pane_id, dir=excluded.dir, command=excluded.command,
 		external_session=excluded.external_session, lifecycle=excluded.lifecycle, last_activity_at=excluded.last_activity_at,
 		activity=excluded.activity, source=excluded.source, observed_at=excluded.observed_at, event=excluded.event,
-		message=excluded.message, ack_at=excluded.ack_at, updated_at=excluded.updated_at, server_id=excluded.server_id`,
+		message=excluded.message, ack_at=excluded.ack_at, updated_at=excluded.updated_at, server_id=excluded.server_id,
+		thread_id=excluded.thread_id, tool=excluded.tool, tool_input=excluded.tool_input`,
 		a.ID, a.WorkspaceID, a.Name, a.Profile, a.WindowID, a.PaneID, a.Dir, a.Command, a.ExternalSession, string(a.Lifecycle),
 		unix(a.LastActivityAt), string(a.Observation.Activity), string(a.Observation.Source), unix(a.Observation.At),
-		a.Observation.Event, a.Observation.Message, unix(a.AckAt), a.CreatedAt.Unix(), a.UpdatedAt.Unix(), a.ServerID)
+		a.Observation.Event, a.Observation.Message, unix(a.AckAt), a.CreatedAt.Unix(), a.UpdatedAt.Unix(), a.ServerID,
+		a.ThreadID, a.Observation.Tool, a.Observation.ToolInput)
+	return err
+}
+
+// Threads
+
+func (s *Store) PutThread(ctx context.Context, t model.Thread) error {
+	comps, _ := json.Marshal(t.Components)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO threads(id,workspace_id,name,branch,dir,components,created_at,closed_at)
+		VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET workspace_id=excluded.workspace_id, name=excluded.name,
+		branch=excluded.branch, dir=excluded.dir, components=excluded.components, closed_at=excluded.closed_at`,
+		t.ID, t.WorkspaceID, t.Name, t.Branch, t.Dir, string(comps), t.CreatedAt.Unix(), unix(t.ClosedAt))
+	return err
+}
+
+func (s *Store) Threads(ctx context.Context) ([]model.Thread, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,workspace_id,name,branch,dir,components,created_at,closed_at FROM threads ORDER BY workspace_id, name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.Thread
+	for rows.Next() {
+		var t model.Thread
+		var comps sql.NullString
+		var created int64
+		var closed sql.NullInt64
+		if err := rows.Scan(&t.ID, &t.WorkspaceID, &t.Name, &t.Branch, &t.Dir, &comps, &created, &closed); err != nil {
+			return nil, err
+		}
+		if comps.String != "" {
+			_ = json.Unmarshal([]byte(comps.String), &t.Components)
+		}
+		t.CreatedAt, t.ClosedAt = time.Unix(created, 0), fromUnix(closed)
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteThread(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM threads WHERE id=?`, id)
 	return err
 }
 

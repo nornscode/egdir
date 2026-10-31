@@ -37,6 +37,7 @@ type Service struct {
 	mu          sync.Mutex
 	workspaces  map[string]*model.Workspace
 	agents      map[string]*model.Agent
+	threads     map[string]*model.Thread
 	unreachable map[string]bool // workspace id -> its tmux server could not be read
 	now         func() time.Time
 	skipCmd     string // pane command that is this program (the TUI's own window)
@@ -99,7 +100,7 @@ func New(cfg config.Config, st *store.Store, logger *log.Logger) *Service {
 	s := &Service{
 		cfg: cfg, store: st, host: host, exe: exe, hub: NewHub(), log: logger,
 		local:      tmux.Server{SocketName: cfg.Tmux.SocketName},
-		workspaces: map[string]*model.Workspace{}, agents: map[string]*model.Agent{}, unreachable: map[string]bool{},
+		workspaces: map[string]*model.Workspace{}, agents: map[string]*model.Agent{}, threads: map[string]*model.Thread{}, unreachable: map[string]bool{},
 		panePIDs: map[string]int{}, git: map[string]*proto.GitStats{}, hooked: map[string]bool{},
 		now: time.Now, skipCmd: filepath.Base(exe), stopCh: make(chan struct{}),
 	}
@@ -172,6 +173,7 @@ func (s *Service) loop(ctx context.Context) {
 		case <-fast.C:
 			s.reconcileLocal(ctx)
 			s.pollHookFiles(ctx)
+			s.pollTranscripts(ctx)
 			s.sweep(ctx)
 			if s.busy() {
 				s.pollProcs(ctx)
@@ -229,6 +231,7 @@ func (s *Service) State() proto.State {
 	for _, a := range s.agents {
 		st.Agents = append(st.Agents, s.view(a))
 	}
+	st.Threads = s.threadViews()
 	sort.Slice(st.Agents, func(i, j int) bool {
 		a, b := st.Agents[i], st.Agents[j]
 		if a.WorkspaceID != b.WorkspaceID {

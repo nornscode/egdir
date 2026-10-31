@@ -60,12 +60,14 @@ const (
 // Event is one change the supervisor noticed.
 type Event struct {
 	Seq       uint64            `json:"seq"`
-	Type      string            `json:"type"` // agent.changed, agent.removed, workspace.changed, resync
+	Type      string            `json:"type"` // agent.changed, agent.removed, workspace.changed, thread.changed, thread.removed, transcript, resync
 	At        time.Time         `json:"at"`
 	Agent     *AgentView        `json:"agent,omitempty"`
 	Workspace *model.Workspace  `json:"workspace,omitempty"`
-	Screen    *ScreenResult     `json:"screen,omitempty"` // type "screen": a frame for the agent this connection watches
-	Extras    map[string]Extras `json:"extras,omitempty"` // type "extras": every workspace's servers and tunnels
+	Thread    *ThreadView       `json:"thread,omitempty"`
+	Entries   []Entry           `json:"entries,omitempty"` // type "transcript": new lines of Agent's conversation
+	Screen    *ScreenResult     `json:"screen,omitempty"`  // type "screen": a frame for the agent this connection watches
+	Extras    map[string]Extras `json:"extras,omitempty"`  // type "extras": every workspace's servers and tunnels
 }
 
 // AgentView is an Agent plus its derived Status, so clients do not redo the
@@ -78,10 +80,44 @@ type AgentView struct {
 	Inferred  bool            `json:"inferred"`
 	Age       time.Duration   `json:"age"`
 	Attention model.Attention `json:"attention"`
-	Target    string          `json:"target"` // the tmux target a person would attach to
+	Ask       *Ask            `json:"ask,omitempty"` // what the agent is waiting on, while it waits
+	Target    string          `json:"target"`        // the tmux target a person would attach to
 	Proc      *ProcStats      `json:"proc,omitempty"`
 	Git       *GitStats       `json:"git,omitempty"`
 	Serving   []int           `json:"serving,omitempty"` // ports listened on by its process tree
+}
+
+// Ask is what an agent is waiting for a person to answer, as far as its
+// hooks said. A permission ask names the tool and its argument, and is
+// answered in place; anything else is answered in the real pane.
+type Ask struct {
+	Kind    string `json:"kind"` // permission, question, other
+	Tool    string `json:"tool,omitempty"`
+	Input   string `json:"input,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+// ThreadView is a Thread plus what its agents add up to.
+type ThreadView struct {
+	model.Thread
+	Workspace string          `json:"workspace"` // the workspace name, for display
+	Activity  model.Activity  `json:"activity"`  // see model.Rollup
+	Attention model.Attention `json:"attention"`
+	Agents    int             `json:"agents"`            // windows in the thread
+	Waiting   string          `json:"waiting,omitempty"` // the waiting agent's message, if one waits
+	Ask       *Ask            `json:"ask,omitempty"`     // the waiting agent's ask
+}
+
+// Entry is one line of an agent's conversation, normalized from its
+// transcript: a user prompt, assistant text, a tool call on one line, a
+// tool result, or an open ask.
+type Entry struct {
+	ID   string    `json:"id,omitempty"` // the transcript line's uuid, for dedupe
+	At   time.Time `json:"at"`
+	Role string    `json:"role"` // user, assistant, tool, result, ask
+	Text string    `json:"text,omitempty"`
+	Tool string    `json:"tool,omitempty"` // role tool: its name
+	Arg  string    `json:"arg,omitempty"`  // role tool: the command, the file, shortened
 }
 
 // ProcStats is an agent's process tree.
@@ -132,6 +168,7 @@ type State struct {
 	At         time.Time         `json:"at"`
 	Seq        uint64            `json:"seq"`
 	Workspaces []model.Workspace `json:"workspaces"`
+	Threads    []ThreadView      `json:"threads,omitempty"`
 	Agents     []AgentView       `json:"agents"`
 }
 
@@ -268,11 +305,14 @@ type KeysParams struct {
 type ReportParams struct {
 	Workspace        string    `json:"workspace,omitempty"` // default main
 	Window           string    `json:"window"`
+	Thread           string    `json:"thread,omitempty"` // $EGDIR_THREAD, when the window was opened by a thread
 	Event            string    `json:"event"`
 	State            string    `json:"state,omitempty"` // working, waiting, idle, done, failed
 	NotificationType string    `json:"notification_type,omitempty"`
 	SessionID        string    `json:"session_id,omitempty"`
 	Message          string    `json:"message,omitempty"`
+	Tool             string    `json:"tool,omitempty"`       // PermissionRequest: tool_name
+	ToolInput        string    `json:"tool_input,omitempty"` // PermissionRequest: tool_input, shortened to one line
 	Cwd              string    `json:"cwd,omitempty"`
 	TmuxSocket       string    `json:"tmux_socket,omitempty"` // the reporting pane's server; another server's events are not ours
 	At               time.Time `json:"at"`
@@ -283,4 +323,36 @@ type CreateWorkspaceParams struct {
 	Dir     string `json:"dir,omitempty"`
 	GitURL  string `json:"git_url,omitempty"`
 	Profile string `json:"profile,omitempty"`
+}
+
+// Threads. See docs/threads.md.
+
+type ThreadRef struct {
+	Thread string `json:"thread"` // id, name, or workspace/name
+}
+
+// ThreadNewParams opens a thread: worktrees on branch Name, a window group,
+// and an agent, given Message as its first prompt when set.
+type ThreadNewParams struct {
+	Workspace  string   `json:"workspace,omitempty"`  // id or name; default main
+	Name       string   `json:"name"`                 // a tmux window name; also the branch
+	Projects   []string `json:"projects,omitempty"`   // main: project names under [paths] projects
+	Components []string `json:"components,omitempty"` // managed: recipe components; default all
+	Profile    string   `json:"profile,omitempty"`
+	Message    string   `json:"message,omitempty"`
+}
+
+type ThreadCloseParams struct {
+	ThreadRef
+}
+
+// TranscriptParams asks for the last Limit entries of an agent's conversation.
+type TranscriptParams struct {
+	AgentRef
+	Limit int `json:"limit,omitempty"` // default 200
+}
+
+type TranscriptResult struct {
+	Entries  []Entry `json:"entries"`
+	Complete bool    `json:"complete"` // true when Entries is the whole conversation, not a tail
 }

@@ -51,12 +51,31 @@ const (
 
 // Observation is one report about an agent, with its provenance.
 type Observation struct {
-	Activity Activity  `json:"activity"`
-	Source   Source    `json:"source"`
-	At       time.Time `json:"at"`
-	Event    string    `json:"event,omitempty"`   // the hook event name that produced it, if any
-	Message  string    `json:"message,omitempty"` // what the agent said, for waiting prompts
+	Activity  Activity  `json:"activity"`
+	Source    Source    `json:"source"`
+	At        time.Time `json:"at"`
+	Event     string    `json:"event,omitempty"`      // the hook event name that produced it, if any
+	Message   string    `json:"message,omitempty"`    // what the agent said, for waiting prompts
+	Tool      string    `json:"tool,omitempty"`       // for a permission ask: the tool Claude wants to run
+	ToolInput string    `json:"tool_input,omitempty"` // and its argument, shortened: the command, the file
 }
+
+// Thread is one piece of work inside a workspace: a worktree per component
+// on one branch, an agent, and a group of windows. A window belongs to the
+// thread whose directory contains its cwd. See docs/threads.md.
+type Thread struct {
+	ID          string    `json:"id"`
+	WorkspaceID string    `json:"workspace_id"`
+	Name        string    `json:"name"` // a tmux window name; also the branch
+	Branch      string    `json:"branch"`
+	Dir         string    `json:"dir"` // <threads root>/<name>; worktrees are its children
+	Components  []string  `json:"components,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	ClosedAt    time.Time `json:"closed_at,omitempty"`
+}
+
+// Open says whether the thread still has its worktrees and windows.
+func (t Thread) Open() bool { return t.ClosedAt.IsZero() }
 
 // Workspace is a place agents live: the box's own tmux session, or a managed
 // container with its own tmux server.
@@ -74,6 +93,7 @@ type Workspace struct {
 type Agent struct {
 	ID              string      `json:"id"`
 	WorkspaceID     string      `json:"workspace_id"`
+	ThreadID        string      `json:"thread_id,omitempty"` // the thread whose directory holds this window, if any
 	Name            string      `json:"name"`
 	Profile         string      `json:"profile,omitempty"`
 	ServerID        string      `json:"server_id,omitempty"` // tmux server pid the window id belongs to
@@ -162,6 +182,25 @@ func Describe(a Agent, now time.Time, staleAfter time.Duration) Status {
 		}
 	}
 	return s
+}
+
+// Rollup is a thread's state from its agents' states: the most urgent wins.
+// waiting beats failed beats working beats idle; a thread with no agents is
+// unknown. Attention rolls up the same way, so the queue can list threads.
+func Rollup(agents []Agent, now time.Time, staleAfter time.Duration) (Activity, Attention) {
+	actRank := map[Activity]int{ActivityWaiting: 5, ActivityFailed: 4, ActivityWorking: 3, ActivityInterrupted: 2, ActivityIdle: 1, ActivityDone: 1}
+	attRank := map[Attention]int{AttentionWaiting: 4, AttentionFailed: 3, AttentionCompleted: 2, AttentionExited: 1}
+	act, att := ActivityUnknown, AttentionNone
+	for _, a := range agents {
+		st := Describe(a, now, staleAfter)
+		if actRank[st.Activity] > actRank[act] {
+			act = st.Activity
+		}
+		if attRank[st.Attention] > attRank[att] {
+			att = st.Attention
+		}
+	}
+	return act, att
 }
 
 // needs returns the attention unless the observation was acknowledged.

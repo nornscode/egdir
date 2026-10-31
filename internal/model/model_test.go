@@ -95,3 +95,26 @@ func TestHookActivity(t *testing.T) {
 		t.Fatal("other events keep previous")
 	}
 }
+
+func TestRollup(t *testing.T) {
+	live := func(act Activity, event string) Agent { return agent(act, event, t0, LifecycleLive) }
+	cases := []struct {
+		name    string
+		agents  []Agent
+		wantAct Activity
+		wantAtt Attention
+	}{
+		{"no agents is unknown", nil, ActivityUnknown, AttentionNone},
+		{"one idle", []Agent{live(ActivityIdle, "SessionStart")}, ActivityIdle, AttentionNone},
+		{"waiting beats working", []Agent{live(ActivityWorking, "UserPromptSubmit"), live(ActivityWaiting, "Notification")}, ActivityWaiting, AttentionWaiting},
+		{"failed beats working", []Agent{live(ActivityWorking, "UserPromptSubmit"), agent(ActivityWorking, "UserPromptSubmit", t0, LifecycleExited)}, ActivityFailed, AttentionFailed},
+		{"working beats idle", []Agent{live(ActivityIdle, "Stop"), live(ActivityWorking, "UserPromptSubmit")}, ActivityWorking, AttentionCompleted},
+		{"a shell adds nothing", []Agent{live(ActivityWorking, "UserPromptSubmit"), {Lifecycle: LifecycleShell}}, ActivityWorking, AttentionNone},
+	}
+	for _, c := range cases {
+		act, att := Rollup(c.agents, t0.Add(time.Minute), 10*time.Minute)
+		if act != c.wantAct || att != c.wantAtt {
+			t.Errorf("%s: got %s/%q, want %s/%q", c.name, act, att, c.wantAct, c.wantAtt)
+		}
+	}
+}

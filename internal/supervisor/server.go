@@ -470,6 +470,26 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 			return nil, perr
 		}
 		return map[string]bool{"ok": true}, s.Report(ctx, p)
+	case "thread.new":
+		p, perr := decode[proto.ThreadNewParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.ThreadNew(ctx, p)
+	case "thread.close":
+		p, perr := decode[proto.ThreadCloseParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.ThreadClose(ctx, p)
+	case "thread.list":
+		return s.Threads(ctx)
+	case "transcript.read":
+		p, perr := decode[proto.TranscriptParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.Transcript(ctx, p)
 	case "reconcile":
 		s.Reconcile(ctx)
 		s.pollHookFiles(ctx)
