@@ -12,10 +12,3 @@ func TestTreeStatsSumsTheAgentAndItsChildren(t *testing.T) {
 		t.Fatal("unknown pid should be nil")
 	}
 }
-
-func TestParseContainerStats(t *testing.T) {
-	s := parseContainerStats("egdir-ws-demo-a-97a40e34|||0.52%|||181.3MiB / 31.2GiB\nnornsctl-dev-norns|||12.00%|||1.2GiB / 31.2GiB\n")
-	if s["egdir-ws-demo-a-97a40e34"].CPU != 0.52 || s["egdir-ws-demo-a-97a40e34"].Mem != "181.3MiB" || s["nornsctl-dev-norns"].CPU != 12 {
-		t.Fatalf("%+v", s)
-	}
-}

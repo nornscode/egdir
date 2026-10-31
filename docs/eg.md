@@ -87,8 +87,8 @@ unfolded with Tab or `z`; a digit shows that environment alone and the
 same digit again shows all. On a machine, every tmux session is listed: the
 configured `main_session` is where projects live and launches go, and each
 other session is a workspace of its own, read and typed into the same way.
-Selecting the environment's row shows the machine: load,
-memory, disk, processes, uptime, containers. Configure them as
+Selecting the environment's row shows how it is reached and what it
+holds. Configure them as
 `[environments.NAME]` tables (`examples/eg.toml`); without that table,
 `[remote] host` is one environment called `box`, and nothing at all is
 this machine, `local`. `n` jumps to the next window that needs you.
@@ -97,8 +97,8 @@ this machine, `local`. `n` jumps to the next window that needs you.
 
 Select a workspace's row and the right side becomes its board: a panel
 for its agents, one for its shells (editors and other tools sit there
-too), and one for its servers, each a row of tabs over the window shown,
-with the machine's stats down the right side. Windows that need you come
+too), and one for its servers, each a row of tabs over the window shown.
+Windows that need you come
 first in their row. `l` and `h` (or the arrow keys) change the tab in the
 focused panel, `J` and `K` move the focus between panels, and a click on a
 tab shows that window. `i`, or a click on the window itself, starts
@@ -136,17 +136,9 @@ move` and `eg kill`.
 
 ## What else it shows
 
-The header carries the box's cpu (with a sparkline of the last samples),
-load, memory, disk for the projects filesystem, process count, and uptime,
-refreshed every poll. An environment's row, and the board's stats column,
-chart cpu and memory over the last minutes, network in and out, the disk
-gauge, disk reads and writes on Linux, and a CPU sparkline per container.
-On the box these come from `/proc`; on a Mac from `sysctl`, `vm_stat`,
-`top`, and `netstat`. A workspace
-row carries its container's CPU and memory from `docker stats`, refreshed
-on the slow tick. An agent's block shows its process tree (pid, CPU, RSS,
+An agent's block shows its process tree (pid, CPU, RSS,
 process count, time up) and, for agents in `main`, its git branch and how
-many tracked files it has changed. `eg ls` prints the box line too. A
+many tracked files it has changed. A
 window counts as running an agent when a profile's command is found among
 the processes on its pane's tty, which is how Claude Code's native install,
 whose binary is named after its version, is recognised.

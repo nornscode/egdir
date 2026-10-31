@@ -67,27 +67,6 @@ type env struct {
 	state     proto.State
 	collapsed bool
 	client    proto.ClientInfo // the tmux client we run in, for the local env
-
-	// hist is one sample per machine event (every poll), newest last, by series:
-	// load, cpu, mem, rx, tx, dio, and "c:<container>" for container cpu.
-	hist map[string][]float64
-}
-
-func (e *env) sample(name string, v float64) {
-	if e.hist == nil {
-		e.hist = map[string][]float64{}
-	}
-	e.hist[name] = push(e.hist[name], v)
-}
-
-const histLen = 180 // samples kept: six minutes at a two-second poll
-
-func push(h []float64, v float64) []float64 {
-	h = append(h, v)
-	if len(h) > histLen {
-		h = h[len(h)-histLen:]
-	}
-	return h
 }
 
 // row is one line of the list: an environment header, a workspace header,
@@ -835,23 +814,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		e, ev := m.envs[msg.env], msg.ev
-		if ev.Type == "machine" {
-			if ev.Machine != nil {
-				mc := ev.Machine
-				e.state.Machine = mc
-				e.sample("load", mc.Load1)
-				e.sample("cpu", mc.CPU)
-				e.sample("mem", float64(mc.MemUsed))
-				e.sample("rx", float64(mc.NetRx))
-				e.sample("tx", float64(mc.NetTx))
-				e.sample("dio", float64(mc.DiskRead+mc.DiskWrite))
-			}
-			if ev.Containers != nil {
-				e.state.Containers = ev.Containers
-				for name, cs := range ev.Containers {
-					e.sample("c:"+name, cs.CPU)
-				}
-			}
+		if ev.Type == "extras" {
 			if ev.Extras != nil && !extrasEqual(e.state.Extras, ev.Extras) {
 				e.state.Extras = ev.Extras
 				m.rebuild()
@@ -1476,9 +1439,6 @@ func (m *Model) envRows(e *env, q string) []row {
 		head := w.Name
 		if w.Kind == "managed" {
 			head += "  " + w.State
-			if cs, ok := e.state.Containers[w.Container]; ok {
-				head += fmt.Sprintf("  %.0f%% %s", cs.CPU, strings.TrimSuffix(strings.TrimSuffix(cs.Mem, "iB"), "B"))
-			}
 		}
 		if m.folded[e.Name+"/"+w.ID] {
 			need := 0
@@ -1786,15 +1746,6 @@ func (m *Model) viewHeader() string {
 		left += dim.Render("  /" + m.filter)
 	}
 	right := dim.Render(time.Now().Format("15:04:05") + " ")
-	if e := m.env(); e != nil {
-		if mc := e.state.Machine; mc != nil && mc.MemTotal > 0 {
-			stats := fmt.Sprintf("%s: cpu %s load %.2f  mem %s/%s  disk %s/%s  %d procs  up %s  ", e.Name,
-				spark(e.hist["cpu"], 12, 100), mc.Load1, fmtBytes(mc.MemUsed), fmtBytes(mc.MemTotal), fmtBytes(mc.DiskUsed), fmtBytes(mc.DiskTotal), mc.Procs, model.FormatAge(mc.Uptime))
-			if m.width-ansi.StringWidth(left)-ansi.StringWidth(right) > len(stats)+2 {
-				right = dim.Render(stats) + right
-			}
-		}
-	}
 	gap := m.width - ansi.StringWidth(left) - ansi.StringWidth(right)
 	if gap < 1 {
 		gap = 1
@@ -1988,9 +1939,6 @@ func (m *Model) viewEnv(e *env, w, h int) string {
 	if e.Err != "" {
 		b.WriteString(errSt.Render(" "+e.Err) + "\n")
 	}
-	for _, l := range m.statsLines(e, w) {
-		b.WriteString(l + "\n")
-	}
 	windows, agents := 0, 0
 	for _, a := range e.state.Agents {
 		if a.Lifecycle != model.LifecycleGone {
@@ -2156,14 +2104,7 @@ func (m *Model) viewBoard(e *env, wsID string, w, h int) string {
 	if m.boardFocus == "" {
 		m.boardFocus = panels[0].name
 	}
-	statsW := 0
-	if w >= 100 {
-		statsW = min(44, w/3)
-	}
-	leftW := w - statsW
-	if statsW > 0 {
-		leftW--
-	}
+	leftW := w
 	body := h - 1
 	weight := func(name string) int {
 		if name == "agents" {
@@ -2258,86 +2199,15 @@ func (m *Model) viewBoard(e *env, wsID string, w, h int) string {
 	for len(left) < body {
 		left = append(left, strings.Repeat(" ", leftW))
 	}
-	var stats []string
-	if statsW > 0 {
-		head := bold.Render(" " + e.Name)
-		if e.state.Host != "" {
-			head += dim.Render("  " + e.state.Host)
-		}
-		stats = append([]string{head}, m.statsLines(e, statsW)...)
-	}
 	out := []string{ansi.Truncate(m.workspaceTitle(e, wsID), w, "…")}
-	for yy := 0; yy < body; yy++ {
-		line := left[yy]
-		if statsW > 0 {
-			sl := ""
-			if yy < len(stats) {
-				sl = stats[yy]
-			}
-			line += dim.Render("│") + pad(sl, statsW)
-		}
-		out = append(out, line)
-	}
+	out = append(out, left[:body]...)
 	return strings.Join(out[:h], "\n")
-}
-
-// statsLines is the machine block: cpu, memory, network and disk, each as
-// its numbers now and a chart of the last minutes, then the containers.
-func (m *Model) statsLines(e *env, w int) []string {
-	mc := e.state.Machine
-	if mc == nil || mc.MemTotal == 0 {
-		return []string{dim.Render(" no stats yet")}
-	}
-	cw := max(10, min(w-2, histLen))
-	var out []string
-	add := func(l string) { out = append(out, l) }
-	label := func(name, val string) string { return bold.Render(" "+name) + dim.Render("  "+val) }
-	span := model.FormatAge(time.Duration(min(len(e.hist["cpu"]), cw)) * m.cfg.Supervisor.Poll.Duration)
-	add(label("cpu", fmt.Sprintf("%.0f%% · load %.2f · last %s", mc.CPU, mc.Load1, span)))
-	for _, r := range chart(e.hist["cpu"], cw, 3, 100) {
-		add(" " + headerSt.Render(r))
-	}
-	add(label("memory", fmt.Sprintf("%s of %s", fmtBytes(mc.MemUsed), fmtBytes(mc.MemTotal))))
-	for _, r := range chart(e.hist["mem"], cw, 2, float64(mc.MemTotal)) {
-		add(" " + colors[model.ActivityIdle].Render(r))
-	}
-	add(label("network", fmt.Sprintf("↓ %s/s  ↑ %s/s", fmtBytes(mc.NetRx), fmtBytes(mc.NetTx))))
-	add(" " + colors[model.ActivityWorking].Render(spark(e.hist["rx"], cw, 1)))
-	add(" " + colors[model.ActivityWaiting].Render(spark(e.hist["tx"], cw, 1)))
-	add(label("disk", fmt.Sprintf("%s of %s", fmtBytes(mc.DiskUsed), fmtBytes(mc.DiskTotal))))
-	add(" " + bar(float64(mc.DiskUsed)/float64(max(1, mc.DiskTotal)), cw))
-	if mc.OS == "linux" {
-		add(label("disk io", fmt.Sprintf("r %s/s  w %s/s", fmtBytes(mc.DiskRead), fmtBytes(mc.DiskWrite))))
-		add(" " + colors[model.ActivityDone].Render(spark(e.hist["dio"], cw, 1)))
-	}
-	add(dim.Render(fmt.Sprintf(" %d procs · up %s", mc.Procs, model.FormatAge(mc.Uptime))))
-	if len(e.state.Containers) > 0 {
-		add("")
-		add(bold.Render(" containers"))
-		names := make([]string, 0, len(e.state.Containers))
-		for n := range e.state.Containers {
-			names = append(names, n)
-		}
-		sort.Strings(names)
-		nw := max(8, w-2-18-8)
-		for _, n := range names {
-			cs := e.state.Containers[n]
-			add(fmt.Sprintf(" %-*s %s %3.0f%% %s", nw, ansi.Truncate(n, nw, "…"), headerSt.Render(spark(e.hist["c:"+n], 10, 100)), cs.CPU, cs.Mem))
-		}
-	}
-	return out
 }
 
 func (m *Model) workspaceTitle(e *env, wsID string) string {
 	for _, ws := range e.state.Workspaces {
 		if ws.ID == wsID {
-			t := bold.Render(" "+ws.Name) + dim.Render("  on "+e.Name+" · click a tile to type into it")
-			if ws.Kind == "managed" {
-				if cs, ok := e.state.Containers[ws.Container]; ok {
-					t += dim.Render(fmt.Sprintf(" · %.0f%% cpu %s", cs.CPU, cs.Mem))
-				}
-			}
-			return t
+			return bold.Render(" "+ws.Name) + dim.Render("  on "+e.Name+" · click a tile to type into it")
 		}
 	}
 	return " " + wsID
@@ -2358,9 +2228,6 @@ func (m *Model) viewWorkspace(e *env, wsID string, w, h int) string {
 		b.WriteString(bold.Render(" "+ws.Name) + dim.Render("  "+ws.Kind+" on "+e.Name) + "\n")
 		if ws.Kind == "managed" {
 			b.WriteString(fmt.Sprintf(" state     %s\n container %s\n", ws.State, ws.Container))
-			if cs, ok := e.state.Containers[ws.Container]; ok {
-				b.WriteString(fmt.Sprintf(" cpu       %.1f%%\n mem       %s\n", cs.CPU, cs.Mem))
-			}
 		} else {
 			b.WriteString(" session   " + ws.Session + "\n")
 			if ws.Location != "" {

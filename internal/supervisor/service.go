@@ -48,15 +48,12 @@ type Service struct {
 	Idle       time.Duration // exit after this long with no client; 0 never (a service)
 	stopCh     chan struct{}
 
-	machine    proto.Machine
-	counters   counters // the previous reading, for rates
-	containers map[string]proto.ContainerStats
-	procs      map[int]procRow
-	panePIDs   map[string]int             // agent id -> pane pid
-	git        map[string]*proto.GitStats // agent id -> checkout state
-	extras     map[string]proto.Extras    // workspace id -> servers and tunnels
-	hooked     map[string]bool            // containers known to carry the hook
-	forward    *Forwarder                 // posts managed workspaces\' waiting events to Fulla; nil when not configured
+	procs    map[int]procRow
+	panePIDs map[string]int             // agent id -> pane pid
+	git      map[string]*proto.GitStats // agent id -> checkout state
+	extras   map[string]proto.Extras    // workspace id -> servers and tunnels
+	hooked   map[string]bool            // containers known to carry the hook
+	forward  *Forwarder                 // posts managed workspaces\' waiting events to Fulla; nil when not configured
 }
 
 // ClientOpened and ClientClosed keep the count that decides whether the
@@ -177,7 +174,7 @@ func (s *Service) loop(ctx context.Context) {
 			s.pollHookFiles(ctx)
 			s.sweep(ctx)
 			if s.busy() {
-				s.pollMachine(ctx)
+				s.pollProcs(ctx)
 			}
 			s.maybeIdleExit()
 		case <-slow.C:
@@ -214,11 +211,7 @@ func (s *Service) server(w *model.Workspace) tmux.Server {
 func (s *Service) State() proto.State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := proto.State{Host: s.host, At: s.now(), Seq: s.hub.Seq(), Containers: s.containers, Extras: s.extras}
-	if s.machine.OS != "" {
-		mc := s.machine
-		st.Machine = &mc
-	}
+	st := proto.State{Host: s.host, At: s.now(), Seq: s.hub.Seq(), Extras: s.extras}
 	for _, w := range s.workspaces {
 		st.Workspaces = append(st.Workspaces, *w)
 	}
@@ -286,23 +279,18 @@ func (s *Service) view(a *model.Agent) proto.AgentView {
 	return v
 }
 
-// pollMachine refreshes the box's stats and the process table (cheap) and
-// tells subscribers.
-func (s *Service) pollMachine(ctx context.Context) {
-	m, c := readMachine(ctx, s.cfg.Paths.Projects)
+// pollProcs refreshes the process table, which attributes listening ports
+// to windows and gives an agent its process line.
+func (s *Service) pollProcs(ctx context.Context) {
 	procs := readProcs(ctx)
 	s.mu.Lock()
-	rates(&m, s.counters, c)
-	s.counters = c
-	s.machine, s.procs = m, procs
-	ev := proto.Event{Type: "machine", At: s.now(), Machine: &m, Containers: s.containers, Extras: s.extras}
+	s.procs = procs
 	s.mu.Unlock()
-	s.hub.Publish(ev)
 }
 
-// pollSlowStats refreshes what costs more: docker stats and git status.
+// pollSlowStats refreshes what costs more: git status and the servers and
+// tunnels of every workspace. Subscribers hear when the servers change.
 func (s *Service) pollSlowStats(ctx context.Context) {
-	cs := containerStats(ctx)
 	s.mu.Lock()
 	type job struct{ id, dir string }
 	var jobs []job
@@ -321,12 +309,37 @@ func (s *Service) pollSlowStats(ctx context.Context) {
 	}
 	extras := s.gatherExtras(ctx)
 	s.mu.Lock()
-	if cs != nil {
-		s.containers = cs
-	}
 	s.git = git
+	changed := !extrasEqual(s.extras, extras)
 	s.extras = extras
+	ev := proto.Event{Type: "extras", At: s.now(), Extras: extras}
 	s.mu.Unlock()
+	if changed {
+		s.hub.Publish(ev)
+	}
+}
+
+func extrasEqual(a, b map[string]proto.Extras) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, x := range a {
+		y, ok := b[k]
+		if !ok || len(x.Services) != len(y.Services) || len(x.Tunnels) != len(y.Tunnels) {
+			return false
+		}
+		for i := range x.Services {
+			if x.Services[i] != y.Services[i] {
+				return false
+			}
+		}
+		for i := range x.Tunnels {
+			if x.Tunnels[i].PID != y.Tunnels[i].PID || x.Tunnels[i].Command != y.Tunnels[i].Command {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // gatherExtras finds servers and tunnels and attributes them to workspaces:

@@ -108,28 +108,3 @@ func gitStats(ctx context.Context, dir string) *proto.GitStats {
 	}
 	return g
 }
-
-// containerStats reads docker stats for the running workspace containers.
-func containerStats(ctx context.Context) map[string]proto.ContainerStats {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "docker", "stats", "--no-stream", "--format", "{{.Name}}|||{{.CPUPerc}}|||{{.MemUsage}}").Output()
-	if err != nil {
-		return nil
-	}
-	return parseContainerStats(string(out))
-}
-
-func parseContainerStats(out string) map[string]proto.ContainerStats {
-	stats := map[string]proto.ContainerStats{}
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		f := strings.Split(line, "|||")
-		if len(f) != 3 {
-			continue
-		}
-		cpu, _ := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(f[1]), "%"), 64)
-		mem, _, _ := strings.Cut(f[2], "/")
-		stats[strings.TrimSpace(f[0])] = proto.ContainerStats{CPU: cpu, Mem: strings.TrimSpace(mem)}
-	}
-	return stats
-}
