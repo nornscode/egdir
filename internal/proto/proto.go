@@ -63,7 +63,7 @@ type Event struct {
 	Type      string            `json:"type"` // agent.changed, agent.removed, workspace.changed, workspace.removed, thread.changed, thread.removed, transcript, extras, resync
 	At        time.Time         `json:"at"`
 	Agent     *AgentView        `json:"agent,omitempty"`
-	Workspace *model.Workspace  `json:"workspace,omitempty"`
+	Workspace *model.Workspace  `json:"workspace,omitempty"` // carries the recipe too: Components, Databases, RecipeError (docs/services.md)
 	Thread    *ThreadView       `json:"thread,omitempty"`
 	Entries   []Entry           `json:"entries,omitempty"` // type "transcript": new lines of Agent's conversation
 	Extras    map[string]Extras `json:"extras,omitempty"`  // type "extras": every workspace's servers and tunnels
@@ -166,7 +166,7 @@ type State struct {
 	Extras     map[string]Extras `json:"extras,omitempty"`
 	At         time.Time         `json:"at"`
 	Seq        uint64            `json:"seq"`
-	Workspaces []model.Workspace `json:"workspaces"`
+	Workspaces []model.Workspace `json:"workspaces"` // each with its recipe's Components and Databases, or its RecipeError
 	Threads    []ThreadView      `json:"threads,omitempty"`
 	Agents     []AgentView       `json:"agents"`
 }

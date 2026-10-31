@@ -92,6 +92,46 @@ type Workspace struct {
 	Session   string `json:"session"`
 	State     string `json:"state,omitempty"` // for managed: ready, stopped, failed
 	Running   bool   `json:"running"`         // host: the session exists
+
+	// The recipe, when the workspace has one: egdir.json at the root of a
+	// host workspace's folder, in the managed runtime's schema. Read on
+	// every pass, so a hand edit shows up. See docs/services.md.
+	Components  []Component `json:"components,omitempty"`
+	Databases   []string    `json:"databases,omitempty"`    // the recipe's databases, in its order
+	Services    []Service   `json:"services,omitempty"`     // running copies of components; filled by workspace.up (slice B)
+	RecipeError string      `json:"recipe_error,omitempty"` // the one error a bad egdir.json gives, naming the key; "" when the file is valid or absent
+}
+
+// Component is one entry of a workspace's recipe: a repository, and, when
+// the recipe gives it a Run command, the service that repository provides.
+// Env holds the recipe's environment keys only. Values may be secrets
+// filled from ~/.config/egdir/env and never leave the supervisor.
+type Component struct {
+	Name      string   `json:"name"`
+	Path      string   `json:"path"`             // the checkout, relative to the workspace folder; the name when the recipe leaves it out
+	Source    string   `json:"source,omitempty"` // where the checkout came from: a git URL, or a path linked in
+	Setup     string   `json:"setup,omitempty"`
+	Run       string   `json:"run,omitempty"`
+	Port      int      `json:"port,omitempty"`      // the recipe's port: inside a container, or on a host a request honoured when free
+	Ready     string   `json:"ready,omitempty"`     // an HTTP path that answers when the service is up
+	Env       []string `json:"env,omitempty"`       // keys only, sorted
+	Databases []string `json:"databases,omitempty"` // the recipe databases this component's env names through ${DB_URL_<db>}, sorted
+}
+
+// IsService says whether the component runs: a component with no run
+// command is a repository and nothing more.
+func (c Component) IsService() bool { return c.Run != "" }
+
+// Service is one running copy of a component: the workspace's own, or a
+// thread's when ThreadID is set. Nothing starts one in slice A; workspace.up
+// and thread.serve (docs/services.md, slices B and C) fill these in.
+type Service struct {
+	Component string    `json:"component"`
+	ThreadID  string    `json:"thread_id,omitempty"` // "" when the workspace runs it
+	Port      int       `json:"port"`
+	Window    string    `json:"window"` // the tmux window the run command lives in, which is its log
+	Ready     bool      `json:"ready"`  // the component's ready path answered on the last check
+	StartedAt time.Time `json:"started_at"`
 }
 
 // Agent is one tmux window that runs (or ran) a coding agent.

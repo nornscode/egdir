@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -104,7 +105,7 @@ func (s *Service) reconcileManaged(ctx context.Context) {
 // putWorkspace records a workspace, announcing changes. Call with s.mu held.
 func (s *Service) putWorkspace(ctx context.Context, w *model.Workspace) {
 	old := s.workspaces[w.ID]
-	if old != nil && *old == *w {
+	if old != nil && reflect.DeepEqual(*old, *w) {
 		return
 	}
 	s.workspaces[w.ID] = w
