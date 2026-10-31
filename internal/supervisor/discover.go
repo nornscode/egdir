@@ -19,7 +19,8 @@ import (
 // (eg's private viewers excepted) is a workspace of kind "session", read and
 // typed into like any other.
 func (s *Service) reconcileLocal(ctx context.Context) {
-	w := &model.Workspace{ID: "main", Name: "main", Kind: "main", Session: s.cfg.Tmux.MainSession, Location: s.cfg.Paths.Projects}
+	// Its id stays "main" (what the CLI and Fulla address); its name is the session's own.
+	w := &model.Workspace{ID: "main", Name: s.cfg.Tmux.MainSession, Kind: "main", Session: s.cfg.Tmux.MainSession, Location: s.cfg.Paths.Projects}
 	s.reconcileWorkspace(ctx, w, s.local)
 	sessions, err := s.local.Sessions(ctx)
 	if err != nil {
