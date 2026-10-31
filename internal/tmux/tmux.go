@@ -120,8 +120,9 @@ const paneFormat = "#{session_name}" + sep + "#{window_id}" + sep + "#{window_na
 // Panes lists every pane of one session. A missing session is not an error:
 // it returns no panes and ok=false.
 func (s Server) Panes(ctx context.Context, session string) (panes []Pane, ok bool, err error) {
-	// "=name" makes tmux match the session exactly, instead of a window that happens to share the name.
-	out, err := s.run(ctx, "list-panes", "-s", "-t", "="+session, "-F", paneFormat)
+	// "=name:" makes tmux match the session exactly: "=" against a window of the same
+	// name, the trailing ":" against a dot in the name being read as window.pane.
+	out, err := s.run(ctx, "list-panes", "-s", "-t", "="+session+":", "-F", paneFormat)
 	if err != nil {
 		if strings.Contains(err.Error(), "can't find session") || strings.Contains(err.Error(), "no server running") ||
 			strings.Contains(err.Error(), "No such file") {

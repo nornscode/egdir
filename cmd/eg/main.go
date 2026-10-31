@@ -141,10 +141,11 @@ func run(args []string) error {
 	case "reconcile":
 		return c.Call(ctx, "reconcile", nil, nil)
 	case "stop":
-		if err := c.Call(ctx, "daemon.stop", nil, nil); err != nil {
+		// The daemon may close the connection before its reply gets out; that is the stop working.
+		if err := c.Call(ctx, "daemon.stop", nil, nil); err != nil && !strings.Contains(err.Error(), "closed the connection") {
 			return err
 		}
-		fmt.Println("supervisor stopping; the next eg command starts a fresh one")
+		fmt.Println("supervisor stopped; the next eg command starts a fresh one")
 		return nil
 	}
 	return fmt.Errorf("unknown command %q; eg help", cmd)
