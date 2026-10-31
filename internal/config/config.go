@@ -93,26 +93,26 @@ func (d *Duration) UnmarshalText(b []byte) error {
 // Actions every key binding must name. The TUI and palette dispatch on these.
 var Actions = []string{
 	"nav.down", "nav.up", "nav.top", "nav.bottom", "nav.page_down", "nav.page_up",
-	"agent.focus", "agent.interact", "agent.fit", "agent.last", "agent.next_attention", "agent.interrupt", "agent.ack", "agent.send",
-	"agent.launch", "agent.resume", "workspace.create",
+	"agent.enter", "agent.focus", "agent.last", "agent.next_attention", "agent.interrupt", "agent.ack",
+	"agent.launch", "agent.resume", "workspace.create", "thread.close",
 	"window.close", "window.shell", "window.rename", "window.move_up", "window.move_down",
-	"view.filter", "view.attention", "view.gone", "view.refresh", "view.preview", "view.list_narrower", "view.list_wider",
+	"prompt.focus", "panel.focus", "list.focus",
+	"view.filter", "view.attention", "view.gone", "view.refresh", "view.list_narrower", "view.list_wider",
 	"palette.open", "help.toggle", "app.quit", "env.toggle",
-	"board.next_tab", "board.prev_tab", "board.next_panel", "board.prev_panel", "board.type",
 }
 
 func DefaultKeys() map[string][]string {
 	return map[string][]string{
 		"nav.down": {"j", "down"}, "nav.up": {"k", "up"}, "nav.top": {"g g", "home"}, "nav.bottom": {"G", "end"},
 		"nav.page_down": {"ctrl+d", "pgdown"}, "nav.page_up": {"ctrl+u", "pgup"},
-		"agent.interact": {"enter"}, "board.type": {"i"}, "agent.focus": {"f"}, "agent.last": {"'"}, "agent.next_attention": {"n"},
-		"agent.interrupt": {"x"}, "agent.ack": {"a"}, "agent.send": {"m"},
+		"agent.enter": {"enter"}, "agent.focus": {"f"}, "agent.last": {"'"}, "agent.next_attention": {"n"},
+		"agent.interrupt": {"x"}, "agent.ack": {"a"},
 		"agent.launch": {"c"}, "agent.resume": {"R"}, "workspace.create": {"C"},
 		"window.close": {"D"}, "window.shell": {"s"}, "window.rename": {"e"}, "window.move_up": {"["}, "window.move_down": {"]"},
-		"view.filter": {"/"}, "view.attention": {"A"}, "view.gone": {"."}, "view.refresh": {"r"}, "view.preview": {"p"},
+		"prompt.focus": {"i", "m"}, "panel.focus": {"l", "right"}, "list.focus": {"h", "left"},
+		"view.filter": {"/"}, "view.attention": {"A"}, "view.gone": {"."}, "view.refresh": {"r"},
 		"view.list_narrower": {"shift+left", "<", "H"}, "view.list_wider": {"shift+right", ">", "L"},
 		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "env.toggle": {"tab", "z"},
-		"board.next_tab": {"l", "right"}, "board.prev_tab": {"h", "left"}, "board.next_panel": {"J"}, "board.prev_panel": {"K"},
 	}
 }
 

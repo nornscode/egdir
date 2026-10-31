@@ -29,10 +29,21 @@ func needsAgent(m *Model) (bool, string) {
 	return true, ""
 }
 
-func needsLive(m *Model) (bool, string) {
-	a := m.selected()
-	if a == nil {
+// needsTarget: an agent to talk to, selected itself or through its thread.
+func needsTarget(m *Model) (bool, string) {
+	if m.target() == nil {
+		if th := m.selectedThread(); th != nil {
+			return false, th.Name + " has no agent window"
+		}
 		return false, "no agent selected"
+	}
+	return true, ""
+}
+
+func needsLive(m *Model) (bool, string) {
+	a := m.target()
+	if a == nil {
+		return needsTarget(m)
 	}
 	if a.Lifecycle != model.LifecycleLive {
 		return false, fmt.Sprintf("%s is %s", a.Name, a.Lifecycle)
@@ -40,32 +51,27 @@ func needsLive(m *Model) (bool, string) {
 	return true, ""
 }
 
-// needsPane: something that takes keys, an agent or a shell.
-func needsPane(m *Model) (bool, string) {
-	a := m.selected()
-	if a == nil {
-		return false, "no agent selected"
-	}
-	if a.Lifecycle != model.LifecycleLive && a.Lifecycle != model.LifecycleShell {
-		return false, fmt.Sprintf("%s is %s", a.Name, a.Lifecycle)
+func needsThread(m *Model) (bool, string) {
+	if m.selectedThread() == nil {
+		return false, "no thread selected"
 	}
 	return true, ""
 }
 
-func needsBoard(m *Model) (bool, string) {
-	if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].wsID != "" {
-		return true, ""
-	}
-	return false, "select a workspace to use its board"
-}
-
 func needsWindow(m *Model) (bool, string) {
-	a := m.selected()
+	a := m.target()
 	if a == nil {
-		return false, "no agent selected"
+		return needsTarget(m)
 	}
 	if a.Lifecycle == model.LifecycleGone || a.Lifecycle == model.LifecycleUnknown {
 		return false, fmt.Sprintf("%s has no window (%s)", a.Name, a.Lifecycle)
+	}
+	return true, ""
+}
+
+func needsRows(m *Model) (bool, string) {
+	if len(m.rows) == 0 {
+		return false, "nothing listed yet"
 	}
 	return true, ""
 }
@@ -76,64 +82,46 @@ func (m *Model) actions() []Action {
 		{"nav.up", "Move up", always, func(m *Model) tea.Cmd { m.move(-1); return nil }},
 		{"nav.top", "Go to top", always, func(m *Model) tea.Cmd { m.moveTo(0); return nil }},
 		{"nav.bottom", "Go to bottom", always, func(m *Model) tea.Cmd { m.moveTo(len(m.rows) - 1); return nil }},
-		{"nav.page_down", "Page down", always, func(m *Model) tea.Cmd { m.move(m.listHeight() / 2); return nil }},
-		{"nav.page_up", "Page up", always, func(m *Model) tea.Cmd { m.move(-m.listHeight() / 2); return nil }},
-		{"agent.focus", "Full screen: hand this whole terminal to the agent's pane", needsWindow, (*Model).focus},
-		{"agent.interact", "Interact: type into the window under the cursor, or into the board's focused tile on a workspace row; on an environment heading, fold or unfold everything but the path to it", func(m *Model) (bool, string) {
-			if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].envHeader {
-				return true, ""
+		{"nav.page_down", "Page down", always, func(m *Model) tea.Cmd { m.move(m.bodyHeight() / 2); return nil }},
+		{"nav.page_up", "Page up", always, func(m *Model) tea.Cmd { m.move(-m.bodyHeight() / 2); return nil }},
+		{"agent.enter", "Enter: attach to a shell, or to an agent whose question is answered in its pane; type to any other agent; fold a heading", needsRows, (*Model).enter},
+		{"agent.focus", "Attach: hand this whole terminal to the agent's pane", needsWindow, (*Model).focusAgent},
+		{"prompt.focus", "Type at the prompt: Enter sends to the selected agent, or starts a thread", always, func(m *Model) tea.Cmd { return m.setFocus(focusPrompt) }},
+		{"panel.focus", "Read the conversation: the keys scroll the panel", func(m *Model) (bool, string) {
+			if m.panelWidth() <= 0 {
+				return false, "the terminal is too narrow for a panel"
 			}
-			if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].wsID != "" {
-				if m.target() == nil {
-					return false, "no window to type into"
-				}
-				return true, ""
-			}
-			return needsPane(m)
-		}, func(m *Model) tea.Cmd {
-			if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].envHeader {
-				return m.foldAll()
-			}
-			return m.interactStart()
-		}},
-		{"board.type", "Type into the window under the cursor, or the one shown in the board's focused panel", func(m *Model) (bool, string) {
-			a := m.target()
-			if a == nil {
-				return false, "no window selected"
-			}
-			if a.Lifecycle != model.LifecycleLive && a.Lifecycle != model.LifecycleShell {
-				return false, fmt.Sprintf("%s is %s", a.Name, a.Lifecycle)
-			}
-			return true, ""
-		}, (*Model).interactStart},
-		{"board.next_tab", "Board: show the next window in the focused panel", needsBoard, func(m *Model) tea.Cmd { return m.cycleTab(1) }},
-		{"board.prev_tab", "Board: show the previous window in the focused panel", needsBoard, func(m *Model) tea.Cmd { return m.cycleTab(-1) }},
-		{"board.next_panel", "Board: focus the next panel (agents, shells, servers)", needsBoard, func(m *Model) tea.Cmd { return m.cyclePanel(1) }},
-		{"board.prev_panel", "Board: focus the previous panel", needsBoard, func(m *Model) tea.Cmd { return m.cyclePanel(-1) }},
-		{"env.toggle", "Fold or unfold this level: the environment or workspace under the cursor (on a window, its workspace)", always, (*Model).toggleEnv},
-		{"agent.fit", "Resize the agent's pane to this panel even while others view it", needsLive, func(m *Model) tea.Cmd {
-			m.fitOnce = true
-			return m.watch()
-		}},
-		{"agent.last", "Focus last agent", func(m *Model) (bool, string) {
+			return needsTarget(m)
+		}, func(m *Model) tea.Cmd { return m.setFocus(focusPanel) }},
+		{"list.focus", "Back to the list", always, func(m *Model) tea.Cmd { return m.setFocus(focusList) }},
+		{"env.toggle", "Fold or unfold this level: the environment, workspace, or thread under the cursor (on a window, what holds it)", needsRows, (*Model).toggleEnv},
+		{"agent.last", "Attach to the agent you were in last", func(m *Model) (bool, string) {
 			if m.lastFocused == "" {
 				return false, "nothing focused yet"
 			}
 			return true, ""
-		}, func(m *Model) tea.Cmd { m.selectID(m.lastFocused); return m.focus() }},
-		{"agent.next_attention", "Jump to next agent needing attention", func(m *Model) (bool, string) {
+		}, func(m *Model) tea.Cmd { m.selectID(m.lastFocused); return m.focusAgent() }},
+		{"agent.next_attention", "Jump to the next thread, then window, that needs you", func(m *Model) (bool, string) {
 			if m.attentionCount() == 0 {
 				return false, "nobody needs you"
 			}
 			return true, ""
 		}, func(m *Model) tea.Cmd { m.nextAttention(); return nil }},
-		{"agent.interrupt", "Interrupt agent (its profile's interrupt key)", needsLive, func(m *Model) tea.Cmd {
-			return m.call("agent.interrupt", m.selectedRef(), nil, "interrupt sent to %s")
+		{"agent.interrupt", "Interrupt the agent (its profile's interrupt key); on a thread's row, close the thread", func(m *Model) (bool, string) {
+			if m.selectedThread() != nil {
+				return true, ""
+			}
+			return needsLive(m)
+		}, func(m *Model) tea.Cmd {
+			if m.selectedThread() != nil {
+				return m.closeThread()
+			}
+			return m.call(m.env(), "agent.interrupt", m.selectedRef(), nil, "interrupt sent to "+m.target().Name)
 		}},
-		{"agent.ack", "Acknowledge attention", needsAgent, func(m *Model) tea.Cmd {
-			return m.call("agent.ack", m.selectedRef(), nil, "%s acknowledged")
+		{"thread.close", "Close the thread (asks first): its windows close, its worktrees go, its branch stays", needsThread, (*Model).closeThread},
+		{"agent.ack", "Acknowledge attention", needsTarget, func(m *Model) tea.Cmd {
+			return m.call(m.env(), "agent.ack", m.selectedRef(), nil, m.target().Name+" acknowledged")
 		}},
-		{"agent.send", "Send a line to the agent", needsPane, func(m *Model) tea.Cmd { return m.openPrompt(promptSend) }},
 		{"agent.launch", "New window in this workspace: an agent (claude, codex) or a shell", always, func(m *Model) tea.Cmd { return m.openPrompt(promptLaunch) }},
 		{"agent.resume", "Resume: reopen the window as it ran before (an agent continues its last session)", func(m *Model) (bool, string) {
 			a := m.selected()
@@ -146,25 +134,38 @@ func (m *Model) actions() []Action {
 			return true, ""
 		}, func(m *Model) tea.Cmd {
 			a := m.selected()
-			return m.call("agent.launch", map[string]any{"workspace": a.WorkspaceID, "name": a.Name, "resume": true, "profile": a.Profile}, nil, "%s resumed")
+			return m.call(m.env(), "agent.launch", map[string]any{"workspace": a.WorkspaceID, "name": a.Name, "resume": true, "profile": a.Profile}, nil, a.Name+" resumed")
 		}},
 		{"workspace.create", "New project: directory + agent", always, func(m *Model) tea.Cmd { return m.openPrompt(promptNew) }},
-		{"window.close", "Close the window (asks first); a gone window's record is forgotten", needsAgent, func(m *Model) tea.Cmd {
+		{"window.close", "Close the window (asks first); a gone window's record is forgotten; on a thread's row, close the thread", func(m *Model) (bool, string) {
+			if m.selectedThread() != nil {
+				return true, ""
+			}
+			return needsAgent(m)
+		}, func(m *Model) tea.Cmd {
+			if m.selectedThread() != nil {
+				return m.closeThread()
+			}
 			if a := m.selected(); a.Lifecycle == model.LifecycleGone || a.Lifecycle == model.LifecycleUnknown {
-				return m.call("agent.forget", m.selectedRef(), nil, "%s forgotten")
+				return m.call(m.env(), "agent.forget", m.selectedRef(), nil, a.Name+" forgotten")
 			}
 			return m.openPrompt(promptKill)
 		}},
 		{"window.shell", "New shell in this workspace", func(m *Model) (bool, string) {
 			if m.env() == nil {
-				return false, "no environment selected"
+				return false, "no environment"
 			}
 			return true, ""
 		}, (*Model).newShell},
-		{"window.rename", "Rename the window", needsWindow, func(m *Model) tea.Cmd { return m.openPrompt(promptRename) }},
+		{"window.rename", "Rename the window", func(m *Model) (bool, string) {
+			if m.selected() == nil {
+				return false, "no window selected"
+			}
+			return needsWindow(m)
+		}, func(m *Model) tea.Cmd { return m.openPrompt(promptRename) }},
 		{"window.move_up", "Move the window up one place in its session", needsWindow, func(m *Model) tea.Cmd { return m.moveWindow(-1) }},
 		{"window.move_down", "Move the window down one place in its session", needsWindow, func(m *Model) tea.Cmd { return m.moveWindow(1) }},
-		{"view.filter", "Filter agents", always, func(m *Model) tea.Cmd { return m.openFilter() }},
+		{"view.filter", "Filter threads and agents", always, func(m *Model) tea.Cmd { return m.openFilter() }},
 		{"view.attention", "Toggle attention-only view", always, func(m *Model) tea.Cmd {
 			m.attentionOnly = !m.attentionOnly
 			m.rebuild()
@@ -178,11 +179,7 @@ func (m *Model) actions() []Action {
 		{"view.refresh", "Refresh from tmux now", always, func(m *Model) tea.Cmd { return m.reload(true) }},
 		{"view.list_narrower", "Narrow the list (shift+left; drag the divider with the mouse, too)", always, func(m *Model) tea.Cmd { return m.setListWidth(m.listWidth() - 4) }},
 		{"view.list_wider", "Widen the list (shift+right)", always, func(m *Model) tea.Cmd { return m.setListWidth(m.listWidth() + 4) }},
-		{"view.preview", "Toggle preview pane", always, func(m *Model) tea.Cmd {
-			m.showPreview = !m.showPreview
-			return m.watch()
-		}},
-		{"palette.open", "Command palette", always, func(m *Model) tea.Cmd { return m.openPalette() }},
+		{"palette.open", "Command palette", always, func(m *Model) tea.Cmd { return m.openPalette("") }},
 		{"help.toggle", "Help", always, func(m *Model) tea.Cmd {
 			if m.mode == modeHelp {
 				m.mode = modeNav

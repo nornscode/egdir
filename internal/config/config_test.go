@@ -45,8 +45,8 @@ interrupt = ["C-c"]
 	if strings.Join(cfg.Keys["agent.focus"], ",") != "enter" || strings.Join(cfg.Keys["nav.down"], ",") != "j,down" {
 		t.Fatalf("keys: %v", cfg.Keys)
 	}
-	if strings.Join(cfg.Keys["agent.interact"], ",") != "" || strings.Join(cfg.Keys["board.type"], ",") != "i" {
-		t.Fatalf("enter should have moved off agent.interact and left other defaults: %v %v", cfg.Keys["agent.interact"], cfg.Keys["board.type"])
+	if strings.Join(cfg.Keys["agent.enter"], ",") != "" || strings.Join(cfg.Keys["prompt.focus"], ",") != "i,m" {
+		t.Fatalf("enter should have moved off agent.enter and left other defaults: %v %v", cfg.Keys["agent.enter"], cfg.Keys["prompt.focus"])
 	}
 	if cfg.Profiles["claude"].Command[2] != "opus" || cfg.Profiles["aider"].Interrupt[0] != "C-c" || cfg.Profiles["codex"].Command[0] != "codex" {
 		t.Fatalf("profiles: %v", cfg.Profiles)
