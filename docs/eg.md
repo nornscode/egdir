@@ -98,9 +98,10 @@ this machine, `local`. Who needs you is pinned above all of them.
 Select a workspace's row and the right side becomes its board: one tile per
 window, each showing that window's bottom rows live (a few frames a second,
 one capture per workspace per tick, inside the container for a container
-workspace). Tiles are laid out fibonacci-style: the first takes half the
-panel, the next half of the rest, and so on, up to six, with the windows
-that need you first and therefore largest. A server tile is its log tail, a
+workspace). Tiles are grouped by kind in stacked sections: agents by
+profile (claude, codex) on top with the most height, then servers, tools
+such as editors, and shells, each section's windows side by side, with the
+ones that need you first. A server tile is its log tail, a
 shell tile its last command and prompt, an agent tile what it is doing.
 Click a tile to select that window and type into it. While you are typing
 into a window the list dims, the frame turns yellow, and a banner names

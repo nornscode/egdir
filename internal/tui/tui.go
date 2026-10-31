@@ -1876,86 +1876,139 @@ func (m *Model) viewItem(it *item, w, h int) string {
 	return strings.Join(out[:h], "\n")
 }
 
-// viewBoard is a workspace's windows as tiles in a spiral: the first window
-// takes half the panel, the next half of what is left, and so on, like a
-// fibonacci tiling. Windows that need you come first, so they are largest.
-// Click a tile to type into that window.
+// boardKind sorts a window into a board section: an agent by its profile
+// (claude, codex), else a server, a shell, or a tool (editors and the like).
+func boardKind(a *proto.AgentView) string {
+	switch {
+	case a.Profile != "":
+		return a.Profile
+	case a.Lifecycle == model.LifecycleShell:
+		return "shells"
+	case len(a.Serving) > 0:
+		return "servers"
+	default:
+		return "tools"
+	}
+}
+
+var kindOrder = map[string]int{"claude": 0, "codex": 1, "servers": 3, "tools": 4, "shells": 5}
+
+func kindRank(k string) int {
+	if r, ok := kindOrder[k]; ok {
+		return r
+	}
+	return 2 // other agent profiles, after the known ones
+}
+
+// viewBoard is a workspace's windows as tiles grouped by kind: a section per
+// kind, stacked, each window side by side within its section. Agents get
+// the most height, then servers, tools, shells; a window that needs you
+// leads its section. Click a tile to type into that window.
 func (m *Model) viewBoard(e *env, wsID string, w, h int) string {
-	var wins []*proto.AgentView
+	type section struct {
+		kind string
+		wins []*proto.AgentView
+	}
+	byKind := map[string][]*proto.AgentView{}
 	for i := range e.state.Agents {
 		a := &e.state.Agents[i]
 		if a.WorkspaceID == wsID && hasPane(a) {
-			wins = append(wins, a)
+			k := boardKind(a)
+			byKind[k] = append(byKind[k], a)
 		}
 	}
-	sort.SliceStable(wins, func(i, j int) bool {
-		ai, aj := wins[i].Attention != model.AttentionNone, wins[j].Attention != model.AttentionNone
-		if ai != aj {
-			return ai
-		}
-		li, lj := wins[i].Lifecycle == model.LifecycleLive, wins[j].Lifecycle == model.LifecycleLive
-		if li != lj {
-			return li
-		}
-		return wins[i].Name < wins[j].Name
-	})
 	m.tileSpans = nil
-	if len(wins) == 0 {
+	if len(byKind) == 0 {
 		return m.viewWorkspace(e, wsID, w, h)
 	}
-	title := ansi.Truncate(m.workspaceTitle(e, wsID), w, "…")
-	const maxTiles = 6
-	more := ""
-	if len(wins) > maxTiles {
-		names := make([]string, 0, len(wins)-maxTiles)
-		for _, a := range wins[maxTiles:] {
-			names = append(names, a.Name)
+	var sections []section
+	for k, wins := range byKind {
+		sort.SliceStable(wins, func(i, j int) bool {
+			ai, aj := wins[i].Attention != model.AttentionNone, wins[j].Attention != model.AttentionNone
+			if ai != aj {
+				return ai
+			}
+			return wins[i].Name < wins[j].Name
+		})
+		sections = append(sections, section{k, wins})
+	}
+	sort.SliceStable(sections, func(i, j int) bool { return kindRank(sections[i].kind) < kindRank(sections[j].kind) })
+	// Height per section by weight: agents 3, servers 2, the rest 1; every section at least 4 rows.
+	weight := func(k string) int {
+		switch kindRank(k) {
+		case 0, 1, 2:
+			return 3
+		case 3:
+			return 2
 		}
-		more = fmt.Sprintf(" and %d more: %s", len(names), strings.Join(names, ", "))
-		wins = wins[:maxTiles]
+		return 1
+	}
+	total := 0
+	for _, sc := range sections {
+		total += weight(sc.kind)
 	}
 	body := h - 1
-	if more != "" {
-		body--
-	}
-	rects := spiral(0, 0, w, body, len(wins))
-	canvas := make([][]string, body) // per row: segments in x order
 	type seg struct {
 		x    int
 		text string
 	}
 	rows := make([][]seg, body)
-	for i, a := range wins {
-		r := rects[i]
-		if r.w < 8 || r.h < 2 {
-			continue
+	y := 0
+	for si, sc := range sections {
+		sh := body * weight(sc.kind) / max(1, total)
+		if si == len(sections)-1 {
+			sh = body - y
 		}
-		lines := []string{ansi.Truncate(m.tileHeading(a, r.w), r.w, "…")}
-		tail := m.tiles[a.ID].Lines
-		if len(tail) > r.h-1 {
-			tail = tail[len(tail)-(r.h-1):]
+		sh = max(4, sh)
+		if y+sh > body {
+			sh = body - y
 		}
-		for k := 0; k < r.h-1; k++ {
-			l := ""
-			if k < len(tail) {
-				l = " " + tail[k] + "\x1b[0m"
+		if sh < 2 {
+			break
+		}
+		// The section's heading row, then its tiles side by side (at most four per row).
+		heading := headerSt.Render(" "+sc.kind) + dim.Render(fmt.Sprintf("  %d", len(sc.wins)))
+		rows[y] = append(rows[y], seg{0, heading + dim.Render(strings.Repeat("─", max(0, w-ansi.StringWidth(heading)-1)))})
+		perRow := min(4, len(sc.wins))
+		tileRows := (len(sc.wins) + perRow - 1) / perRow
+		th := (sh - 1) / tileRows
+		for ti, a := range sc.wins {
+			col, row := ti%perRow, ti/perRow
+			tw := (w - (perRow - 1)) / perRow
+			tx := col * (tw + 1)
+			if col == perRow-1 {
+				tw = w - tx
 			}
-			lines = append(lines, l)
-		}
-		for k, l := range lines {
-			y := r.y + k
-			if y >= body {
-				break
+			ty := y + 1 + row*th
+			if th < 2 || tw < 8 {
+				continue
 			}
-			cut := ansi.Truncate(l, r.w, "")
-			rows[y] = append(rows[y], seg{r.x, cut + strings.Repeat(" ", max(0, r.w-ansi.StringWidth(cut)))})
+			lines := []string{ansi.Truncate(m.tileHeading(a, tw), tw, "…")}
+			tail := m.tiles[a.ID].Lines
+			if len(tail) > th-1 {
+				tail = tail[len(tail)-(th-1):]
+			}
+			for k := 0; k < th-1; k++ {
+				l := ""
+				if k < len(tail) {
+					l = " " + tail[k] + "\x1b[0m"
+				}
+				lines = append(lines, l)
+			}
+			for k, l := range lines {
+				if ty+k >= body {
+					break
+				}
+				cut := ansi.Truncate(l, tw, "")
+				rows[ty+k] = append(rows[ty+k], seg{tx, cut + strings.Repeat(" ", max(0, tw-ansi.StringWidth(cut)))})
+			}
+			m.tileSpans = append(m.tileSpans, tileSpan{y0: ty + 2, y1: ty + 1 + th, x0: tx, x1: tx + tw, agent: a})
 		}
-		m.tileSpans = append(m.tileSpans, tileSpan{y0: r.y + 2, y1: r.y + 1 + r.h, x0: r.x, x1: r.x + r.w, agent: a}) // screen rows: header + title
-		_ = canvas
+		y += sh
 	}
-	out := []string{title}
-	for y := 0; y < body; y++ {
-		segs := rows[y]
+	out := []string{ansi.Truncate(m.workspaceTitle(e, wsID), w, "…")}
+	for yy := 0; yy < body; yy++ {
+		segs := rows[yy]
 		sort.Slice(segs, func(i, j int) bool { return segs[i].x < segs[j].x })
 		var b strings.Builder
 		x := 0
@@ -1970,42 +2023,10 @@ func (m *Model) viewBoard(e *env, wsID string, w, h int) string {
 		line := b.String()
 		out = append(out, line+strings.Repeat(" ", max(0, w-ansi.StringWidth(line))))
 	}
-	if more != "" {
-		out = append(out, dim.Render(ansi.Truncate(more, w, "…")))
-	}
 	for len(out) < h {
 		out = append(out, strings.Repeat(" ", w))
 	}
 	return strings.Join(out[:h], "\n")
-}
-
-// rect is a tile's place on the board.
-type rect struct{ x, y, w, h int }
-
-// spiral splits a w×h area into n rectangles fibonacci-style: each takes
-// half of what is left, alternating a vertical cut (left/right) and a
-// horizontal one (top/bottom); the last takes the remainder. One column is
-// left between side-by-side tiles for a divider.
-func spiral(x, y, w, h, n int) []rect {
-	var out []rect
-	vertical := true
-	for i := 0; i < n; i++ {
-		if i == n-1 {
-			out = append(out, rect{x, y, w, h})
-			break
-		}
-		if vertical {
-			w1 := w / 2
-			out = append(out, rect{x, y, w1, h})
-			x, w = x+w1+1, w-w1-1
-		} else {
-			h1 := h / 2
-			out = append(out, rect{x, y, w, h1})
-			y, h = y+h1, h-h1
-		}
-		vertical = !vertical
-	}
-	return out
 }
 
 // tileHeading is a tile's one-line heading: glyph, name, state, and a rule.

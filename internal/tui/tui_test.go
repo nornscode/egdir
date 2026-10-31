@@ -338,12 +338,19 @@ func TestRebuildKeepsTheCursorOnAHeader(t *testing.T) {
 	}
 }
 
-func TestSpiralTilesCoverTheArea(t *testing.T) {
-	rs := spiral(0, 0, 100, 30, 4)
-	if len(rs) != 4 || rs[0] != (rect{0, 0, 50, 30}) || rs[1] != (rect{51, 0, 49, 15}) || rs[2] != (rect{51, 15, 24, 15}) || rs[3] != (rect{76, 15, 24, 15}) {
-		t.Fatalf("%+v", rs)
+func TestBoardKinds(t *testing.T) {
+	cases := map[string]proto.AgentView{
+		"claude":  {Agent: model.Agent{Profile: "claude", Lifecycle: model.LifecycleLive}},
+		"shells":  {Agent: model.Agent{Lifecycle: model.LifecycleShell}},
+		"servers": {Agent: model.Agent{Lifecycle: model.LifecycleLive}, Serving: []int{4000}},
+		"tools":   {Agent: model.Agent{Lifecycle: model.LifecycleLive, Command: "nvim"}},
 	}
-	if one := spiral(0, 0, 100, 30, 1); one[0] != (rect{0, 0, 100, 30}) {
-		t.Fatalf("%+v", one)
+	for want, a := range cases {
+		if got := boardKind(&a); got != want {
+			t.Errorf("%v: %q, want %q", a.Agent, got, want)
+		}
+	}
+	if kindRank("claude") >= kindRank("servers") || kindRank("servers") >= kindRank("shells") || kindRank("aider") != 2 {
+		t.Fatal("kind order")
 	}
 }
