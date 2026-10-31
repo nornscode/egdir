@@ -1,6 +1,6 @@
 # Hosts, workspaces, and the blank screen: the plan
 
-Status: in progress, 2026-10-31; slice A (the rename) is on main. Phase 2 of the work
+Status: in progress, 2026-10-31; slices A (the rename), B (supervisor), and E (hooks and the box) are on main. C and D are being built as eg threads on the Mac, named `hosts-C` and `hosts-D`. Phase 2 of the work
 that began in [threads.md](threads.md). The decisions below were settled
 in a design review the same day; the two that are hard to undo are
 [ADR 0001](adr/0001-workspace-above-thread.md) and
@@ -249,7 +249,30 @@ workspace with its folder.
 
 ### C. CLI
 
-Files: `cmd/eg/main.go` and its test, `AGENTS.md`'s `eg` paragraph.
+Files: `cmd/eg/main.go` and its test, `AGENTS.md`'s `eg` paragraph, and
+the removal of `proto.CreateWorkspaceParams` and the `workspace.create`
+case in `internal/supervisor/server.go` once nothing calls them.
+
+What B landed, to write against (`internal/proto/proto.go`):
+
+```go
+type WorkspaceRef struct { Workspace string `json:"workspace"` } // id or name
+type WorkspaceNewParams struct {
+    Name  string   `json:"name"`
+    Dir   string   `json:"dir,omitempty"`   // default <[paths] work>/<name>
+    Repos []string `json:"repos,omitempty"` // a git URL is cloned as a child named after the repo; a path to an existing checkout is symlinked in
+}
+type ThreadResumeParams struct { ThreadRef }
+```
+
+Methods: `workspace.new` (WorkspaceNewParams, returns model.Workspace),
+`workspace.start`, `workspace.stop`, `workspace.rm` (WorkspaceRef, return
+model.Workspace), `thread.resume` (ThreadResumeParams, returns
+ThreadView). Host workspace ids are `host:<session>`; `main` stays
+`main`. `model.Workspace.Kind` is `host` or `managed` and `Running` says
+whether its session exists. `workspace.create` now answers bad_request;
+`eg new` must move to `workspace.new`. On a host workspace `-r` fills
+`Projects` (`Components` narrows the same set).
 
 - `eg workspace new NAME [--dir DIR] [URL|PATH...]`, `eg workspace ls`,
   `start`, `stop`, `rm`. `eg new` becomes an alias of `workspace new`.
@@ -263,9 +286,16 @@ in F still pass.
 
 ### D. The screen
 
-Files: `internal/tui/tui.go`, `view.go`, `actions.go`, `tui_test.go`,
-`docs/eg.md` ("The prompt, threads, and the conversation" and the key
-table).
+Files: `internal/tui/tui.go`, `view.go`, `actions.go`, `open.go`,
+`tui_test.go`, `docs/eg.md` ("The prompt, threads, and the conversation"
+and the key table).
+
+What B landed, to write against: the types and methods listed under C.
+In the TUI, `tui.go` ranks workspace kinds as `main`, `session`,
+`managed` and `workspaceKind` names those kinds; they are now `host` and
+`managed`, with `ID == "main"` for the box's main and `Running` for a
+stopped row. The `C` key's `promptNew` calls `workspace.create`, which
+now fails; it becomes `workspace.new`.
 
 - Empty state as decided: prompt and a footer of `?` and `q`, and the
   footer stays those two keys (plus a flash) once rows exist.
