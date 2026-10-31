@@ -202,8 +202,9 @@ func TestLifecycleEndToEnd(t *testing.T) {
 	if perr != nil {
 		t.Fatal(perr)
 	}
-	if reopened.Profile != "shell" || reopened.ID != scratch.ID {
-		t.Fatalf("reopened as %q (id %s vs %s)", reopened.Profile, reopened.ID, scratch.ID)
+	// A shell window reopens as a shell: no agent profile, no command of its own.
+	if reopened.Profile != "" || reopened.Command != "" || reopened.ID != scratch.ID {
+		t.Fatalf("reopened as %q running %q (id %s vs %s)", reopened.Profile, reopened.Command, reopened.ID, scratch.ID)
 	}
 	if perr := svc2.Forget(ctx, id); perr == nil || perr.Code != proto.ErrUnavailable {
 		t.Fatalf("forgetting a live agent must be refused: %v", perr)
