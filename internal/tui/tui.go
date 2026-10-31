@@ -162,6 +162,7 @@ type Model struct {
 	tileSpans  []tileSpan                    // where each tile was drawn, for clicks
 	tabSpans   []tabSpan                     // where each board tab was drawn
 	boardTab   map[string]string             // "workspace/panel" -> window id shown in that panel
+	boardCur   [2]int                        // screen column and row of the cursor in the board's typed-into window; -1 when unknown
 	boardFocus string                        // the board panel keys act on: agents, shells, servers
 	watching   string                        // agent id the supervisor streams frames for on this connection
 	listW      int                           // width of the list column at last render
@@ -1745,7 +1746,13 @@ func (m *Model) View() tea.View {
 	}
 	content := lipgloss.JoinVertical(lipgloss.Left, m.viewHeader(), body, m.viewFooter())
 	v.SetContent(content)
-	if m.mode == modeInteract && m.screenFor != "" && m.screen.Height > 0 {
+	onBoard := m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].wsID != ""
+	switch {
+	case m.mode == modeInteract && onBoard:
+		if x, y := m.boardCur[0], m.boardCur[1]; x >= 0 && x < m.width && y > 0 && y < m.height-1 {
+			v.Cursor = tea.NewCursor(x, y)
+		}
+	case m.mode == modeInteract && m.selected() != nil && m.screenFor == m.selected().ID && m.screen.Height > 0:
 		// The agent's own cursor, placed where tmux says it is, inside the panel.
 		x, y := m.listW+1+m.screen.CursorX, m.paneTop+m.screen.CursorY-m.paneSkip
 		if x < m.width && y >= m.paneTop && y < m.height-1 {
@@ -2141,6 +2148,7 @@ func (m *Model) boardPanels(e *env, wsID string) []boardPanelView {
 // Click a tab to show that window, click the window to type into it.
 func (m *Model) viewBoard(e *env, wsID string, w, h int) string {
 	m.tileSpans, m.tabSpans = nil, nil
+	m.boardCur = [2]int{-1, -1}
 	panels := m.boardPanels(e, wsID)
 	if len(panels) == 0 {
 		return m.viewWorkspace(e, wsID, w, h)
@@ -2225,9 +2233,17 @@ func (m *Model) viewBoard(e *env, wsID string, w, h int) string {
 		hb.WriteString(dim.Render(strings.Repeat("─", max(0, leftW-x))))
 		left = append(left, pad(hb.String(), leftW))
 		// The window itself: the bottom of its pane, as many rows as the panel has.
-		tail := m.tiles[p.sel.ID].Lines
+		frame := m.tiles[p.sel.ID]
+		tail := frame.Lines
 		if len(tail) > ph-1 {
 			tail = tail[len(tail)-(ph-1):]
+		}
+		if focused && typing && frame.Height > 0 {
+			// Where the pane's cursor lands on screen: its row in the frame, less the rows cut from the top.
+			row := frame.CursorY - (len(frame.Lines) - len(tail))
+			if row >= 0 && row < len(tail) {
+				m.boardCur = [2]int{m.listW + 1 + 1 + frame.CursorX, y + 3 + row}
+			}
 		}
 		for k := 0; k < ph-1; k++ {
 			l := ""

@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"fmt"
 	"hash/fnv"
 	"strings"
 	"time"
@@ -205,21 +206,30 @@ func (s *Service) watchWorkspace(ctx context.Context, p proto.WatchParams, push 
 		for ctx.Err() == nil {
 			s.mu.Lock()
 			var ids, targets []string
+			cursorFor := ""
 			for _, a := range s.agents {
 				if a.WorkspaceID == wsID && a.PaneID != "" && a.Lifecycle != model.LifecycleGone && a.Lifecycle != model.LifecycleUnknown {
 					ids = append(ids, a.ID)
 					targets = append(targets, a.PaneID)
+					if a.ID == p.Agent {
+						cursorFor = a.PaneID // the window being typed into: its cursor travels with the frame
+					}
 				}
 			}
 			s.mu.Unlock()
-			if caps, err := server.CapturePanes(ctx, targets, rows); err == nil {
+			if caps, err := server.CapturePanes(ctx, targets, rows, cursorFor); err == nil {
 				for i, id := range ids {
-					lines := caps[targets[i]]
+					c := caps[targets[i]]
 					h := fnv.New64a()
-					h.Write([]byte(strings.Join(lines, "\n")))
+					h.Write([]byte(strings.Join(c.Lines, "\n")))
+					fmt.Fprintf(h, "|%d,%d,%v", c.CursorX, c.CursorY, c.HasCursor)
 					if sum := h.Sum64(); sum != last[id] {
 						last[id] = sum
-						if !push(proto.ScreenResult{Agent: id, Lines: lines}) {
+						fr := proto.ScreenResult{Agent: id, Lines: c.Lines}
+						if c.HasCursor {
+							fr.CursorX, fr.CursorY, fr.Height = c.CursorX, c.CursorY, len(c.Lines)
+						}
+						if !push(fr) {
 							return
 						}
 					}

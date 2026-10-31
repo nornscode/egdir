@@ -702,9 +702,18 @@ func (k *KeySink) Close() {
 	}
 }
 
-// CapturePanes snapshots the bottom rows of several panes in one process:
-// one tmux (or one docker exec) per tick for a whole workspace's board.
-func (s Server) CapturePanes(ctx context.Context, targets []string, rows int) (map[string][]string, error) {
+// Capture is one pane's tail from CapturePanes. When the cursor was asked
+// for, CursorY indexes Lines (the row the cursor is on) and HasCursor is set.
+type Capture struct {
+	Lines            []string
+	CursorX, CursorY int
+	HasCursor        bool
+}
+
+// CapturePanes reads the bottom rows of several panes in one tmux round trip
+// (one process, one docker exec for a container). cursorFor names the pane
+// whose cursor position to report too, or is empty.
+func (s Server) CapturePanes(ctx context.Context, targets []string, rows int, cursorFor string) (map[string]Capture, error) {
 	if len(targets) == 0 {
 		return nil, nil
 	}
@@ -714,6 +723,9 @@ func (s Server) CapturePanes(ctx context.Context, targets []string, rows int) (m
 	}
 	var b strings.Builder
 	for _, t := range targets {
+		if t == cursorFor {
+			fmt.Fprintf(&b, "%s display-message -p -t %s '#{cursor_x} #{cursor_y} #{pane_height}' 2>/dev/null; printf '\\037\\n'; ", tmuxCmd, Quote([]string{t}))
+		}
 		fmt.Fprintf(&b, "%s capture-pane -e -p -S -%d -t %s 2>/dev/null; printf '\\036\\n'; ", tmuxCmd, rows, Quote([]string{t}))
 	}
 	argv := append([]string{}, s.Prefix...)
@@ -727,20 +739,40 @@ func (s Server) CapturePanes(ctx context.Context, targets []string, rows int) (m
 		return nil, err
 	}
 	parts := strings.Split(string(out), "\036\n")
-	result := map[string][]string{}
+	result := map[string]Capture{}
 	for i, t := range targets {
 		if i >= len(parts) {
 			break
 		}
-		lines := strings.Split(strings.TrimRight(parts[i], "\n"), "\n")
+		part := parts[i]
+		c := Capture{}
+		cursorIdx := -1
+		if t == cursorFor {
+			if head, rest, ok := strings.Cut(part, "\037\n"); ok {
+				part = rest
+				var cx, cy, height int
+				if n, _ := fmt.Sscanf(strings.TrimSpace(head), "%d %d %d", &cx, &cy, &height); n == 3 && height > 0 {
+					// The capture ends at the pane's bottom row, so the cursor's row counts back from the end.
+					all := strings.Split(strings.TrimRight(part, "\n"), "\n")
+					cursorIdx = len(all) - height + cy
+					c.CursorX = cx
+				}
+			}
+		}
+		lines := strings.Split(strings.TrimRight(part, "\n"), "\n")
 		// Keep the last non-empty rows: a pane's tail is where its prompt and log are.
-		for len(lines) > 0 && strings.TrimSpace(stripSGRLocal(lines[len(lines)-1])) == "" {
+		for len(lines) > 0 && len(lines) > cursorIdx+1 && strings.TrimSpace(stripSGRLocal(lines[len(lines)-1])) == "" {
 			lines = lines[:len(lines)-1]
 		}
 		if len(lines) > rows {
+			cursorIdx -= len(lines) - rows
 			lines = lines[len(lines)-rows:]
 		}
-		result[t] = lines
+		c.Lines = lines
+		if cursorIdx >= 0 && cursorIdx < len(lines) {
+			c.CursorY, c.HasCursor = cursorIdx, true
+		}
+		result[t] = c
 	}
 	return result, nil
 }
