@@ -311,15 +311,15 @@ func (s Server) StyleViewer(ctx context.Context, session, returnKey string) erro
 		back = "eg back returns"
 	}
 	cmds := [][]string{
-		{"set-option", "-t", "=" + session, "status", "on"},
-		{"set-option", "-t", "=" + session, "status-position", "bottom"},
-		{"set-option", "-t", "=" + session, "status-style", "bg=colour3,fg=colour0"},
-		{"set-option", "-t", "=" + session, "status-left-length", "60"},
-		{"set-option", "-t", "=" + session, "status-left", " eg → #{window_name} "},
-		{"set-option", "-t", "=" + session, "status-right-length", "40"},
-		{"set-option", "-t", "=" + session, "status-right", " " + back + " "},
-		{"set-option", "-t", "=" + session, "window-status-format", ""},
-		{"set-option", "-t", "=" + session, "window-status-current-format", ""},
+		{"set-option", "-t", "=" + session + ":", "status", "on"},
+		{"set-option", "-t", "=" + session + ":", "status-position", "bottom"},
+		{"set-option", "-t", "=" + session + ":", "status-style", "bg=colour3,fg=colour0"},
+		{"set-option", "-t", "=" + session + ":", "status-left-length", "60"},
+		{"set-option", "-t", "=" + session + ":", "status-left", " eg → #{window_name} "},
+		{"set-option", "-t", "=" + session + ":", "status-right-length", "40"},
+		{"set-option", "-t", "=" + session + ":", "status-right", " " + back + " "},
+		{"set-option", "-t", "=" + session + ":", "window-status-format", ""},
+		{"set-option", "-t", "=" + session + ":", "window-status-current-format", ""},
 	}
 	for _, c := range cmds {
 		if _, err := s.run(ctx, c...); err != nil {
