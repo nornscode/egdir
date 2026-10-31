@@ -112,7 +112,7 @@ func (d *Duration) UnmarshalText(b []byte) error {
 var Actions = []string{
 	"nav.down", "nav.up", "nav.top", "nav.bottom", "nav.page_down", "nav.page_up",
 	"agent.enter", "agent.focus", "agent.last", "agent.next_attention", "agent.interrupt", "agent.ack",
-	"agent.launch", "agent.resume", "workspace.create", "thread.close",
+	"agent.launch", "agent.resume", "workspace.new", "workspace.start", "workspace.stop", "workspace.rm", "thread.resume", "thread.close",
 	"window.close", "window.shell", "window.rename", "window.move_up", "window.move_down",
 	"prompt.focus", "panel.focus", "list.focus",
 	"view.filter", "view.attention", "view.gone", "view.refresh", "view.list_narrower", "view.list_wider",
@@ -125,7 +125,7 @@ func DefaultKeys() map[string][]string {
 		"nav.page_down": {"ctrl+d", "pgdown"}, "nav.page_up": {"ctrl+u", "pgup"},
 		"agent.enter": {"enter"}, "agent.focus": {"f"}, "agent.last": {"'"}, "agent.next_attention": {"n"},
 		"agent.interrupt": {"x"}, "agent.ack": {"a"},
-		"agent.launch": {"c"}, "agent.resume": {"R"}, "workspace.create": {"C"},
+		"agent.launch": {"c"}, "agent.resume": {"R"}, "workspace.new": {"C"},
 		"window.close": {"D"}, "window.shell": {"s"}, "window.rename": {"e"}, "window.move_up": {"["}, "window.move_down": {"]"},
 		"prompt.focus": {"i", "m"}, "panel.focus": {"l", "right"}, "list.focus": {"h", "left"},
 		"view.filter": {"/"}, "view.attention": {"A"}, "view.gone": {"."}, "view.refresh": {"r"},
@@ -226,10 +226,12 @@ func legacy(cfg *Config, f Config, meta toml.MetaData) []string {
 			warns = append(warns, `[remote] host is now [hosts.box] ssh = "..."; rename it in `+Path())
 		}
 	}
-	if keys, ok := f.Keys["env.toggle"]; ok {
-		cfg.Keys["host.toggle"] = keys
-		delete(cfg.Keys, "env.toggle")
-		warns = append(warns, "[keys] env.toggle is now host.toggle")
+	for old, now := range map[string]string{"env.toggle": "host.toggle", "workspace.create": "workspace.new"} {
+		if keys, ok := f.Keys[old]; ok {
+			cfg.Keys[now] = keys
+			delete(cfg.Keys, old)
+			warns = append(warns, "[keys] "+old+" is now "+now)
+		}
 	}
 	return warns
 }

@@ -45,12 +45,15 @@ func (s *Service) NewWorkspace(ctx context.Context, p proto.WorkspaceNewParams) 
 	if strings.HasPrefix(p.Name, "eg-") {
 		return model.Workspace{}, &proto.Error{Code: proto.ErrBadRequest, Message: "names starting with eg- are eg's own sessions"}
 	}
-	dir := p.Dir
+	dir := expandHome(p.Dir)
 	if dir == "" {
 		dir = filepath.Join(s.cfg.Paths.Work, p.Name)
 	}
 	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs
+	}
+	for i, r := range p.Repos {
+		p.Repos[i] = expandHome(r)
 	}
 	s.mu.Lock()
 	for _, w := range s.workspaces {
@@ -318,4 +321,18 @@ func (s *Service) reconcileLocal(ctx context.Context) {
 		s.reconcileThreads(ctx, w)
 		s.reconcileWorkspace(ctx, w, s.local)
 	}
+}
+
+// expandHome makes "~" and "~/x" absolute for this daemon's user, so a path
+// typed on a laptop means the same folder on the box. Anything else is
+// returned as it came.
+func expandHome(p string) string {
+	if p != "~" && !strings.HasPrefix(p, "~/") {
+		return p
+	}
+	home, err := userHome()
+	if err != nil {
+		return p
+	}
+	return filepath.Join(home, p[1:])
 }

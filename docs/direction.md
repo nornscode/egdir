@@ -312,11 +312,12 @@ screen are the second; owned services and cloned databases the third.
 
 0. Done, 2026-10-31: threads open, close, and reconcile; the board groups
    by thread; the panel is the conversation from the transcript; the
-   pane mirror is gone. See threads.md. Next, and planned in
+   pane mirror is gone. See threads.md. Also done the same day, per
    [hosts-and-workspaces.md](hosts-and-workspaces.md): hosts, workspaces
    as folders with a session, the blank screen with `?` and `q`, and a
-   prompt that makes a workspace from a path or URL. Owned services and
-   cloned databases follow that.
+   prompt that makes a workspace from a path or URL. Owned services,
+   cloned databases, and moving the box's `main` into per-stack
+   workspaces are phase 3.
 1. Install egdir on the workspace box, so `fulla-host` runs there.
 2. Done. Window state from hooks shows in `egdir status`, in `windows`,
    and on the picker rows, and `claude NAME` installs the same hook

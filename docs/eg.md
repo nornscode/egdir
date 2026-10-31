@@ -8,8 +8,9 @@ session, and every agent keeps running where tmux put it.
 
 ## What it does
 
-- Lists every agent on the box: each window of tmux session `main` and each
-  window inside every managed workspace container.
+- Lists every workspace on every host, the threads in each, and the
+  windows under them: tmux sessions on a host, and the sessions inside
+  managed workspace containers.
 - Shows each agent's state from its own hooks (working, waiting, idle, done)
   and its process health from tmux (live, exited, gone), kept separate.
 - Keeps an attention queue: agents that asked something, failed, or finished
@@ -86,10 +87,13 @@ cloud, only its `ssh` changes. Workspace ports still come back with
 A host is a machine: this one, a box, a cloud box. Each has its own
 supervisor and its own row at the top of its group, folded or unfolded
 with Tab or `z`; a digit shows that host alone and the same digit again
-shows all. On a host, every tmux session is listed: the configured
-`main_session` is where projects live and launches go, and each other
-session is a workspace of its own, read and typed into the same way.
-Selecting the host's row shows how it is reached and what it holds.
+shows all. On a host, every tmux session is a workspace: a folder of
+repositories side by side with a `threads/` directory next to them, and a
+session of the folder's name. New ones go under `[paths] work`
+(`~/work`). The box's configured `session` keeps the id `main` at
+`~/projects`, one window per repository, as it always was; a laptop
+leaves `session` out. Selecting the host's row shows how it is reached
+and what it holds.
 Configure hosts as `[hosts.NAME]` tables (`examples/eg.toml`): `ssh` is
 how a box is reached and is left out for this machine. Without the table
 there is one host, this machine, `local`. `n` jumps to the next window
@@ -100,7 +104,11 @@ Upgrading from before 2026-10-31: `[environments.NAME]` is now
 `[hosts.box] ssh =`; `$EG_ENV` is `$EG_HOST`; `[keys] env.toggle` is
 `host.toggle`. The old spellings still load, each with one line on
 stderr saying what to rename. The CLI now defaults to this machine where
-it used to default to the box.
+it used to default to the box. `eg new` makes a workspace, not a
+repository window under `main`; `eg thread new -p` is `-r`. For a blank
+start on a laptop, drop `session` from its `[hosts.local]` and kill the
+old `main` session on `tmux -L eg`; the threads under `~/threads` keep
+working, and new ones go under their workspace's folder.
 
 ## The prompt, threads, and the conversation
 

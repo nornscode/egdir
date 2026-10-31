@@ -109,12 +109,16 @@ session = "main"
 host = "me@box"
 [keys]
 "env.toggle" = ["f"]
+"workspace.create" = ["W"]
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Warnings) != 2 || !strings.Contains(cfg.Warnings[0], "[hosts.NAME]") || !strings.Contains(cfg.Warnings[1], "host.toggle") {
+	if len(cfg.Warnings) != 3 || !strings.Contains(cfg.Warnings[0], "[hosts.NAME]") || !strings.Contains(strings.Join(cfg.Warnings, " "), "host.toggle") {
 		t.Fatalf("%q", cfg.Warnings)
+	}
+	if k := cfg.Keys["workspace.new"]; len(k) != 1 || k[0] != "W" {
+		t.Fatalf("workspace.create should rebind workspace.new: %v", k)
 	}
 	hosts := cfg.HostList()
 	if len(hosts) != 2 || hosts[0].Name != "local" || hosts[0].Session != "main" || hosts[1].SSH != "me@box" {

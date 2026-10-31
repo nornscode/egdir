@@ -1,6 +1,10 @@
 # Hosts, workspaces, and the blank screen: the plan
 
-Status: in progress, 2026-10-31; slices A (the rename), B (supervisor), and E (hooks and the box) are on main. C and D are being built as eg threads on the Mac, named `hosts-C` and `hosts-D`. Phase 2 of the work
+Status: done, 2026-10-31. All six slices are on main. A, B, and E were
+built by sub-agents in worktrees; C and D were built as eg threads on the
+Mac (`hosts-C`, `hosts-D`), the first work done through eg itself. Owned
+services, cloned databases, and moving the box's `main` into per-stack
+workspaces are phase 3. Phase 2 of the work
 that began in [threads.md](threads.md). The decisions below were settled
 in a design review the same day; the two that are hard to undo are
 [ADR 0001](adr/0001-workspace-above-thread.md) and
@@ -349,7 +353,7 @@ notes.
   host and kill the old `main` session on `tmux -L eg` for a blank start;
   existing threads under `~/threads` keep working.
 
-Runs last, after the others merge.
+Done last, after the others merged.
 
 ## Merge order
 

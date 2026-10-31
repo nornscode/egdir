@@ -33,6 +33,10 @@ ordinary Claude, Codex, shells, or editors.
   tmux session, one private database server, a database and window each.
 - A workspace is an independent source snapshot and execution environment
   with a stable ID, host, persistent storage, sessions, and named services.
+  On a plain host it is a folder holding the repositories side by side,
+  with a tmux session of its name; in a container it is the same shape
+  under `/workspace`. Threads live inside it (see threads.md and
+  hosts-and-workspaces.md).
 - A session is an actual terminal process inside a workspace. Panes and
   windows arrange views; they do not own workspace identity.
 - A service has a name, internal endpoint, observed readiness, and access

@@ -290,16 +290,6 @@ type WorkspaceNewParams struct {
 	Repos []string `json:"repos,omitempty"`
 }
 
-// CreateWorkspaceParams was workspace.create, which made a project directory
-// under main and launched an agent there. The method now answers
-// bad_request; the type stays until cmd/eg and the TUI move to workspace.new.
-type CreateWorkspaceParams struct {
-	Name    string `json:"name"`
-	Dir     string `json:"dir,omitempty"`
-	GitURL  string `json:"git_url,omitempty"`
-	Profile string `json:"profile,omitempty"`
-}
-
 // Threads. See docs/threads.md.
 
 type ThreadRef struct {

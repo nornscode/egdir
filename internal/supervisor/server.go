@@ -349,8 +349,6 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 			return nil, perr
 		}
 		return s.Launch(ctx, p)
-	case "workspace.create":
-		return nil, &proto.Error{Code: proto.ErrBadRequest, Message: "workspace.create is now workspace.new: a folder of repositories with a tmux session, and no agent"}
 	case "workspace.new":
 		p, perr := decode[proto.WorkspaceNewParams](req.Params)
 		if perr != nil {

@@ -250,28 +250,15 @@ func (m *Model) actions() []Action {
 	}
 }
 
-// aliases maps action ids a [keys] table may still name to the actions the
-// TUI has now: workspace.create became workspace.new on 2026-10-31.
-var aliases = map[string]string{"workspace.create": "workspace.new"}
-
 // keysFor lists the keys bound to an action, for help and the palette.
 func (m *Model) keysFor(id string) string {
-	ks := append([]string{}, m.cfg.Keys[id]...)
-	for from, to := range aliases {
-		if to == id {
-			ks = append(ks, m.cfg.Keys[from]...)
-		}
-	}
-	return strings.Join(ks, " ")
+	return strings.Join(m.cfg.Keys[id], " ")
 }
 
 // bindings inverts the keymap: key -> action id.
 func bindings(keys map[string][]string) map[string]string {
 	out := map[string]string{}
 	for action, ks := range keys {
-		if to, ok := aliases[action]; ok {
-			action = to
-		}
 		for _, k := range ks {
 			out[k] = action
 		}
