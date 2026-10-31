@@ -1042,8 +1042,15 @@ func (m *Model) rebuild() {
 		}
 		rows = append(rows, m.envRows(e, q)...)
 	}
+	// Keep the cursor on the same thing: the same agent by id, else the same
+	// header, server, or tunnel by key, else the same place. Only the very
+	// first load picks a row by itself.
+	firstLoad := len(m.rows) == 0
+	var key string
+	if m.cursor >= 0 && m.cursor < len(m.rows) {
+		key = rowKey(m.rows[m.cursor])
+	}
 	m.rows = rows
-	// Keep the selection on the same agent; else the nearest selectable row.
 	if m.selectedID != "" {
 		for i, r := range rows {
 			if r.agent != nil && r.agent.ID == m.selectedID {
@@ -1051,15 +1058,48 @@ func (m *Model) rebuild() {
 				return
 			}
 		}
-	} else if i := firstInteresting(rows); i >= 0 {
-		// First load: start on whoever needs you, else on a running agent.
-		m.cursor = i
+	}
+	if key != "" {
+		for i, r := range rows {
+			if rowKey(r) == key {
+				m.cursor = i
+				return
+			}
+		}
+	}
+	if firstLoad {
+		if i := firstInteresting(rows); i >= 0 {
+			m.cursor = i // start on whoever needs you, else on a running agent
+		}
 	}
 	m.cursor = min(m.cursor, len(rows)-1)
 	m.snap(1)
 	if a := m.selected(); a != nil {
 		m.selectedID = a.ID
 	}
+}
+
+// rowKey identifies a row across rebuilds.
+func rowKey(r row) string {
+	name := ""
+	if r.env != nil {
+		name = r.env.Name
+	}
+	switch {
+	case r.agent != nil:
+		return "agent:" + r.agent.ID
+	case r.envHeader:
+		return "env:" + name
+	case r.wsID != "":
+		return "ws:" + name + "/" + r.wsID
+	case r.item != nil && r.item.kind == "server":
+		return fmt.Sprintf("server:%s/%s/%d", name, r.item.ws, r.item.service.Port)
+	case r.item != nil:
+		return fmt.Sprintf("tunnel:%s/%s/%d", name, r.item.ws, r.item.tunnel.PID)
+	case r.note != "":
+		return "note:" + name + "/" + r.note
+	}
+	return ""
 }
 
 // envRows lists one environment's workspaces, windows, servers, and tunnels.

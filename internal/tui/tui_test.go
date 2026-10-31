@@ -148,7 +148,7 @@ func TestSelectionSurvivesEvents(t *testing.T) {
 		t.Fatalf("event not applied in place: %+v seq %d", m.selected(), m.envs[0].state.Seq)
 	}
 	m.applyEvent(m.envs[0], proto.Event{Seq: 11, Type: "agent.removed", Agent: &proto.AgentView{Agent: model.Agent{ID: "a2"}}})
-	if m.selected() == nil || m.selected().ID == "a2" {
+	if a := m.selected(); a != nil && a.ID == "a2" {
 		t.Fatal("removed agent still selected")
 	}
 	_ = time.Now
@@ -321,5 +321,19 @@ func TestNextAttentionUnfoldsAndFindsTheRealRow(t *testing.T) {
 	press(m, "n") // one agent needs attention: n stays on it rather than cycling to nothing
 	if a := m.selected(); a == nil || a.Name != "norns" {
 		t.Fatalf("second n: %+v", a)
+	}
+}
+
+func TestRebuildKeepsTheCursorOnAHeader(t *testing.T) {
+	m := newModel()
+	press(m, "g")
+	press(m, "g") // the environment header
+	if !m.rows[m.cursor].envHeader {
+		t.Fatal("expected the env header")
+	}
+	// A background update must not move the cursor off the header.
+	m.applyEvent(m.envs[0], proto.Event{Seq: 12, Type: "agent.changed", Agent: &proto.AgentView{Agent: model.Agent{ID: "a9", WorkspaceID: "main", Name: "zzz", Lifecycle: model.LifecycleLive}, Workspace: "main", Activity: model.ActivityWaiting, Attention: model.AttentionWaiting}})
+	if !m.rows[m.cursor].envHeader {
+		t.Fatalf("cursor jumped to row %d: %+v", m.cursor, m.rows[m.cursor])
 	}
 }
