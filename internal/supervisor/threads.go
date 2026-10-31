@@ -27,11 +27,6 @@ import (
 // beside the component checkouts under /workspace.
 const managedThreadsRoot = "/workspace/threads"
 
-// notImplemented is the answer of a method whose slice has not landed yet.
-func notImplemented(what string) *proto.Error {
-	return &proto.Error{Code: proto.ErrUnavailable, Message: what + " is not implemented yet (docs/threads.md)"}
-}
-
 // component is one checkout a thread takes a worktree of.
 type component struct {
 	name     string
