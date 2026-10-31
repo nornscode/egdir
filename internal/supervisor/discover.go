@@ -22,6 +22,8 @@ import (
 func (s *Service) reconcileLocal(ctx context.Context) {
 	// Its id stays "main" (what the CLI and Fulla address); its name is the session's own.
 	w := &model.Workspace{ID: "main", Name: s.cfg.Tmux.MainSession, Kind: "main", Session: s.cfg.Tmux.MainSession, Location: s.cfg.Paths.Projects}
+	// Threads first, so the windows matched below land in them on the same pass.
+	s.reconcileThreads(ctx, w)
 	s.reconcileWorkspace(ctx, w, s.local)
 	sessions, err := s.local.Sessions(ctx)
 	if err != nil {
@@ -56,10 +58,29 @@ func (s *Service) reconcileLocal(ctx context.Context) {
 // managedRecord is what box/runtime.py writes per workspace. Only these
 // fields are read; *.secret and *.compose.json files are never opened.
 type managedRecord struct {
-	Name      string `json:"name"`
-	ID        string `json:"id"`
-	Container string `json:"container"`
-	State     string `json:"state"`
+	Name      string           `json:"name"`
+	ID        string           `json:"id"`
+	Container string           `json:"container"`
+	State     string           `json:"state"`
+	Manifest  *managedManifest `json:"manifest"` // the recipe as created; absent on records from before manifests
+}
+
+// managedManifest is the part of the recipe threads need: each component's
+// checkout path under /workspace (the component's name when unset).
+type managedManifest struct {
+	Components map[string]struct {
+		Path string `json:"path"`
+	} `json:"components"`
+}
+
+// managedRecordFor is the record of one managed workspace, by id.
+func managedRecordFor(dir, id string) (managedRecord, bool) {
+	for _, r := range readManaged(dir) {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return managedRecord{}, false
 }
 
 func readManaged(dir string) []managedRecord {
@@ -106,6 +127,7 @@ func (s *Service) reconcileManaged(ctx context.Context) {
 			s.mu.Unlock()
 			continue
 		}
+		s.reconcileThreads(ctx, w)
 		s.reconcileWorkspace(ctx, w, s.server(w))
 		s.ensureContainerHook(ctx, w.Container)
 		s.pollContainerHookFiles(ctx, w)
@@ -268,6 +290,9 @@ func (s *Service) reconcileWorkspace(ctx context.Context, w *model.Workspace, se
 			s.save(ctx, a)
 		}
 	}
+	// Membership is the directory: a window opened by hand inside a thread's
+	// directory is the thread's, and one whose thread closed is nobody's.
+	s.assignThreads(ctx, w)
 }
 
 // profileFor guesses the launch profile from the running command.
@@ -332,6 +357,9 @@ type hookFile struct {
 	NotificationType string `json:"notification_type"`
 	State            string `json:"state"`
 	TmuxSocket       string `json:"tmux_socket"`
+	Thread           string `json:"thread"`     // $EGDIR_THREAD of the window, when a thread opened it
+	Tool             string `json:"tool"`       // PermissionRequest: the tool Claude wants to run
+	ToolInput        string `json:"tool_input"` // and its argument, shortened to one line
 }
 
 func (h hookFile) params(workspace string) (proto.ReportParams, bool) {
@@ -339,8 +367,8 @@ func (h hookFile) params(workspace string) (proto.ReportParams, bool) {
 	if err != nil || h.Window == "" || h.Event == "" {
 		return proto.ReportParams{}, false
 	}
-	return proto.ReportParams{Workspace: workspace, Window: h.Window, Event: h.Event, State: h.State, NotificationType: h.NotificationType,
-		SessionID: h.SessionID, Message: h.Message, Cwd: h.Cwd, At: at, TmuxSocket: h.TmuxSocket}, true
+	return proto.ReportParams{Workspace: workspace, Window: h.Window, Thread: h.Thread, Event: h.Event, State: h.State, NotificationType: h.NotificationType,
+		SessionID: h.SessionID, Message: h.Message, Tool: h.Tool, ToolInput: h.ToolInput, Cwd: h.Cwd, At: at, TmuxSocket: h.TmuxSocket}, true
 }
 
 // pollHookFiles re-reads every events/<window>.json. Re-reporting the same

@@ -144,6 +144,10 @@ func (s *Service) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	ths, err := s.store.Threads(ctx)
+	if err != nil {
+		return err
+	}
 	s.mu.Lock()
 	for i := range ws {
 		w := ws[i]
@@ -153,8 +157,12 @@ func (s *Service) Start(ctx context.Context) error {
 		a := ags[i]
 		s.agents[a.ID] = &a
 	}
+	for i := range ths {
+		t := ths[i]
+		s.threads[t.ID] = &t
+	}
 	s.mu.Unlock()
-	s.log.Printf("loaded %d workspaces, %d agents; reconciling", len(ws), len(ags))
+	s.log.Printf("loaded %d workspaces, %d agents, %d threads; reconciling", len(ws), len(ags), len(ths))
 	s.Reconcile(ctx)
 	s.pollHookFiles(ctx)
 	go s.loop(ctx)
@@ -260,6 +268,7 @@ func (s *Service) view(a *model.Agent) proto.AgentView {
 			v.Activity, v.Inferred = model.ActivityUnknown, true
 		}
 	}
+	v.Ask = askOf(*a, v.Activity)
 	pid := s.panePIDs[a.ID]
 	if w := s.workspaces[a.WorkspaceID]; w != nil && pid > 0 && a.Lifecycle == model.LifecycleLive {
 		if w.Kind == "main" {

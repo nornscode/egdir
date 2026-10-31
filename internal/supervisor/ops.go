@@ -68,9 +68,19 @@ func (s *Service) Report(ctx context.Context, p proto.ReportParams) *proto.Error
 	if err != nil {
 		return &proto.Error{Code: proto.ErrInternal, Message: err.Error()}
 	}
-	changed := a.Apply(model.Observation{Activity: activity, Source: model.SourceHook, At: p.At, Event: p.Event, Message: p.Message})
+	o := model.Observation{Activity: activity, Source: model.SourceHook, At: p.At, Event: p.Event, Message: p.Message, Tool: p.Tool, ToolInput: p.ToolInput}
+	if o.Tool == "" && activity == model.ActivityWaiting && a.Observation.Activity == model.ActivityWaiting {
+		// PermissionRequest names the tool; the Notification for the same prompt does
+		// not. While the agent keeps waiting, the ask keeps its tool.
+		o.Tool, o.ToolInput = a.Observation.Tool, a.Observation.ToolInput
+	}
+	changed := a.Apply(o)
 	if p.SessionID != "" && a.ExternalSession != p.SessionID {
 		a.ExternalSession, changed = p.SessionID, true
+	}
+	if _, known := s.threads[p.Thread]; known && a.ThreadID == "" {
+		// The window's own word, until discovery reads its directory.
+		a.ThreadID, changed = p.Thread, true
 	}
 	if changed {
 		s.save(ctx, a)
@@ -491,6 +501,12 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 	for k, v := range p.Env {
 		env[k] = v
 	}
+	if _, set := env["EGDIR_THREAD"]; !set {
+		// A window opened inside a thread's directory is the thread's; its hook says so too.
+		if t := s.threadOfDir(w.ID, dir); t != nil {
+			env["EGDIR_THREAD"] = t.ID
+		}
+	}
 	command := ""
 	switch {
 	case profile.Shell && len(argv) > 0:
@@ -561,6 +577,7 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 		s.agents[a.ID] = a
 	}
 	a.Profile, a.WindowID, a.Dir, a.Lifecycle, a.Dead = profileName, windowID, dir, model.LifecycleLive, false
+	a.ThreadID = env["EGDIR_THREAD"]
 	if freshPane {
 		a.PaneID, a.ServerID = newPane, newServer
 	}
