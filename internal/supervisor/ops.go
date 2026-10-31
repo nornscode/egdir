@@ -544,6 +544,9 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 		s.agents[a.ID] = a
 	}
 	a.Profile, a.WindowID, a.Dir, a.Lifecycle, a.Dead = profileName, windowID, dir, model.LifecycleLive, false
+	if len(profile.Command) == 0 {
+		a.Profile = "" // a shell is not an agent; Profile names the agent program
+	}
 	a.Command = ""
 	if len(argv) > 0 {
 		a.Command = filepath.Base(argv[0])

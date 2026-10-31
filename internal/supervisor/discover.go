@@ -253,6 +253,10 @@ func (s *Service) reconcileWorkspace(ctx context.Context, w *model.Workspace, se
 		if a.Profile == "" && lifecycle == model.LifecycleLive {
 			a.Profile = s.profileForPane(p.Command, p.TTY)
 		}
+		if pr, ok := s.cfg.Profiles[a.Profile]; ok && len(pr.Command) == 0 {
+			a.Profile = "" // recorded before shells stopped counting as a profile
+			changed = true
+		}
 		if changed {
 			s.save(ctx, a)
 		}

@@ -1649,7 +1649,7 @@ func (m *Model) counts() (windows, agents int) {
 }
 
 func isAgent(a proto.AgentView) bool {
-	return a.Profile != "" || a.Observation.Source == model.SourceHook
+	return (a.Profile != "" && a.Profile != "shell") || a.Observation.Source == model.SourceHook
 }
 
 // nextAttention moves to the next agent that needs a person, in list order
@@ -2075,7 +2075,7 @@ func (m *Model) viewItem(it *item, w, h int) string {
 // as editors.
 func boardPanel(a *proto.AgentView) string {
 	switch {
-	case a.Profile != "":
+	case a.Profile != "" && a.Profile != "shell":
 		return "agents"
 	case a.Lifecycle == model.LifecycleShell:
 		return "shells"
