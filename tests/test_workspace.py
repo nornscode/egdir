@@ -65,6 +65,38 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(index, (self.src / ".git/index").read_bytes())
         self.assertEqual((self.src / "edited").read_text(), "unstaged\n")
 
+    def test_export_thread_carries_the_branch_and_its_patch(self):
+        # A thread is a branch with a worktree beside the checkout; its patch is the branch against main.
+        w.git(self.src, "branch", "-M", "main")
+        worktree = self.base / "threads" / "fix-login" / "source"
+        worktree.parent.mkdir(parents=True)
+        w.git(self.src, "worktree", "add", "-q", "-b", "fix-login", str(worktree))
+        (worktree / "edited").write_text("on the thread\n")
+        (worktree / "thread-only").write_text("new on the thread\n")
+        w.git(worktree, "add", ".")
+        w.git(worktree, "commit", "-qm", "Thread change")
+        # main moves on too; the patch is against the merge base, not main's tip.
+        (self.src / "deleted").write_text("changed on main\n")
+        w.git(self.src, "commit", "-qam", "Main change")
+        (self.src / "edited").write_text("dirty\n")
+        exported = self.base / "export"
+        result = w.capture(self.src, exported, export=True, thread="fix-login")
+        self.assertEqual(result["thread"]["base"], "main")
+        self.assertEqual(result["thread"]["head"], w.git(self.src, "rev-parse", "fix-login").strip().decode())
+        patch_bytes = (exported / ".git/egdir-thread.patch").read_bytes()
+        self.assertIn(b"+on the thread", patch_bytes)
+        self.assertIn(b"thread-only", patch_bytes)
+        self.assertNotIn(b"changed on main", patch_bytes)
+        self.assertFalse((exported / ".git/egdir-changes.patch").exists())
+        self.assertEqual(w.git(exported, "rev-parse", "fix-login").strip().decode(), result["thread"]["head"])
+        self.assertEqual(w.git(exported, "remote"), b"")
+        self.assertEqual((exported / "edited").read_text(), "dirty\n")
+        with self.assertRaisesRegex(ValueError, "no branch nope"):
+            w.capture(self.src, self.base / "other", export=True, thread="nope")
+        with self.assertRaisesRegex(ValueError, "not an Egdir snapshot"):
+            w.capture(self.src, self.base / "other", export=True)
+        self.assertFalse((self.base / "other").exists())
+
     def test_refuses_ignored_and_escaping_paths(self):
         (self.src / "secret").write_text("private")
         (self.src / "escape").symlink_to("../outside")

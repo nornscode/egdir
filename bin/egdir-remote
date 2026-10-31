@@ -55,6 +55,7 @@ for command in ("create", "inspect", "attach", "start", "stop", "destroy", "port
         p.add_argument("--component")
         p.add_argument("--to", required=True)
         p.add_argument("--include", action="append", default=[])
+        p.add_argument("--thread", help="also export this thread's branch as .git/egdir-thread.patch")
     if command == "upload":
         p.add_argument("files", nargs="+", help="copied into ~/inbox inside the workspace")
     if command in ("tail", "send"):
@@ -218,6 +219,8 @@ def body():
             remote_command += ["--component", args.component]
         for include in args.include:
             remote_command += ["--include", include]
+        if args.thread:
+            remote_command += ["--thread", args.thread]
         try:
             remote(remote_command)
             destination.parent.mkdir(parents=True, exist_ok=True)

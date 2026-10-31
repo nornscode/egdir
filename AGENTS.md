@@ -7,12 +7,15 @@ egdir is one Linux box that hosts coding agents. It is tmux plus conventions. If
 - tmux session `main`. One window per project, named after its directory under `~/projects`. Pane 0 of each window runs Claude Code (or whatever agent owns that project).
 - `~/projects/<name>` is the project checkout. `~/.egdir` is a checkout of nornscode/egdir, the box's own configuration. `~/.config/egdir/env` holds secrets; read it only when you need a value, never print it.
 - Claude Code transcripts live in `~/.claude/projects/`. A session is resumable by uuid from any window in that project.
+- A thread is a branch with a worktree per component under `~/threads/<name>` (or `threads/` beside the checkouts inside a workspace); a window is in the thread whose directory holds its cwd, and `egdir threads` lists them.
 
 ## The CLI
 
 ```
-egdir status                       windows: name, state, dir, idle time, bell, last hook event
+egdir status                       windows: name, state, thread, dir, idle time, bell, last hook event
                                    state: working, waiting (asked something), idle, done; shell when no agent runs
+                                   thread: the one whose directory holds the window's cwd, or -
+egdir threads                      threads: name, workspace, branch, open or closed, dir
 egdir tail <window> [lines]        what a window shows now
 egdir send <window> <text...>      type into a window and press Enter
                                    <window> may be <workspace>:<window> inside a managed workspace
@@ -22,8 +25,9 @@ egdir resume <name> [uuid]         open <name>'s window running claude --continu
 egdir sessions <name>              Claude session uuids for a project, newest first
 egdir workspace capture --from PATH --to PATH [--include FILE]
                                    copy dirty source into a new local Git checkout
-egdir workspace export --from PATH --to PATH [--include FILE]
-                                   export a captured checkout and changes since capture
+egdir workspace export --from PATH --to PATH [--include FILE] [--thread NAME]
+                                   export a captured checkout and changes since capture;
+                                   --thread adds the thread's branch and its patch against main
 egdir workspace <command> ...      the managed-workspace runtime: list, create, start, stop,
                                    claude, windows, tail, send, logs, destroy (workspace --help)
 egdir apply                        pull ~/.egdir and re-run its installer (idempotent, never kills tmux)

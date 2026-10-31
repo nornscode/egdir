@@ -76,7 +76,27 @@ def inventory(root, includes):
     return {"head": head, "index": hashlib.sha256(entries).hexdigest(), "files": files}
 
 
-def capture(source, destination, includes=(), export=False):
+def thread_patch(checkout, thread):
+    """A thread's branch against the branch it grew from, as a patch, read from the clone's
+    remote-tracking refs before the remote goes. The thread record does not keep the base
+    branch yet, so it is main, else master. Returns the thread's metadata and the patch."""
+    heads = {line.strip() for line in
+             git(checkout, "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin").decode().splitlines()}
+    if "origin/" + thread not in heads:
+        raise ValueError(f"source has no branch {thread}")
+    base = next((b for b in ("main", "master") if "origin/" + b in heads and b != thread), None)
+    if base is None:
+        raise ValueError(f"no main or master branch to diff {thread} against")
+    merge_base = git(checkout, "merge-base", "origin/" + base, "origin/" + thread).strip().decode()
+    head = git(checkout, "rev-parse", "origin/" + thread).strip().decode()
+    patch = git(checkout, "diff", "--binary", "--no-ext-diff", "--no-textconv", merge_base, head, "--")
+    return {"name": thread, "branch": thread, "base": base, "merge_base": merge_base, "head": head}, patch
+
+
+def capture(source, destination, includes=(), export=False, thread=None):
+    """Copy a checkout's dirty source into a new Git checkout at destination. With export, also
+    write the changes since capture as a patch; with thread, the thread's branch is carried over
+    and its diff against the base branch written too, snapshot or not."""
     source = Path(source).resolve()
     root = Path(os.fsdecode(git(source, "rev-parse", "--show-toplevel")).strip()).resolve()
     destination = Path(destination).absolute()
@@ -88,12 +108,14 @@ def capture(source, destination, includes=(), export=False):
     previous = None
     if export:
         metadata_path = Path(os.fsdecode(git(root, "rev-parse", "--absolute-git-dir")).strip()) / "egdir.json"
-        if not metadata_path.exists():
+        if metadata_path.exists():
+            previous = json.loads(metadata_path.read_text())
+            if previous.get("version") != 1:
+                raise ValueError("unsupported snapshot version")
+            git(root, "cat-file", "-e", previous["baseline"] + "^{commit}")
+        elif not thread:
+            # A thread's branch is a change set on its own; anything else needs the capture baseline.
             raise ValueError("source is not an Egdir snapshot")
-        previous = json.loads(metadata_path.read_text())
-        if previous.get("version") != 1:
-            raise ValueError("unsupported snapshot version")
-        git(root, "cat-file", "-e", previous["baseline"] + "^{commit}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".egdir-capture-", dir=destination.parent) as tmp:
         checkout = Path(tmp) / "checkout"
@@ -130,8 +152,13 @@ def capture(source, destination, includes=(), export=False):
             "source_digest": hashlib.sha256(json.dumps(before, sort_keys=True).encode()).hexdigest(),
             "included_untracked": list(includes),
         }
+        if thread:
+            metadata["thread"], patch = thread_patch(checkout, thread)
+            (checkout / ".git" / "egdir-thread.patch").write_bytes(patch)
+            # The branch leaves with the checkout, so the destination can check it out or push it.
+            git(checkout, "branch", "-f", thread, "origin/" + thread)
         (checkout / ".git" / "egdir.json").write_text(json.dumps(metadata, indent=2) + "\n")
-        if export:
+        if export and previous:
             patch = git(checkout, "diff", "--binary", "--no-ext-diff", "--no-textconv", baseline, snapshot, "--")
             (checkout / ".git" / "egdir-changes.patch").write_bytes(patch)
         # Do not retain a remote pointing back at the user's working repository.
@@ -150,9 +177,12 @@ def main():
         command.add_argument("--from", dest="source", required=True)
         command.add_argument("--to", dest="destination", required=True)
         command.add_argument("--include", action="append", default=[], metavar="FILE")
+    commands.choices["export"].add_argument("--thread", metavar="NAME",
+                                            help="also export this thread's branch as .git/egdir-thread.patch")
     args = parser.parse_args()
     try:
-        result = capture(args.source, args.destination, args.include, args.command == "export")
+        result = capture(args.source, args.destination, args.include, args.command == "export",
+                         getattr(args, "thread", None))
     except (ValueError, OSError, KeyError) as error:
         parser.exit(1, f"egdir workspace: {error}\n")
     print(json.dumps(result, indent=2))

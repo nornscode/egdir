@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -162,6 +163,8 @@ class StateTests(unittest.TestCase):
         self.assertEqual(out.strip(), "['tail', 'demo', 'claude', '--lines', '5']")
         out = subprocess.check_output([cli, "workspace", "list", "--json"], env=env, text=True)
         self.assertEqual(out.strip(), "['list', '--json']")
+        out = subprocess.check_output([cli, "threads"], env=env, text=True)
+        self.assertEqual(out.strip(), "['threads']")
 
     def test_window_state_and_hook_merging(self):
         self.assertEqual(r.window_state("bash", "working"), "shell")
@@ -174,6 +177,86 @@ class StateTests(unittest.TestCase):
         self.assertEqual(r.merge_hooks({}, hooks)["hooks"], hooks)
         shipped = json.loads((Path(__file__).parents[1] / "box/claude/settings.json").read_text())["hooks"]
         self.assertEqual(set(shipped), {"SessionStart", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop", "SessionEnd"})
+
+
+def tmux_lines(*rows):
+    """A fake `tmux list-windows` result in window_rows' format: activity|bell|command|name|path."""
+    text = "".join(f"{activity}|{bell}|{command}|{wname}|{path}\n" for activity, bell, command, wname, path in rows)
+    return subprocess.CompletedProcess([], 0, stdout=text, stderr="")
+
+
+class ThreadTests(unittest.TestCase):
+    """Thread records from the supervisor's state directory, matched to windows by directory."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        for name, attr in (("workspaces", "STATE"), ("threads", "THREADS")):
+            (root / name).mkdir()
+            patcher = patch.object(r, attr, root / name)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.write("fix-login", {"id": "th_1", "workspace_id": "main", "name": "fix-login", "branch": "fix-login",
+                                 "dir": "/home/anson/threads/fix-login", "components": ["norns"],
+                                 "created_at": "2026-10-30T10:00:00Z"})
+        self.write("tidy", {"id": "th_2", "workspace_id": "egdir-ws-demo-1", "name": "tidy", "branch": "tidy",
+                            "dir": "/workspace/threads/tidy", "components": ["web", "api"],
+                            "created_at": "2026-10-30T11:00:00Z"})
+        self.write("old", {"id": "th_3", "workspace_id": "main", "name": "old", "branch": "old",
+                           "dir": "/home/anson/threads/old", "created_at": "2026-10-29T10:00:00Z",
+                           "closed_at": "2026-10-30T09:00:00Z"})
+        (r.THREADS / "broken.json").write_text("{not json")
+        (r.THREADS / "empty.json").write_text("{}")
+
+    def write(self, name, record):
+        (r.THREADS / f"{name}.json").write_text(json.dumps(record))
+
+    def test_records_skip_malformed_files(self):
+        self.assertEqual([t["name"] for t in r.threads()], ["fix-login", "old", "tidy"])
+        with patch.object(r, "THREADS", Path(self.temp.name) / "missing"):
+            self.assertEqual(r.threads(), [])
+
+    def test_windows_resolve_to_the_thread_holding_their_cwd(self):
+        known = r.threads()
+        cases = {
+            "/home/anson/threads/fix-login/norns": "fix-login",
+            "/home/anson/threads/fix-login": "fix-login",
+            "/home/anson/threads/fix-login-2/norns": "",  # a sibling with a longer name is not inside
+            "/home/anson/projects/norns": "",
+            "/home/anson/threads/old/norns": "",  # closed threads do not claim windows
+        }
+        for path, expected in cases.items():
+            self.assertEqual(r.thread_of(path, "main", known), expected, path)
+        self.assertEqual(r.thread_of("/workspace/threads/tidy/web", "egdir-ws-demo-1", known), "tidy")
+        # The same container path in another workspace is another workspace's directory.
+        self.assertEqual(r.thread_of("/workspace/threads/tidy/web", "egdir-ws-other-2", known), "")
+
+    def test_window_rows_and_status_carry_the_thread(self):
+        main = tmux_lines((1700000000, 0, "node", "fix-login", "/home/anson/threads/fix-login/norns"),
+                          (1700000000, 0, "bash", "fix-login-sh", "/home/anson/threads/fix-login/norns"),
+                          (1700000000, 1, "node", "egdir", "/home/anson/projects/egdir"))
+        with patch.object(r.subprocess, "run", return_value=main):
+            rows = r.main_windows()
+        self.assertEqual([(row["name"], row["thread"], row["state"]) for row in rows],
+                         [("fix-login", "fix-login", "-"), ("fix-login-sh", "fix-login", "shell"), ("egdir", "", "-")])
+        r.save({"name": "demo", "id": "egdir-ws-demo-1", "container": "c", "state": "ready", "recipe": "pair"})
+        work = tmux_lines((1700000000, 0, "node", "tidy", "/workspace/threads/tidy/web"),
+                          (1700000000, 0, "node", "claude", "/workspace/web"))
+        with patch.object(r.subprocess, "run", return_value=work), patch.object(r, "recorded_events", return_value={}):
+            rows = r.window_rows(r.load("demo"))
+            self.assertEqual([row["thread"] for row in rows], ["tidy", ""])
+            with patch("sys.stdout", new_callable=io.StringIO) as out:
+                r.status_rows()
+        lines = [line.split("\t") for line in out.getvalue().splitlines()]
+        self.assertEqual([(cells[0], cells[2]) for cells in lines], [("demo:tidy", "tidy"), ("demo:claude", "-")])
+        self.assertEqual(len(lines[0]), 7)
+
+    def test_thread_rows_name_the_workspace(self):
+        rows = r.thread_rows(workspaces=[{"id": "egdir-ws-demo-1", "name": "demo"}])
+        self.assertEqual(rows, [("fix-login", "main", "fix-login", "open", "/home/anson/threads/fix-login"),
+                                ("old", "main", "old", "closed", "/home/anson/threads/old"),
+                                ("tidy", "demo", "tidy", "open", "/workspace/threads/tidy")])
 
 
 if __name__ == "__main__":

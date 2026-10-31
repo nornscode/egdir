@@ -26,10 +26,13 @@ from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 STATE = Path(os.environ.get("EGDIR_STATE", str(Path.home() / ".local/state/egdir/workspaces")))
+# Thread records sit beside the workspace records; the eg supervisor writes them.
+THREADS = Path(os.environ.get("EGDIR_THREADS", str(STATE.parent / "threads")))
 INCOMING = ROOT / "incoming"
 OUTGOING = ROOT / "outgoing"
 RECIPES = ROOT / "runtime/recipes"
 LABEL = "dev.egdir.workspace"
+MAIN = "main"  # the box's own tmux session, addressable like a workspace for tail, send, windows, attach
 NAME = r"[a-z][a-z0-9-]{0,39}"
 DBNAME = r"[a-z][a-z0-9_]{0,62}"
 HOME = "/home/workspace"
@@ -100,6 +103,52 @@ def records():
     for path in sorted(STATE.glob("*.json")):
         if not path.name.endswith(".compose.json"):
             yield json.loads(path.read_text())
+
+
+# Threads: the eg supervisor writes one record per thread, a worktree per
+# component under the thread's directory. See docs/threads.md. Membership
+# is the directory: a window belongs to the thread whose dir holds its cwd.
+
+def threads():
+    """Thread records from the state directory, by name. No directory means no
+    threads; a file that is not a thread record is skipped, so a half-written
+    one never breaks status."""
+    found = []
+    for path in sorted(THREADS.glob("*.json")) if THREADS.is_dir() else []:
+        try:
+            record = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(record, dict) and record.get("name") and record.get("dir"):
+            found.append(record)
+    return found
+
+
+def thread_of(path, workspace_id, records):
+    """The name of the open thread of workspace_id whose directory holds path, or "".
+    Paths compare as POSIX paths, since container paths are read from the host; the
+    deepest directory wins, and a record without a workspace matches any."""
+    cwd = PurePosixPath(path)
+    best, depth = "", -1
+    for record in records:
+        if record.get("closed_at") or record.get("workspace_id", workspace_id) not in (workspace_id, ""):
+            continue
+        root = PurePosixPath(record["dir"])
+        if (cwd == root or root in cwd.parents) and len(root.parts) > depth:
+            best, depth = record["name"], len(root.parts)
+    return best
+
+
+def thread_rows(found=None, workspaces=None):
+    """One row per thread for `egdir threads`: name, workspace, branch, open or closed, dir.
+    A managed workspace shows by name; any other id, main included, as itself."""
+    names = {w.get("id"): w["name"] for w in (records() if workspaces is None else workspaces)}
+    rows = []
+    for record in threads() if found is None else found:
+        workspace = record.get("workspace_id") or "main"
+        rows.append((record["name"], names.get(workspace, workspace), record.get("branch") or record["name"],
+                     "closed" if record.get("closed_at") else "open", record["dir"]))
+    return rows
 
 
 def secret_path(record):
@@ -600,7 +649,7 @@ def logs(record, target, tail):
     print(output("docker", "exec", record["container"], "tmux", "capture-pane", "-p", "-J", "-t", "work:" + target, "-S", str(-tail)))
 
 
-def export(record, cname, destination, includes):
+def export(record, cname, destination, includes, thread=None):
     if cname is None:
         if len(components(record)) != 1:
             raise ValueError("--component is required: " + ", ".join(components(record)))
@@ -617,8 +666,10 @@ def export(record, cname, destination, includes):
         command = [sys.executable, "-I", str(ROOT / "box/workspace.py"), "export", "--from", str(copy), "--to", str(destination)]
         for include in includes:
             command += ["--include", include]
+        if thread:
+            command += ["--thread", thread]
         run(*command)
-    print(json.dumps({"component": cname, "destination": str(destination)}))
+    print(json.dumps({"component": cname, "destination": str(destination), "thread": thread}))
 
 
 def inbox(record):
@@ -661,17 +712,20 @@ def window_rows(record):
                             capture_output=True, text=True)
     rows = []
     events = recorded_events(record) if result.returncode == 0 and result.stdout else {}
+    known = threads()
     for line in result.stdout.splitlines() if result.returncode == 0 else []:
         activity, bell, command, wname, path = line.split("|", 4)
         event = events.get(wname) or {}
         rows.append({"name": wname, "path": path, "activity": int(activity), "bell": bell == "1",
                      "command": command, "state": window_state(command, event.get("state")),
-                     "event": event.get("event"), "message": event.get("message")})
+                     "event": event.get("event"), "message": event.get("message"),
+                     "thread": thread_of(path, record.get("id") or record["name"], known)})
     return rows
 
 
 def status_rows():
-    """One tab-separated line per window of each running workspace, for `egdir status`."""
+    """One tab-separated line per window of each running workspace, for `egdir status`:
+    workspace:window, state, thread or -, path, idle age, bell, last event."""
     now = int(time.time())
     for record in records():
         if record.get("state") not in ("ready", "failed"):
@@ -680,7 +734,8 @@ def status_rows():
             idle = now - row["activity"]
             age = f"{idle}s" if idle < 60 else f"{idle // 60}m" if idle < 3600 else f"{idle // 3600}h"
             last = f"{row['event']} {(row['message'] or '')[:60]}".strip() if row["event"] else f"workspace {record['name']}"
-            print(f"{record['name']}:{row['name']}\t{row['state']}\t{row['path']}\t{age}\t{'yes' if row['bell'] else '-'}\t{last}")
+            print(f"{record['name']}:{row['name']}\t{row['state']}\t{row['thread'] or '-'}\t{row['path']}\t{age}\t"
+                  f"{'yes' if row['bell'] else '-'}\t{last}")
 
 
 def main_windows():
@@ -690,6 +745,7 @@ def main_windows():
                             capture_output=True, text=True)
     rows = []
     events_dir = STATE / "events"
+    known = threads()
     for line in result.stdout.splitlines() if result.returncode == 0 else []:
         activity, bell, command, wname, path = line.split("|", 4)
         try:
@@ -698,7 +754,8 @@ def main_windows():
             event = {}
         rows.append({"name": wname, "path": path, "activity": int(activity), "bell": bell == "1",
                      "command": command, "state": window_state(command, event.get("state")),
-                     "event": event.get("event"), "message": event.get("message")})
+                     "event": event.get("event"), "message": event.get("message"),
+                     "thread": thread_of(path, MAIN, known)})
     return rows
 
 
@@ -708,8 +765,6 @@ def snapshot():
             "workspaces": [{**status(record), "window_rows": window_rows(record) if record.get("state") in ("ready", "failed") else []}
                            for record in records()]}
 
-
-MAIN = "main"  # the box's own tmux session, addressable like a workspace for tail, send, windows, attach
 
 
 def host_main(args):
@@ -804,6 +859,10 @@ def main():
     sub.add_parser("list", help="all workspaces").add_argument("--json", action="store_true")
     sub.add_parser("recipes", help="recipes installed on this host")
     sub.add_parser("status", help="window rows of running workspaces, tab separated, for egdir status")
+    sub.add_parser("threads", help="thread records: name, workspace, branch, open or closed, dir")
+    thread_of_parser = sub.add_parser("thread-of", help="the thread whose directory holds a path, or -")
+    thread_of_parser.add_argument("path")
+    thread_of_parser.add_argument("--workspace", default=MAIN, help="workspace id the path belongs to (default main)")
     sub.add_parser("snapshot", help="JSON: the main session's windows and every workspace with its windows")
     for command in ("create", "inspect", "attach", "start", "stop", "destroy", "port", "logs", "export", "inbox", "claude",
                     "windows", "tail", "send"):
@@ -831,6 +890,7 @@ def main():
             p.add_argument("--component")
             p.add_argument("--to", required=True)
             p.add_argument("--include", action="append", default=[])
+            p.add_argument("--thread", help="also export this thread's branch as .git/egdir-thread.patch")
         if command == "claude":
             p.add_argument("--import-auth", action="store_true", help="copy only this host's Claude credential file into the workspace")
     args = parser.parse_args()
@@ -846,6 +906,13 @@ def main():
                 print(spec["name"], " ".join(f"{c}:{s.get('port', '-')}" for c, s in spec["components"].items()))
         elif args.command == "status":
             status_rows()
+        elif args.command == "threads":
+            rows = [("NAME", "WORKSPACE", "BRANCH", "STATE", "DIR"), *thread_rows()]
+            widths = [max(len(row[i]) for row in rows) for i in range(4)]
+            for row in rows:
+                print("  ".join([*(cell.ljust(widths[i]) for i, cell in enumerate(row[:4])), row[4]]))
+        elif args.command == "thread-of":
+            print(thread_of(args.path, args.workspace, threads()) or "-")
         elif args.command == "snapshot":
             print(json.dumps(snapshot()))
         elif args.command == "create":
@@ -881,7 +948,7 @@ def main():
             elif args.command == "logs":
                 logs(record, args.target, args.tail)
             elif args.command == "export":
-                export(record, args.component, args.to, args.include)
+                export(record, args.component, args.to, args.include, args.thread)
             elif args.command == "inbox":
                 inbox(record)
             elif args.command == "claude":
