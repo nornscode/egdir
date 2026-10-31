@@ -2,8 +2,9 @@
 """Claude Code hook: record the window's state for `egdir status` and forward some events to Fulla.
 
 Reads the hook's JSON on stdin. Writes ~/.local/state/egdir/events/<window>.json, where the
-window is $EGDIR_WINDOW or the tmux window the hook runs in. The state is what the agent said,
-never what the screen looks like:
+window is $EGDIR_WINDOW or the tmux window the hook runs in, and names the workspace:
+$EGDIR_WORKSPACE inside a managed one, else the pane's tmux session. The state is what the
+agent said, never what the screen looks like:
 
   SessionStart       idle      ready for a prompt
   UserPromptSubmit   working   a turn is running
@@ -49,19 +50,34 @@ def tmux_socket():
     return (os.environ.get("TMUX") or "").split(",")[0]
 
 
-def window_name():
-    if os.environ.get("EGDIR_WINDOW"):
-        return os.environ["EGDIR_WINDOW"]
-    # The pane the agent runs in, not the session's active window, which is what tmux
-    # answers for without a target when no client is attached. Pane ids repeat across
-    # servers, so ask the server named in $TMUX, never the default one.
+def pane_format(fmt):
+    """A tmux format expanded for the pane the agent runs in, or "" when tmux cannot say."""
+    # The pane itself, not the session's active window, which is what tmux answers for
+    # without a target when no client is attached. Pane ids repeat across servers, so ask
+    # the server named in $TMUX, never the default one.
     target = ["-t", os.environ["TMUX_PANE"]] if os.environ.get("TMUX_PANE") else []
     sock = ["-S", tmux_socket()] if tmux_socket() else []
     try:
-        return subprocess.run(["tmux", *sock, "display-message", "-p", *target, "#W"], capture_output=True, text=True,
+        return subprocess.run(["tmux", *sock, "display-message", "-p", *target, fmt], capture_output=True, text=True,
                               timeout=3).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ""
+
+
+def window_name():
+    if os.environ.get("EGDIR_WINDOW"):
+        return os.environ["EGDIR_WINDOW"]
+    return pane_format("#W")
+
+
+def workspace_name():
+    """The workspace the pane is in: $EGDIR_WORKSPACE inside a managed one, else the tmux
+    session, since a host workspace is a folder with a session of its name."""
+    if os.environ.get("EGDIR_WORKSPACE"):
+        return os.environ["EGDIR_WORKSPACE"]
+    if not (os.environ.get("TMUX") or os.environ.get("TMUX_PANE")):
+        return ""
+    return pane_format("#{session_name}")
 
 
 def state_of(event, hook, previous):
@@ -100,8 +116,8 @@ def push_eg(sock_path, body):
                   "session_id": body.get("session_id"), "message": body.get("message"), "cwd": body.get("cwd"),
                   "notification_type": body.get("notification_type"), "tmux_socket": body.get("tmux_socket"),
                   "thread": body.get("thread"), "tool": body.get("tool"), "tool_input": body.get("tool_input")}
-        if os.environ.get("EGDIR_WORKSPACE"):
-            params["workspace"] = os.environ["EGDIR_WORKSPACE"]
+        if body.get("workspace"):
+            params["workspace"] = body["workspace"]
         line = json.dumps({"v": 1, "id": "hook", "method": "event.report", "params": params}) + "\n"
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(0.5)
@@ -129,7 +145,8 @@ def main():
             "event": event, "session_id": hook.get("session_id"), "cwd": hook.get("cwd"),
             "message": hook.get("message"), "title": hook.get("title"),
             "notification_type": hook.get("notification_type"), "state": state_of(event, hook, previous),
-            "tmux_socket": tmux_socket(), "thread": os.environ.get("EGDIR_THREAD") or None}
+            "tmux_socket": tmux_socket(), "thread": os.environ.get("EGDIR_THREAD") or None,
+            "workspace": workspace_name() or None}
     if event == "PermissionRequest":
         # What Claude wants to run, so the ask can be shown and answered without the pane.
         body["tool"] = hook.get("tool_name")

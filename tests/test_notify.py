@@ -94,3 +94,71 @@ class SocketPush(unittest.TestCase):
         result = self.hook(hook_event_name="Stop")
         self.assertEqual((result.returncode, result.stdout), (0, ""))
         self.assertTrue((self.state / "events/claude.json").exists())
+
+
+class WorkspaceField(unittest.TestCase):
+    """The report names its workspace: $EGDIR_WORKSPACE inside a managed one, else the pane's
+    tmux session, so a report from any host session lands on that workspace instead of main."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        self.state = root / ".local/state/egdir"
+        self.state.mkdir(parents=True)
+        # A tmux that answers for one pane of session norns, recording how it was asked.
+        (root / "bin").mkdir()
+        (root / "bin/tmux").write_text("#!/bin/sh\necho \"$@\" >> \"$FAKE_TMUX_LOG\"\n"
+                                       "case \"$*\" in *'#{session_name}') echo norns ;; *'#W') echo claude ;; esac\n")
+        (root / "bin/tmux").chmod(0o755)
+        self.log = root / "tmux.log"
+        self.env = {**os.environ, "HOME": self.temp.name, "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
+                    "TMUX": "/tmp/tmux-1000/egtest,123,0", "TMUX_PANE": "%7", "FAKE_TMUX_LOG": str(self.log)}
+        for key in ("EGDIR_WINDOW", "EGDIR_WORKSPACE", "EGDIR_NOTIFY_URL"):
+            self.env.pop(key, None)
+
+    def hook(self, **fields):
+        result = subprocess.run([NOTIFY], input=json.dumps(fields), text=True, capture_output=True, env=self.env)
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
+        return json.loads((self.state / "events/claude.json").read_text())
+
+    def pushed(self, **fields):
+        import socket
+        import threading
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(str(self.state / "eg.sock"))
+        server.listen(1)
+        got = []
+
+        def accept():
+            conn, _ = server.accept()
+            with conn:
+                got.append(conn.recv(65536))
+        thread = threading.Thread(target=accept)
+        thread.start()
+        body = self.hook(**fields)
+        thread.join(timeout=3)
+        server.close()
+        (self.state / "eg.sock").unlink()
+        return body, json.loads(got[0])["params"]
+
+    def test_the_panes_session_is_the_workspace(self):
+        body, params = self.pushed(hook_event_name="Stop", session_id="s1")
+        self.assertEqual((body["window"], body["workspace"]), ("claude", "norns"))
+        self.assertEqual((params["window"], params["workspace"]), ("claude", "norns"))
+        asked = self.log.read_text().splitlines()
+        self.assertEqual(asked, ["-S /tmp/tmux-1000/egtest display-message -p -t %7 #W",
+                                 "-S /tmp/tmux-1000/egtest display-message -p -t %7 #{session_name}"])
+
+    def test_egdir_workspace_wins_over_the_session(self):
+        self.env["EGDIR_WORKSPACE"] = "egdir-ws-demo-1"
+        body, params = self.pushed(hook_event_name="Stop")
+        self.assertEqual((body["workspace"], params["workspace"]), ("egdir-ws-demo-1", "egdir-ws-demo-1"))
+        self.assertNotIn("session_name", self.log.read_text())
+
+    def test_outside_tmux_the_report_names_no_workspace(self):
+        self.env.update(EGDIR_WINDOW="claude", TMUX="", TMUX_PANE="")
+        body, params = self.pushed(hook_event_name="Stop")
+        self.assertIsNone(body["workspace"])
+        self.assertNotIn("workspace", params)
+        self.assertFalse(self.log.exists())
