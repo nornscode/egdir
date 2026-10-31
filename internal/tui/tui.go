@@ -79,6 +79,12 @@ type row struct {
 	note      string
 }
 
+// tileSpan is one board tile's rows on screen.
+type tileSpan struct {
+	y0, y1 int
+	agent  *proto.AgentView
+}
+
 // item is a selectable non-window entry: a listening server or a tunnel.
 type item struct {
 	kind    string // "server" or "tunnel"
@@ -117,8 +123,10 @@ type Model struct {
 
 	screen    proto.ScreenResult // the selected agent's pane, pushed by the supervisor as it changes
 	screenFor string
-	watching  string // agent id the supervisor streams frames for on this connection
-	listW     int    // width of the list column at last render
+	tiles     map[string]proto.ScreenResult // a workspace board: window id -> tail
+	tileSpans []tileSpan                    // where each tile was drawn, for clicks
+	watching  string                        // agent id the supervisor streams frames for on this connection
+	listW     int                           // width of the list column at last render
 
 	listPref int  // list width the person chose (keys or drag); 0 is automatic
 	dragging bool // the divider is being dragged
@@ -289,13 +297,17 @@ func (m *Model) listenEnv(e *env) tea.Cmd {
 func (m *Model) watch() tea.Cmd {
 	a := m.selected()
 	e := m.env()
-	want := ""
+	want, wantWS := "", ""
 	if a != nil && e != nil && e.Client != nil && hasPane(a) && (m.showPreview || m.mode == modeInteract) {
 		want = a.ID
+	} else if e != nil && e.Client != nil && m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].wsID != "" && m.showPreview {
+		wantWS = m.rows[m.cursor].wsID
 	}
 	key := want
 	if want != "" {
 		key = e.Name + "/" + want
+	} else if wantWS != "" {
+		key = e.Name + "/ws:" + wantWS
 	}
 	if key == m.watching && !m.fitOnce {
 		return nil
@@ -319,11 +331,14 @@ func (m *Model) watch() tea.Cmd {
 	if a != nil && a.ID != m.screenFor {
 		m.screen = proto.ScreenResult{}
 	}
-	if want == "" {
+	if wantWS != "" {
+		m.tiles = map[string]proto.ScreenResult{}
+	}
+	if want == "" && wantWS == "" {
 		return tea.Batch(cmds...)
 	}
-	p := proto.WatchParams{AgentRef: proto.AgentRef{Agent: want}}
-	if m.width >= 100 {
+	p := proto.WatchParams{AgentRef: proto.AgentRef{Agent: want}, Workspace: wantWS, Rows: 14}
+	if m.width >= 100 && want != "" {
 		p.Width, p.Height = m.panelSize()
 	}
 	force := m.fitOnce
@@ -581,6 +596,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.listenEnv(e)
 		}
 		if ev.Type == "screen" && ev.Screen != nil {
+			if strings.Contains(m.watching, "/ws:") {
+				if m.tiles != nil && m.env() == e {
+					m.tiles[ev.Screen.Agent] = *ev.Screen
+				}
+				return m, m.listenEnv(e)
+			}
 			if a := m.selected(); a != nil && a.ID == ev.Screen.Agent && m.env() == e {
 				if m.applyFrame(*ev.Screen) {
 					return m, tea.Batch(m.listenEnv(e), m.rewatch())
@@ -956,6 +977,16 @@ func (m *Model) click(mo tea.Mouse) (tea.Model, tea.Cmd) {
 	if m.mode != modeInteract && listW < m.width {
 		if a := m.selected(); a != nil && (a.Lifecycle == model.LifecycleLive || a.Lifecycle == model.LifecycleShell) {
 			return m, m.interactStart()
+		}
+		// A board tile: select that window and type into it.
+		for _, ts := range m.tileSpans {
+			if mo.Y >= ts.y0-1 && mo.Y <= ts.y1 {
+				m.selectID(ts.agent.ID)
+				if ts.agent.Lifecycle == model.LifecycleLive || ts.agent.Lifecycle == model.LifecycleShell {
+					return m, m.interactStart()
+				}
+				return m, m.watch()
+			}
 		}
 	}
 	return m, nil
@@ -1786,6 +1817,115 @@ func (m *Model) viewItem(it *item, w, h int) string {
 	return strings.Join(out[:h], "\n")
 }
 
+// viewBoard is a workspace's windows as tiles: each window's tail, live,
+// taller for those that need you. Click a tile to type into that window.
+func (m *Model) viewBoard(e *env, wsID string, w, h int) string {
+	var wins []*proto.AgentView
+	for i := range e.state.Agents {
+		a := &e.state.Agents[i]
+		if a.WorkspaceID == wsID && hasPane(a) {
+			wins = append(wins, a)
+		}
+	}
+	sort.SliceStable(wins, func(i, j int) bool {
+		ai, aj := wins[i].Attention != model.AttentionNone, wins[j].Attention != model.AttentionNone
+		if ai != aj {
+			return ai
+		}
+		return wins[i].Name < wins[j].Name
+	})
+	m.tileSpans = nil
+	if len(wins) == 0 {
+		return m.viewWorkspace(e, wsID, w, h)
+	}
+	title := m.workspaceTitle(e, wsID)
+	lines := []string{ansi.Truncate(title, w, "…")}
+	// Rows per tile: attention tiles weigh double; every tile has a one-line heading.
+	weight := 0
+	for _, a := range wins {
+		weight += 1
+		if a.Attention != model.AttentionNone {
+			weight += 1
+		}
+	}
+	unit := max(2, min(12, (h-1-len(wins))/max(1, weight)))
+	y := 2 // screen row of the first tile heading (header row 0, board title row 1)
+	for _, a := range wins {
+		rows := unit
+		if a.Attention != model.AttentionNone {
+			rows = min(24, unit*2)
+		}
+		if len(lines)+1+rows > h {
+			rows = max(0, h-len(lines)-1)
+		}
+		if rows <= 0 {
+			break
+		}
+		lines = append(lines, m.tileHeading(a, w))
+		tail := m.tiles[a.ID].Lines
+		if len(tail) > rows {
+			tail = tail[len(tail)-rows:]
+		}
+		for i := 0; i < rows; i++ {
+			l := ""
+			if i < len(tail) {
+				l = tail[i] + "\x1b[0m"
+			}
+			lines = append(lines, " "+ansi.Truncate(l, w-1, ""))
+		}
+		m.tileSpans = append(m.tileSpans, tileSpan{y0: y, y1: y + rows, agent: a})
+		y += 1 + rows
+	}
+	for len(lines) < h {
+		lines = append(lines, "")
+	}
+	for i, l := range lines[:h] {
+		lines[i] = ansi.Truncate(l, w, "") + strings.Repeat(" ", max(0, w-ansi.StringWidth(l)))
+	}
+	return strings.Join(lines[:h], "\n")
+}
+
+// tileHeading is a tile's one-line heading: glyph, name, state, and a rule.
+func (m *Model) tileHeading(a *proto.AgentView, w int) string {
+	st := colors[a.Activity]
+	glyph := glyphs[a.Activity]
+	state := string(a.Activity)
+	switch {
+	case a.Lifecycle == model.LifecycleShell:
+		glyph, state, st = "$", "shell", dim
+	case a.Lifecycle == model.LifecycleExited:
+		glyph, state, st = "·", "exited", dim
+	case len(a.Serving) > 0 && a.Observation.Source != model.SourceHook:
+		glyph, state, st = "⇄", fmt.Sprintf(":%d", a.Serving[0]), headerSt
+	case a.Activity == model.ActivityUnknown:
+		state = a.Command
+		if state == "" {
+			state = "running"
+		}
+	}
+	label := " " + st.Render(glyph) + " " + bold.Render(a.Name) + "  " + st.Render(state)
+	if a.Attention != model.AttentionNone {
+		label += "  " + attnSt.Render("! "+attentionWhy(a.Attention))
+	}
+	label = ansi.Truncate(label, w-2, "…")
+	return label + " " + dim.Render(strings.Repeat("─", max(0, w-ansi.StringWidth(label)-1)))
+}
+
+func (m *Model) workspaceTitle(e *env, wsID string) string {
+	for _, ws := range e.state.Workspaces {
+		if ws.ID == wsID {
+			t := bold.Render(" "+ws.Name) + dim.Render("  on "+e.Name+" · click a tile to type into it")
+			if ws.Kind == "managed" {
+				if cs, ok := e.state.Containers[ws.Container]; ok {
+					t += dim.Render(fmt.Sprintf(" · %.0f%% cpu %s", cs.CPU, cs.Mem))
+				}
+			}
+			return t
+		}
+	}
+	return " " + wsID
+}
+
 // viewWorkspace is the detail pane for a workspace header.
 func (m *Model) viewWorkspace(e *env, wsID string, w, h int) string {
 	var ws *model.Workspace
@@ -1839,7 +1979,7 @@ func (m *Model) viewDetail(w, h int) string {
 		return m.viewEnv(m.rows[m.cursor].env, w, h)
 	}
 	if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].wsID != "" {
-		return m.viewWorkspace(m.rows[m.cursor].env, m.rows[m.cursor].wsID, w, h)
+		return m.viewBoard(m.rows[m.cursor].env, m.rows[m.cursor].wsID, w, h)
 	}
 	if it := m.selectedItem(); it != nil {
 		return m.viewItem(it, w, h)

@@ -259,6 +259,10 @@ type WatchParams struct {
 	AgentRef
 	Width  int `json:"width,omitempty"`
 	Height int `json:"height,omitempty"`
+	// Workspace instead of Agent streams the bottom Rows of every window in
+	// the workspace (a board), each as its own "screen" event, at a gentler rate.
+	Workspace string `json:"workspace,omitempty"`
+	Rows      int    `json:"rows,omitempty"`
 }
 
 // KeysParams forwards keystrokes: Text is typed literally, Keys are tmux

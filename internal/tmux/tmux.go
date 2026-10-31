@@ -623,3 +623,62 @@ func (k *KeySink) Close() {
 		_ = syscall.Kill(-k.cmd.Process.Pid, syscall.SIGKILL)
 	}
 }
+
+// CapturePanes snapshots the bottom rows of several panes in one process:
+// one tmux (or one docker exec) per tick for a whole workspace's board.
+func (s Server) CapturePanes(ctx context.Context, targets []string, rows int) (map[string][]string, error) {
+	if len(targets) == 0 {
+		return nil, nil
+	}
+	tmuxCmd := "tmux"
+	if s.SocketName != "" {
+		tmuxCmd += " -L " + Quote([]string{s.SocketName})
+	}
+	var b strings.Builder
+	for _, t := range targets {
+		fmt.Fprintf(&b, "%s capture-pane -e -p -S -%d -t %s 2>/dev/null; printf '\\036\\n'; ", tmuxCmd, rows, Quote([]string{t}))
+	}
+	argv := append([]string{}, s.Prefix...)
+	argv = append(argv, "sh", "-c", b.String())
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Env = withoutTmux(os.Environ())
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, err
+	}
+	parts := strings.Split(string(out), "\036\n")
+	result := map[string][]string{}
+	for i, t := range targets {
+		if i >= len(parts) {
+			break
+		}
+		lines := strings.Split(strings.TrimRight(parts[i], "\n"), "\n")
+		// Keep the last non-empty rows: a pane's tail is where its prompt and log are.
+		for len(lines) > 0 && strings.TrimSpace(stripSGRLocal(lines[len(lines)-1])) == "" {
+			lines = lines[:len(lines)-1]
+		}
+		if len(lines) > rows {
+			lines = lines[len(lines)-rows:]
+		}
+		result[t] = lines
+	}
+	return result, nil
+}
+
+func stripSGRLocal(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '[' {
+			j := i + 2
+			for j < len(s) && !(s[j] >= 0x40 && s[j] <= 0x7e) {
+				j++
+			}
+			i = j
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nornscode/egdir/internal/model"
 	"github.com/nornscode/egdir/internal/proto"
 	"github.com/nornscode/egdir/internal/tmux"
 )
@@ -57,7 +58,9 @@ func (w *Watch) Stop() {
 	if w.Sink != nil {
 		w.Sink.Close()
 	}
-	w.stop()
+	if w.stop != nil {
+		w.stop()
+	}
 }
 
 func (s *Service) watch(ctx context.Context, p proto.WatchParams, push func(proto.ScreenResult) bool) (*Watch, *proto.Error) {
@@ -165,4 +168,62 @@ func (s *Service) watch(ctx context.Context, p proto.WatchParams, push func(prot
 		}
 	}()
 	return w, nil
+}
+
+// watchWorkspace streams the tail of every window in a workspace: one
+// capture per tick for the whole workspace, a frame per window when its
+// tail changed. For a board, not for typing: the rate is a few times a second.
+func (s *Service) watchWorkspace(ctx context.Context, p proto.WatchParams, push func(proto.ScreenResult) bool) (*Watch, *proto.Error) {
+	s.mu.Lock()
+	w, perr := s.workspace(p.Workspace)
+	if perr != nil {
+		s.mu.Unlock()
+		return nil, perr
+	}
+	server := s.server(w)
+	wsID := w.ID
+	s.mu.Unlock()
+	rows := p.Rows
+	if rows <= 0 {
+		rows = 12
+	}
+	interval := 400 * time.Millisecond
+	if len(server.Prefix) > 0 {
+		interval = 800 * time.Millisecond
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	wt := &Watch{stop: cancel}
+	go func() {
+		last := map[string]uint64{}
+		for ctx.Err() == nil {
+			s.mu.Lock()
+			var ids, targets []string
+			for _, a := range s.agents {
+				if a.WorkspaceID == wsID && a.PaneID != "" && a.Lifecycle != model.LifecycleGone && a.Lifecycle != model.LifecycleUnknown {
+					ids = append(ids, a.ID)
+					targets = append(targets, a.PaneID)
+				}
+			}
+			s.mu.Unlock()
+			if caps, err := server.CapturePanes(ctx, targets, rows); err == nil {
+				for i, id := range ids {
+					lines := caps[targets[i]]
+					h := fnv.New64a()
+					h.Write([]byte(strings.Join(lines, "\n")))
+					if sum := h.Sum64(); sum != last[id] {
+						last[id] = sum
+						if !push(proto.ScreenResult{Agent: id, Lines: lines}) {
+							return
+						}
+					}
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(interval):
+			}
+		}
+	}()
+	return wt, nil
 }

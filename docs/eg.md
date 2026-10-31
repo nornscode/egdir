@@ -93,6 +93,16 @@ memory, disk, processes, uptime, containers. Configure them as
 `[remote] host` is one environment called `box`, and nothing at all is
 this machine, `local`. Who needs you is pinned above all of them.
 
+## The workspace board
+
+Select a workspace's row and the right side becomes its board: one tile per
+window, each showing that window's bottom rows live (a few frames a second,
+one capture per workspace per tick, inside the container for a container
+workspace). A server tile is its log tail, a shell tile its last command and
+prompt, an agent tile what it is doing. Tiles for windows that need you are
+twice as tall and come first. Click a tile to select that window and type
+into it.
+
 ## What else it shows
 
 The header carries the box's load, memory, disk for the projects

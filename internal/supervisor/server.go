@@ -166,10 +166,19 @@ func (d *Daemon) serveConn(ctx context.Context, conn net.Conn) {
 				watch.Stop()
 				watch = nil
 			}
-			if p.Agent != "" {
-				wt, perr := d.svc.watch(ctx, p, func(sc proto.ScreenResult) bool {
-					return w.send(proto.Push{V: proto.Version, Event: &proto.Event{Type: "screen", At: time.Now(), Screen: &sc}}) == nil
-				})
+			pushFrame := func(sc proto.ScreenResult) bool {
+				return w.send(proto.Push{V: proto.Version, Event: &proto.Event{Type: "screen", At: time.Now(), Screen: &sc}}) == nil
+			}
+			switch {
+			case p.Workspace != "":
+				wt, perr := d.svc.watchWorkspace(ctx, p, pushFrame)
+				if perr != nil {
+					reply(w, req.ID, nil, perr)
+					continue
+				}
+				watch = wt
+			case p.Agent != "":
+				wt, perr := d.svc.watch(ctx, p, pushFrame)
 				if perr != nil {
 					reply(w, req.ID, nil, perr)
 					continue
