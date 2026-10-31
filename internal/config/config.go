@@ -109,7 +109,7 @@ func DefaultKeys() map[string][]string {
 		"agent.launch": {"c"}, "agent.resume": {"R"}, "workspace.create": {"C"},
 		"window.close": {"D"}, "window.shell": {"s"}, "window.rename": {"e"}, "window.move_up": {"["}, "window.move_down": {"]"},
 		"view.filter": {"/"}, "view.attention": {"A"}, "view.gone": {"."}, "view.refresh": {"r"}, "view.preview": {"p"},
-		"view.list_narrower": {"<", "H"}, "view.list_wider": {">", "L"},
+		"view.list_narrower": {"shift+left", "<", "H"}, "view.list_wider": {"shift+right", ">", "L"},
 		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "env.toggle": {"tab", "z"},
 		"board.next_tab": {"l", "right"}, "board.prev_tab": {"h", "left"}, "board.next_panel": {"J"}, "board.prev_panel": {"K"},
 	}

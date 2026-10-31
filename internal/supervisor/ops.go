@@ -502,7 +502,8 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 	session := w.Session
 	s.mu.Unlock()
 
-	var windowID string
+	var windowID, newPane, newServer string
+	freshPane := false
 	now := s.now()
 	switch {
 	case existing != nil && existing.Lifecycle == model.LifecycleExited && existing.PaneID != "" && existing.Dead:
@@ -525,6 +526,15 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 		}
 		windowID = existing.WindowID
 	default:
+		// A window eg does not list can still hold the name: the TUI's own window, for one.
+		// A second window with that name would make every "session:name" target ambiguous.
+		if panes, _, err := server.Panes(ctx, session); err == nil {
+			for _, pn := range panes {
+				if pn.WindowName == p.Name && (existing == nil || pn.WindowID != existing.WindowID || pn.ServerPID != existing.ServerID) {
+					return proto.AgentView{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("a window named %s already exists in %s (running %s); pick another name", p.Name, session, pn.Command)}
+				}
+			}
+		}
 		id, err := server.NewWindow(ctx, session, p.Name, dir, command, env)
 		if err != nil {
 			return proto.AgentView{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
@@ -535,6 +545,13 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 				s.log.Printf("remain-on-exit on %s: %v", id, err)
 			}
 		}
+		// The record may be a reused one whose pane belonged to an earlier window;
+		// until discovery sees the new window, a watch would stream the wrong pane.
+		newPane, newServer = "", ""
+		if out, err := server.Display(ctx, id, "#{pane_id} #{pid}"); err == nil {
+			newPane, newServer, _ = strings.Cut(out, " ")
+		}
+		freshPane = true
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -544,6 +561,9 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 		s.agents[a.ID] = a
 	}
 	a.Profile, a.WindowID, a.Dir, a.Lifecycle, a.Dead = profileName, windowID, dir, model.LifecycleLive, false
+	if freshPane {
+		a.PaneID, a.ServerID = newPane, newServer
+	}
 	if len(profile.Command) == 0 {
 		a.Profile = "" // a shell is not an agent; Profile names the agent program
 	}

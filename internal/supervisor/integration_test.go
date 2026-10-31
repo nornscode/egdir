@@ -509,3 +509,51 @@ func TestWindowOperations(t *testing.T) {
 		t.Fatalf("windows left: %v", ids)
 	}
 }
+
+// A launch records the new window's pane at once, even on a record reused
+// from an earlier window, and refuses a name a window eg does not list holds.
+func TestLaunchRecordsFreshPaneAndRefusesTakenNames(t *testing.T) {
+	srv := testServer(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	proj := filepath.Join(dir, "projects", "demo")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The session's first window runs a sleeper named "hidden", as eg's own window would.
+	if _, err := srv.NewSession(ctx, "main", "hidden", proj, "sleep 300"); err != nil {
+		t.Fatal(err)
+	}
+	svc, st := testService(t, srv, dir)
+	defer st.Close()
+	svc.skipCmd = "sleep" // pretend that pane is this program
+	svc.Reconcile(ctx)
+	if _, perr := svc.Launch(ctx, proto.LaunchParams{Name: "hidden", Profile: "sleeper", Dir: proj}); perr == nil || perr.Code != proto.ErrUnavailable {
+		t.Fatalf("launching over a hidden window should be refused, got %v", perr)
+	}
+	svc.skipCmd = "eg"
+	// A record whose pane is stale: launch "demo", lose its window, reuse the record.
+	first, perr := svc.Launch(ctx, proto.LaunchParams{Name: "demo", Profile: "sleeper", Dir: proj})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	svc.Reconcile(ctx)
+	if err := srv.KillWindow(ctx, first.WindowID); err != nil {
+		t.Fatal(err)
+	}
+	svc.Reconcile(ctx)
+	second, perr := svc.Launch(ctx, proto.LaunchParams{Name: "demo", Profile: "sleeper", Dir: proj})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if second.ID != first.ID {
+		t.Fatalf("expected the record to be reused, got %s then %s", first.ID, second.ID)
+	}
+	if second.PaneID == "" || second.PaneID == first.PaneID {
+		t.Fatalf("reused record kept pane %q (first was %q); it must point at the new window's pane", second.PaneID, first.PaneID)
+	}
+	want, err := srv.Display(ctx, second.WindowID, "#{pane_id}")
+	if err != nil || want != second.PaneID {
+		t.Fatalf("pane %q recorded, tmux says %q (%v)", second.PaneID, want, err)
+	}
+}

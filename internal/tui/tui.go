@@ -567,11 +567,33 @@ func (m *Model) newShell() tea.Cmd {
 			taken[a.Name] = true
 		}
 	}
-	name := "shell"
-	for n := 2; taken[name]; n++ {
-		name = fmt.Sprintf("shell%d", n)
+	c := e.Client
+	if c == nil {
+		return func() tea.Msg { return errMsg{fmt.Errorf("environment unreachable")} }
 	}
-	return m.call("agent.launch", proto.LaunchParams{Name: name, Workspace: ws, Profile: "shell"}, nil, "opened "+name)
+	return func() tea.Msg {
+		// A name the list does not show can still be in use (eg's own window, say):
+		// the supervisor refuses it, and the next number is tried.
+		for n := 1; n <= 20; n++ {
+			name := "shell"
+			if n > 1 {
+				name = fmt.Sprintf("shell%d", n)
+			}
+			if taken[name] {
+				continue
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			err := c.Call(ctx, "agent.launch", proto.LaunchParams{Name: name, Workspace: ws, Profile: "shell"}, nil)
+			cancel()
+			if err == nil {
+				return flashMsg("opened " + name)
+			}
+			if !strings.Contains(err.Error(), "already exists") {
+				return errMsg{err}
+			}
+		}
+		return errMsg{fmt.Errorf("no free shell name")}
+	}
 }
 
 // moveWindow swaps the selected window with its neighbour d places along.
@@ -2141,7 +2163,7 @@ func (m *Model) viewBoard(e *env, wsID string, w, h int) string {
 		title := " " + p.name + " "
 		switch {
 		case focused && typing:
-			title = interactBar.Render(" TYPING INTO " + p.sel.Name + " ")
+			title = interactBar.Render(" TYPING INTO ") // the highlighted tab names the window
 		case focused:
 			title = headerSt.Render(title)
 		default:
@@ -2207,7 +2229,7 @@ func (m *Model) viewBoard(e *env, wsID string, w, h int) string {
 func (m *Model) workspaceTitle(e *env, wsID string) string {
 	for _, ws := range e.state.Workspaces {
 		if ws.ID == wsID {
-			return bold.Render(" "+ws.Name) + dim.Render("  on "+e.Name+" · click a tile to type into it")
+			return bold.Render(" "+ws.Name) + dim.Render("  on "+e.Name)
 		}
 	}
 	return " " + wsID

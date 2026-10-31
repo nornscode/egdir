@@ -157,10 +157,11 @@ by name with its keys, and an action that does not apply says why.
 | `f`            | full screen: hand this whole terminal to the agent's pane  |
 | `'`            | focus the agent you focused last                          |
 | `n`            | jump to the next agent that needs you                     |
-| `enter`        | on a window: type into it; on a heading: fold everything except the path to it, or unfold everything |
+| `enter`        | on a window: type into it; on a workspace row: type into the board's focused tile; on an environment heading: fold everything except the path to it, or unfold everything |
 | `tab`, `z`     | fold or unfold this level: the environment or workspace under the cursor (on a window, its workspace) |
 | `i`            | type into the window under the cursor, or the one shown in the board's focused panel |
 | `h` `l` `J` `K` | on a board: previous or next tab, previous or next panel |
+| `shift+left` `shift+right` | narrow or widen the list (`<` `>` too, or drag the divider); the width is remembered |
 | `s`            | new shell in this workspace (shell, shell2, …)            |
 | `c`            | new window in this workspace: `name [claude\|codex\|shell] [dir]` |
 | `e`            | rename the window                                          |

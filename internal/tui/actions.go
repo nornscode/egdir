@@ -79,13 +79,19 @@ func (m *Model) actions() []Action {
 		{"nav.page_down", "Page down", always, func(m *Model) tea.Cmd { m.move(m.listHeight() / 2); return nil }},
 		{"nav.page_up", "Page up", always, func(m *Model) tea.Cmd { m.move(-m.listHeight() / 2); return nil }},
 		{"agent.focus", "Full screen: hand this whole terminal to the agent's pane", needsWindow, (*Model).focus},
-		{"agent.interact", "Interact: type into the window under the cursor; on a heading, fold or unfold everything but the path to it", func(m *Model) (bool, string) {
-			if m.cursor >= 0 && m.cursor < len(m.rows) && (m.rows[m.cursor].envHeader || m.rows[m.cursor].wsID != "") {
+		{"agent.interact", "Interact: type into the window under the cursor, or into the board's focused tile on a workspace row; on an environment heading, fold or unfold everything but the path to it", func(m *Model) (bool, string) {
+			if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].envHeader {
+				return true, ""
+			}
+			if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].wsID != "" {
+				if m.target() == nil {
+					return false, "no window to type into"
+				}
 				return true, ""
 			}
 			return needsPane(m)
 		}, func(m *Model) tea.Cmd {
-			if m.cursor >= 0 && m.cursor < len(m.rows) && (m.rows[m.cursor].envHeader || m.rows[m.cursor].wsID != "") {
+			if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].envHeader {
 				return m.foldAll()
 			}
 			return m.interactStart()
@@ -170,8 +176,8 @@ func (m *Model) actions() []Action {
 			return nil
 		}},
 		{"view.refresh", "Refresh from tmux now", always, func(m *Model) tea.Cmd { return m.reload(true) }},
-		{"view.list_narrower", "Narrow the list (drag the divider with the mouse, too)", always, func(m *Model) tea.Cmd { return m.setListWidth(m.listWidth() - 4) }},
-		{"view.list_wider", "Widen the list", always, func(m *Model) tea.Cmd { return m.setListWidth(m.listWidth() + 4) }},
+		{"view.list_narrower", "Narrow the list (shift+left; drag the divider with the mouse, too)", always, func(m *Model) tea.Cmd { return m.setListWidth(m.listWidth() - 4) }},
+		{"view.list_wider", "Widen the list (shift+right)", always, func(m *Model) tea.Cmd { return m.setListWidth(m.listWidth() + 4) }},
 		{"view.preview", "Toggle preview pane", always, func(m *Model) tea.Cmd {
 			m.showPreview = !m.showPreview
 			return m.watch()
