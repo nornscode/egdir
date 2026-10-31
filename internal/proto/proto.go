@@ -220,6 +220,18 @@ type LaunchParams struct {
 	Env       map[string]string `json:"env,omitempty"`
 }
 
+// Window operations: kill, rename, and move (swap with the window Delta
+// places along in its session) the window an agent runs in.
+type RenameParams struct {
+	AgentRef
+	Name string `json:"name"`
+}
+
+type MoveParams struct {
+	AgentRef
+	Delta int `json:"delta"`
+}
+
 type SendParams struct {
 	AgentRef
 	Text string `json:"text"`

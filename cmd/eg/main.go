@@ -15,6 +15,9 @@
 //	eg peek AGENT [LINES]   the agent's screen
 //	eg ack AGENT            clear the agent's attention
 //	eg forget AGENT         drop the record of an agent whose window is gone
+//	eg kill AGENT           close the agent's window
+//	eg rename AGENT NAME    rename the agent's window
+//	eg move AGENT DELTA     move the window DELTA places along its session (-1 up, 1 down)
 //	eg reset AGENT          discard its recorded state (shows unknown until it reports)
 //	eg event WINDOW EVENT [--state S] [--message M] [--workspace W]
 //	                        report a lifecycle event (what egdir-notify does)
@@ -127,6 +130,22 @@ func run(args []string) error {
 		return simple(ctx, c, "agent.ack", args, "ack AGENT")
 	case "forget":
 		return simple(ctx, c, "agent.forget", args, "forget AGENT")
+	case "kill":
+		return simple(ctx, c, "window.kill", args, "kill AGENT")
+	case "rename":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: eg rename AGENT NAME")
+		}
+		return c.Call(ctx, "window.rename", proto.RenameParams{AgentRef: proto.AgentRef{Agent: args[0]}, Name: args[1]}, nil)
+	case "move":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: eg move AGENT DELTA   (-1 moves it up one place, 2 down two)")
+		}
+		d, err := strconv.Atoi(args[1])
+		if err != nil {
+			return fmt.Errorf("usage: eg move AGENT DELTA")
+		}
+		return c.Call(ctx, "window.move", proto.MoveParams{AgentRef: proto.AgentRef{Agent: args[0]}, Delta: d}, nil)
 	case "reset":
 		return simple(ctx, c, "agent.reset", args, "reset AGENT")
 	case "send":
@@ -552,6 +571,9 @@ const usage = `eg: egdir's agent harness
   eg peek AGENT [LINES]   the agent's screen
   eg ack AGENT            clear the agent's attention
   eg forget AGENT         drop the record of an agent whose window is gone
+  eg kill AGENT           close the agent's window
+  eg rename AGENT NAME    rename the agent's window
+  eg move AGENT DELTA     move the window DELTA places along its session (-1 up, 1 down)
   eg reset AGENT          discard its recorded state (shows unknown until it reports)
   eg event WINDOW EVENT [--state S] [--message M] [--workspace W]
   eg config               the effective configuration

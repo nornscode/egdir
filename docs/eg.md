@@ -108,6 +108,16 @@ it; `ctrl+]` returns. The board captures every window a few times a second
 (one capture per workspace per tick, inside the container for a container
 workspace) and faster while you type.
 
+## Managing windows
+
+A workspace's windows are tmux windows, and eg opens, renames, moves and
+closes them: `s` opens a shell in the workspace under the cursor, `c` asks
+for a name and a profile (claude, codex, or shell) and opens that, `e`
+renames, `[` and `]` swap the window with its neighbour, and `D` closes it
+after a `y`. The list follows tmux's window order, so a moved window's row
+moves with it. The CLI has the same verbs: `eg launch`, `eg rename`, `eg
+move` and `eg kill`.
+
 ## What else it shows
 
 The header carries the box's cpu (with a sparkline of the last samples),
@@ -142,6 +152,11 @@ by name with its keys, and an action that does not apply says why.
 | `tab`, `z`     | fold or unfold this level: the environment or workspace under the cursor (on a window, its workspace) |
 | `i`            | type into the window under the cursor, or the one shown in the board's focused panel |
 | `h` `l` `J` `K` | on a board: previous or next tab, previous or next panel |
+| `s`            | new shell in this workspace (shell, shell2, …)            |
+| `c`            | new window in this workspace: `name [claude\|codex\|shell] [dir]` |
+| `e`            | rename the window                                          |
+| `[` `]`        | move the window up or down in its session                 |
+| `D`            | close the window, after a y; a gone window's record is forgotten |
 | `A`            | show only agents that need you                            |
 | `/`            | filter by workspace, agent, state, directory              |
 | `m`            | type a line into the agent                                |
@@ -257,8 +272,10 @@ observation, `interrupted` with source `eg`, acknowledges the attention, and
 lets the agent's next hook report replace it. Profiles for agents that stop
 on Ctrl-C set `interrupt = ["C-c"]`.
 
-`eg forget AGENT` drops the record of an agent whose window is gone; live
-agents cannot be forgotten. `eg reset AGENT` discards an agent's recorded
+`eg kill AGENT` closes an agent's window, `eg rename AGENT NAME` renames
+it, and `eg move AGENT DELTA` moves it along its session. `eg forget AGENT`
+drops the record of an agent whose window is gone; live agents cannot be
+forgotten. `eg reset AGENT` discards an agent's recorded
 state when an operator knows it is wrong; it shows `unknown` (source `eg`)
 until the agent's next report.
 

@@ -128,7 +128,7 @@ func (m *Model) actions() []Action {
 			return m.call("agent.ack", m.selectedRef(), nil, "%s acknowledged")
 		}},
 		{"agent.send", "Send a line to the agent", needsPane, func(m *Model) tea.Cmd { return m.openPrompt(promptSend) }},
-		{"agent.launch", "Launch an agent in a project", always, func(m *Model) tea.Cmd { return m.openPrompt(promptLaunch) }},
+		{"agent.launch", "New window in this workspace: an agent (claude, codex) or a shell", always, func(m *Model) tea.Cmd { return m.openPrompt(promptLaunch) }},
 		{"agent.resume", "Resume: reopen the window as it ran before (an agent continues its last session)", func(m *Model) (bool, string) {
 			a := m.selected()
 			if a == nil {
@@ -143,16 +143,21 @@ func (m *Model) actions() []Action {
 			return m.call("agent.launch", map[string]any{"workspace": a.WorkspaceID, "name": a.Name, "resume": true, "profile": a.Profile}, nil, "%s resumed")
 		}},
 		{"workspace.create", "New project: directory + agent", always, func(m *Model) tea.Cmd { return m.openPrompt(promptNew) }},
-		{"agent.forget", "Forget a gone agent's record", func(m *Model) (bool, string) {
-			a := m.selected()
-			if a == nil {
-				return false, "no agent selected"
+		{"window.close", "Close the window (asks first); a gone window's record is forgotten", needsAgent, func(m *Model) tea.Cmd {
+			if a := m.selected(); a.Lifecycle == model.LifecycleGone || a.Lifecycle == model.LifecycleUnknown {
+				return m.call("agent.forget", m.selectedRef(), nil, "%s forgotten")
 			}
-			if a.Lifecycle != model.LifecycleGone {
-				return false, a.Name + " is " + string(a.Lifecycle) + ", not gone"
+			return m.openPrompt(promptKill)
+		}},
+		{"window.shell", "New shell in this workspace", func(m *Model) (bool, string) {
+			if m.env() == nil {
+				return false, "no environment selected"
 			}
 			return true, ""
-		}, func(m *Model) tea.Cmd { return m.call("agent.forget", m.selectedRef(), nil, "%s forgotten") }},
+		}, (*Model).newShell},
+		{"window.rename", "Rename the window", needsWindow, func(m *Model) tea.Cmd { return m.openPrompt(promptRename) }},
+		{"window.move_up", "Move the window up one place in its session", needsWindow, func(m *Model) tea.Cmd { return m.moveWindow(-1) }},
+		{"window.move_down", "Move the window down one place in its session", needsWindow, func(m *Model) tea.Cmd { return m.moveWindow(1) }},
 		{"view.filter", "Filter agents", always, func(m *Model) tea.Cmd { return m.openFilter() }},
 		{"view.attention", "Toggle attention-only view", always, func(m *Model) tea.Cmd {
 			m.attentionOnly = !m.attentionOnly

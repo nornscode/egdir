@@ -431,6 +431,24 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 			return nil, perr
 		}
 		return s.Ack(ctx, p.Agent)
+	case "window.kill":
+		p, perr := decode[proto.AgentRef](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.Kill(ctx, p.Agent)
+	case "window.rename":
+		p, perr := decode[proto.RenameParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.Rename(ctx, p)
+	case "window.move":
+		p, perr := decode[proto.MoveParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.Move(ctx, p)
 	case "agent.launch":
 		p, perr := decode[proto.LaunchParams](req.Params)
 		if perr != nil {

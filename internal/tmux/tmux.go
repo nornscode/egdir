@@ -208,6 +208,33 @@ func (s Server) NewWindow(ctx context.Context, session, name, dir, shellCommand 
 	return strings.TrimSpace(out), err
 }
 
+// KillWindow closes a window and everything in it.
+func (s Server) KillWindow(ctx context.Context, window string) error {
+	_, err := s.run(ctx, "kill-window", "-t", window)
+	return err
+}
+
+// RenameWindow gives a window a new name.
+func (s Server) RenameWindow(ctx context.Context, window, name string) error {
+	_, err := s.run(ctx, "rename-window", "-t", window, name)
+	return err
+}
+
+// SwapWindows exchanges two windows' places.
+func (s Server) SwapWindows(ctx context.Context, a, b string) error {
+	_, err := s.run(ctx, "swap-window", "-d", "-s", a, "-t", b)
+	return err
+}
+
+// WindowIDs lists a session's windows in index order.
+func (s Server) WindowIDs(ctx context.Context, session string) ([]string, error) {
+	out, err := s.run(ctx, "list-windows", "-t", "="+session+":", "-F", "#{window_id}")
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(out), nil
+}
+
 // KeepOnExit makes a window keep its pane after the command exits, so an
 // agent that dies leaves its last screen and a dead pane, not a vanished
 // window. RespawnPane restarts it in place.

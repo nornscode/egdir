@@ -192,6 +192,112 @@ func (s *Service) Forget(ctx context.Context, ref string) *proto.Error {
 	return nil
 }
 
+// windowOf is the agent, its server and its workspace, when it still has a window.
+func (s *Service) windowOf(ref string) (*model.Agent, tmux.Server, *model.Workspace, *proto.Error) {
+	a, perr := s.resolve(ref)
+	if perr != nil {
+		return nil, tmux.Server{}, nil, perr
+	}
+	if a.WindowID == "" || a.Lifecycle == model.LifecycleGone || a.Lifecycle == model.LifecycleUnknown {
+		return nil, tmux.Server{}, nil, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("%s has no window (%s)", a.Name, a.Lifecycle)}
+	}
+	w := s.workspaces[a.WorkspaceID]
+	if w == nil {
+		return nil, tmux.Server{}, nil, &proto.Error{Code: proto.ErrNotFound, Message: "workspace of " + a.Name + " is gone"}
+	}
+	return a, s.server(w), w, nil
+}
+
+// Kill closes the agent's window; whatever ran there ends with it.
+func (s *Service) Kill(ctx context.Context, ref string) (proto.AgentView, *proto.Error) {
+	s.mu.Lock()
+	a, server, w, perr := s.windowOf(ref)
+	if perr != nil {
+		s.mu.Unlock()
+		return proto.AgentView{}, perr
+	}
+	id, window := a.ID, a.WindowID
+	s.mu.Unlock()
+	if err := server.KillWindow(ctx, window); err != nil {
+		return proto.AgentView{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a = s.agents[id]
+	if a == nil {
+		return proto.AgentView{}, nil
+	}
+	a.Lifecycle, a.WindowID, a.PaneID = model.LifecycleGone, "", ""
+	s.record(ctx, store.EventRecord{AgentID: a.ID, WorkspaceID: w.ID, Window: a.Name, Kind: "window.killed", Source: model.SourceEg, At: s.now(), ReceivedAt: s.now()})
+	s.save(ctx, a)
+	s.hub.Publish(proto.Event{Type: "agent.changed", At: s.now(), Agent: ptr(s.view(a))})
+	return s.view(a), nil
+}
+
+// Rename gives the agent's window a new name.
+func (s *Service) Rename(ctx context.Context, p proto.RenameParams) (proto.AgentView, *proto.Error) {
+	if p.Name == "" || strings.ContainsAny(p.Name, " :./") {
+		return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: "a name is a tmux window name: no spaces, ':', '.', or '/'"}
+	}
+	s.mu.Lock()
+	a, server, _, perr := s.windowOf(p.Agent)
+	if perr != nil {
+		s.mu.Unlock()
+		return proto.AgentView{}, perr
+	}
+	id, window := a.ID, a.WindowID
+	s.mu.Unlock()
+	if err := server.RenameWindow(ctx, window, p.Name); err != nil {
+		return proto.AgentView{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a = s.agents[id]
+	if a == nil {
+		return proto.AgentView{}, nil
+	}
+	a.Name = p.Name
+	s.save(ctx, a)
+	s.hub.Publish(proto.Event{Type: "agent.changed", At: s.now(), Agent: ptr(s.view(a))})
+	return s.view(a), nil
+}
+
+// Move swaps the agent's window with the one Delta places along in its session.
+func (s *Service) Move(ctx context.Context, p proto.MoveParams) (proto.AgentView, *proto.Error) {
+	s.mu.Lock()
+	a, server, w, perr := s.windowOf(p.Agent)
+	if perr != nil {
+		s.mu.Unlock()
+		return proto.AgentView{}, perr
+	}
+	id, window, session := a.ID, a.WindowID, w.Session
+	s.mu.Unlock()
+	ids, err := server.WindowIDs(ctx, session)
+	if err != nil {
+		return proto.AgentView{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+	}
+	at := -1
+	for i, wid := range ids {
+		if wid == window {
+			at = i
+		}
+	}
+	to := at + p.Delta
+	if at < 0 || to < 0 || to >= len(ids) || p.Delta == 0 {
+		return proto.AgentView{}, &proto.Error{Code: proto.ErrUnavailable, Message: "nothing to swap with in that direction"}
+	}
+	if err := server.SwapWindows(ctx, window, ids[to]); err != nil {
+		return proto.AgentView{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+	}
+	s.Reconcile(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if a = s.agents[id]; a != nil {
+		return s.view(a), nil
+	}
+	return proto.AgentView{}, nil
+}
+
 // Send types a line into the agent.
 func (s *Service) Send(ctx context.Context, p proto.SendParams) *proto.Error {
 	if strings.TrimSpace(p.Text) == "" {

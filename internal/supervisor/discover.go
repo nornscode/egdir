@@ -219,6 +219,10 @@ func (s *Service) reconcileWorkspace(ctx context.Context, w *model.Workspace, se
 		case model.Shells[p.Command] || p.Command == "":
 			lifecycle = model.LifecycleShell
 		}
+		if a.Index != p.WindowIdx {
+			a.Index = p.WindowIdx
+			s.hub.Publish(proto.Event{Type: "agent.changed", At: now, Agent: ptr(s.view(a))})
+		}
 		changed := created || a.WindowID != p.WindowID || a.PaneID != p.PaneID || a.Name != p.WindowName || a.Dir != p.Path ||
 			a.Command != p.Command || a.Lifecycle != lifecycle || !a.LastActivityAt.Equal(p.Activity) || a.Dead != p.Dead
 		if a.Lifecycle == model.LifecycleLive && lifecycle != model.LifecycleLive {

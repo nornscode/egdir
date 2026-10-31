@@ -46,6 +46,8 @@ const (
 	promptSend promptKind = iota
 	promptLaunch
 	promptNew
+	promptRename
+	promptKill
 )
 
 // Env is one place agents live, with its own supervisor: this machine, a
@@ -546,6 +548,60 @@ func (m *Model) cyclePanel(d int) tea.Cmd {
 	n := len(ps)
 	p := ps[((idx+d)%n+n)%n]
 	return m.pickTab(r.wsID, p.name, p.sel, false)
+}
+
+// promptWorkspace is the workspace a new window goes in: the one under the
+// cursor, else the environment's main one.
+func (m *Model) promptWorkspace() string {
+	if m.cursor >= 0 && m.cursor < len(m.rows) {
+		if ws := m.rowWorkspace(m.rows[m.cursor]); ws != "" {
+			return ws
+		}
+	}
+	return "main"
+}
+
+func (m *Model) promptWorkspaceName() string {
+	id := m.promptWorkspace()
+	if e := m.env(); e != nil {
+		for _, ws := range e.state.Workspaces {
+			if ws.ID == id {
+				return ws.Name
+			}
+		}
+	}
+	return id
+}
+
+// newShell opens a shell window in the workspace under the cursor, named
+// shell, shell2, shell3 as needed.
+func (m *Model) newShell() tea.Cmd {
+	e := m.env()
+	if e == nil {
+		return nil
+	}
+	ws := m.promptWorkspace()
+	taken := map[string]bool{}
+	for _, a := range e.state.Agents {
+		if a.WorkspaceID == ws && a.Lifecycle != model.LifecycleGone {
+			taken[a.Name] = true
+		}
+	}
+	name := "shell"
+	for n := 2; taken[name]; n++ {
+		name = fmt.Sprintf("shell%d", n)
+	}
+	return m.call("agent.launch", proto.LaunchParams{Name: name, Workspace: ws, Profile: "shell"}, nil, "opened "+name)
+}
+
+// moveWindow swaps the selected window with its neighbour d places along.
+func (m *Model) moveWindow(d int) tea.Cmd {
+	a := m.selected()
+	if a == nil {
+		return nil
+	}
+	m.selectedID = a.ID // follow the row to its new place
+	return m.call("window.move", proto.MoveParams{AgentRef: m.selectedRef(), Delta: d}, nil, "")
 }
 
 // rowWorkspace is the workspace a row belongs to, or "" for an environment header.
@@ -1058,11 +1114,17 @@ func (m *Model) openPrompt(kind promptKind) tea.Cmd {
 		m.input.Prompt = "send to " + m.selected().Name + ": "
 		m.input.Placeholder = "one line, Enter sends"
 	case promptLaunch:
-		m.input.Prompt = "launch: "
-		m.input.Placeholder = "name [profile] [dir]    e.g. norns claude"
+		m.input.Prompt = "new window in " + m.promptWorkspaceName() + ": "
+		m.input.Placeholder = "name [claude|codex|shell] [dir]    e.g. api codex"
 	case promptNew:
 		m.input.Prompt = "new project: "
 		m.input.Placeholder = "name [git-url]"
+	case promptRename:
+		m.input.Prompt = "rename " + m.selected().Name + " to: "
+		m.input.Placeholder = "a tmux window name"
+	case promptKill:
+		m.input.Prompt = "close " + m.selected().Workspace + "/" + m.selected().Name + " and end what runs in it? "
+		m.input.Placeholder = "y to close, anything else keeps it"
 	}
 	return m.input.Focus()
 }
@@ -1077,17 +1139,21 @@ func (m *Model) submitPrompt(text string) tea.Cmd {
 	case promptSend:
 		return m.call("agent.send", proto.SendParams{AgentRef: m.selectedRef(), Text: text}, nil, "sent to %s")
 	case promptLaunch:
-		p := proto.LaunchParams{Name: f[0]}
+		p := proto.LaunchParams{Name: f[0], Workspace: m.promptWorkspace()}
 		if len(f) > 1 {
 			p.Profile = f[1]
 		}
 		if len(f) > 2 {
 			p.Dir = f[2]
 		}
-		if a := m.selected(); a != nil {
-			p.Workspace = a.WorkspaceID
+		return m.call("agent.launch", p, nil, "opened "+p.Name)
+	case promptRename:
+		return m.call("window.rename", proto.RenameParams{AgentRef: m.selectedRef(), Name: f[0]}, nil, "renamed to "+f[0])
+	case promptKill:
+		if strings.ToLower(f[0]) != "y" && strings.ToLower(f[0]) != "yes" {
+			return nil
 		}
-		return m.call("agent.launch", p, nil, "launched "+p.Name)
+		return m.call("window.kill", m.selectedRef(), nil, "%s closed")
 	case promptNew:
 		p := proto.CreateWorkspaceParams{Name: f[0]}
 		if len(f) > 1 {
@@ -1396,6 +1462,9 @@ func (m *Model) envRows(e *env, q string) []row {
 			gi, gj := agents[i].Lifecycle == model.LifecycleGone, agents[j].Lifecycle == model.LifecycleGone
 			if gi != gj {
 				return gj
+			}
+			if agents[i].Index != agents[j].Index {
+				return agents[i].Index < agents[j].Index // tmux's own order, so moving a window moves its row
 			}
 			return agents[i].Name < agents[j].Name
 		})
@@ -2046,6 +2115,9 @@ func (m *Model) boardPanels(e *env, wsID string) []boardPanelView {
 			ai, aj := wins[i].Attention != model.AttentionNone, wins[j].Attention != model.AttentionNone
 			if ai != aj {
 				return ai
+			}
+			if wins[i].Index != wins[j].Index {
+				return wins[i].Index < wins[j].Index
 			}
 			return wins[i].Name < wins[j].Name
 		})

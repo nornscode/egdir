@@ -78,6 +78,7 @@ type Agent struct {
 	Profile         string      `json:"profile,omitempty"`
 	ServerID        string      `json:"server_id,omitempty"` // tmux server pid the window id belongs to
 	WindowID        string      `json:"window_id,omitempty"`
+	Index           int         `json:"index,omitempty"` // the window's place in its session, for ordering
 	PaneID          string      `json:"pane_id,omitempty"`
 	Dir             string      `json:"dir,omitempty"`
 	Command         string      `json:"command,omitempty"` // pane 0's current command

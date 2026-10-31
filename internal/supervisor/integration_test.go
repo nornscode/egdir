@@ -458,3 +458,53 @@ func TestWatchRestoresWindowSize(t *testing.T) {
 		t.Fatal("window still pinned to a manual size after the watch ended")
 	}
 }
+
+// TestWindowOperations: rename, move, and kill act on the tmux window and
+// the record follows.
+func TestWindowOperations(t *testing.T) {
+	srv := testServer(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	if _, err := srv.NewSession(ctx, "main", "one", dir, "sleep 300"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.NewWindow(ctx, "main", "two", dir, "sleep 300", nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	svc, st := testService(t, srv, dir)
+	defer st.Close()
+	svc.Reconcile(ctx)
+	one, _ := svc.Agent("main/one")
+	two, _ := svc.Agent("main/two")
+	if one.Index >= two.Index {
+		t.Fatalf("window order: one %d two %d", one.Index, two.Index)
+	}
+	if _, perr := svc.Rename(ctx, proto.RenameParams{AgentRef: proto.AgentRef{Agent: one.ID}, Name: "uno"}); perr != nil {
+		t.Fatal(perr)
+	}
+	if a, perr := svc.Agent("main/uno"); perr != nil || a.ID != one.ID {
+		t.Fatalf("renamed window not found: %v %+v", perr, a)
+	}
+	if _, perr := svc.Move(ctx, proto.MoveParams{AgentRef: proto.AgentRef{Agent: one.ID}, Delta: 1}); perr != nil {
+		t.Fatal(perr)
+	}
+	one, _ = svc.Agent("main/uno")
+	two, _ = svc.Agent("main/two")
+	if one.Index <= two.Index {
+		t.Fatalf("after move: uno %d two %d", one.Index, two.Index)
+	}
+	if _, perr := svc.Move(ctx, proto.MoveParams{AgentRef: proto.AgentRef{Agent: one.ID}, Delta: 1}); perr == nil {
+		t.Fatal("moving past the end should fail")
+	}
+	if _, perr := svc.Kill(ctx, two.ID); perr != nil {
+		t.Fatal(perr)
+	}
+	svc.Reconcile(ctx)
+	if a, _ := svc.Agent("main/two"); a.Lifecycle != model.LifecycleGone {
+		t.Fatalf("killed window: %v", a.Lifecycle)
+	}
+	if ids, _ := srv.WindowIDs(ctx, "main"); len(ids) != 1 {
+		t.Fatalf("windows left: %v", ids)
+	}
+}
