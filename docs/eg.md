@@ -94,20 +94,42 @@ holds. Configure them as
 `[remote] host` is one environment called `box`, and nothing at all is
 this machine, `local`. `n` jumps to the next window that needs you.
 
-## The workspace board
+## The prompt, threads, and the conversation
 
-Select a workspace's row and the right side becomes its board: a panel
-for its agents, one for its shells (editors and other tools sit there
-too), and one for its servers, each a row of tabs over the window shown.
-Windows that need you come
-first in their row. `l` and `h` (or the arrow keys) change the tab in the
-focused panel, `J` and `K` move the focus between panels, and a click on a
-tab shows that window. `i`, or a click on the window itself, starts
-typing into it right there: the panel heading turns into a yellow
-`TYPING INTO` banner, the list dims, and the board keeps updating around
-it; `ctrl+]` returns. The board captures every window a few times a second
-(one capture per workspace per tick, inside the container for a container
-workspace) and faster while you type.
+`eg` opens as a prompt and nothing else. A sentence typed there starts a
+thread (`thread.new`, named from its first three words: "Fix the login,
+please" becomes `fix-the-login`), and the thread's rows appear above
+the prompt: the environment, the workspace, the thread with its rolled-up
+state, what it is waiting on, and its age, and beneath it, indented, the
+thread's windows. Windows outside any thread sit under their workspace as
+before. Closed threads are not shown. The header and footer come with the
+first row and leave with the last, so an empty box is a prompt again.
+
+The right panel is the selected agent's conversation, read from its
+transcript (`transcript.read`, then `transcript` pushes as Claude writes):
+your lines in the prompt colour, the agent's text wrapped to the panel, a
+tool call dimmed on one line (`Bash  go test ./...`), a result dimmed and
+cut to two lines, an open ask in the attention colour. Selecting a thread
+shows its agent's conversation. The panel follows new lines until you
+scroll up; `G` follows again. A selected shell has no transcript, so its
+panel is a glance at the last lines of its pane (`agent.peek`, refreshed
+each second), and Enter attaches to it.
+
+The prompt line is local: you see what you type, and Enter sends it to the
+selected agent or thread with `agent.send`, the same as `eg send`. The line
+is never echoed into the conversation; it appears there when Claude writes
+it to the transcript. The prompt names where the line goes (`fix-login >`,
+or a bare `>` when nothing is selected and a line starts a thread). `esc`
+clears the line, then returns the keys to the list; `:` on an empty line
+opens the palette; up and down pick another target without leaving the
+line.
+
+While the selected agent has an ask open, a card sits above the prompt. A
+permission ask shows the tool, its argument, and the answers: `1` allow,
+`2` allow always, `3` deny, or `y` and `n`, each sent to the pane with
+`agent.send`. Any other ask (a question with options, a dialog) is one line
+with its message and "enter to answer in the pane"; Enter attaches, and the
+card clears with the agent's next report.
 
 ## A tmux of its own
 
@@ -137,12 +159,11 @@ move` and `eg kill`.
 
 ## What else it shows
 
-An agent's block shows its process tree (pid, CPU, RSS,
-process count, time up) and, for agents in `main`, its git branch and how
-many tracked files it has changed. A
-window counts as running an agent when a profile's command is found among
+A window counts as running an agent when a profile's command is found among
 the processes on its pane's tty, which is how Claude Code's native install,
-whose binary is named after its version, is recognised.
+whose binary is named after its version, is recognised. A window whose
+profile has no command (a shell, an editor) is a shell to eg: its row has
+no state, and its panel is a glance at its pane.
 
 ## The keyboard
 
@@ -152,45 +173,34 @@ by name with its keys, and an action that does not apply says why.
 
 | key            | action                                                   |
 |----------------|----------------------------------------------------------|
-| `j` `k`        | move (headers are skipped); `g g` `G` top and bottom      |
-| `enter`, `i`, or click | interact: type into the agent in the right pane; `ctrl+]` leaves |
-| `f`            | full screen: hand this whole terminal to the agent's pane  |
-| `'`            | focus the agent you focused last                          |
-| `n`            | jump to the next agent that needs you                     |
-| `enter`        | on a window: type into it; on a workspace row: type into the board's focused tile; on an environment heading: fold everything except the path to it, or unfold everything |
-| `tab`, `z`     | fold or unfold this level: the environment or workspace under the cursor (on a window, its workspace) |
-| `i`            | type into the window under the cursor, or the one shown in the board's focused panel |
-| `h` `l` `J` `K` | on a board: previous or next tab, previous or next panel |
+| `j` `k`        | move (headers are skipped); `g g` `G` top and bottom; in the panel, scroll |
+| `i`, `m`       | type at the prompt: Enter sends the line to the selected agent or thread, or starts a thread when nothing is selected; `esc` clears, then returns to the list |
+| `l`, `h` (or the arrow keys) | move the keys to the conversation panel, and back to the list; `esc` comes back too |
+| `enter`        | on a shell, attach; on an agent with a question open, attach to answer it; on any other agent or thread, type at the prompt; on a heading, fold or unfold |
+| `f`            | attach: hand this whole terminal to the agent's pane (on a thread, its agent's) |
+| `'`            | attach to the agent you were in last                      |
+| `n`            | next thread that needs you, then next window outside a thread |
+| `1` `2` `3`, `y` `n` | answer an open permission ask (shown above the prompt); a digit on an empty prompt line answers too |
+| `tab`, `z`     | fold or unfold this level: the environment, workspace, or thread under the cursor (on a window, what holds it) |
 | `shift+left` `shift+right` | narrow or widen the list (`<` `>` too, or drag the divider); the width is remembered |
 | `s`            | new shell in this workspace (shell, shell2, …)            |
 | `c`            | new window in this workspace: `name [claude\|codex\|shell] [dir]` |
 | `e`            | rename the window                                          |
 | `[` `]`        | move the window up or down in its session                 |
-| `D`            | close the window, after a y; a gone window's record is forgotten |
-| `A`            | show only agents that need you                            |
-| `/`            | filter by workspace, agent, state, directory              |
-| `m`            | type a line into the agent                                |
-| `x`            | interrupt: send the profile's interrupt key to that pane  |
+| `D`            | close the window, after a y; a gone window's record is forgotten; on a thread, close the thread |
+| `x`            | interrupt: send the profile's interrupt key to that pane; on a thread's row, close the thread after a y that names it |
+| `A`            | show only threads and agents that need you                |
+| `/`            | filter by workspace, thread, agent, state, directory      |
 | `a`            | acknowledge: clear its attention until it reports again   |
 | `c` `R` `C`    | launch, resume, new project                               |
-| `p` `r`        | toggle the preview pane, refresh from tmux now            |
+| `r`            | refresh from tmux now                                     |
 | `q`            | quit; agents keep running                                 |
 
-Interact mode, `Enter`, `i`, or a click on the right pane, keeps the list and turns
-the right pane into the agent's screen: tmux renders the pane (colors and
-all, `capture-pane -e`), the TUI shows it at about ten frames a second with
-the agent's cursor where tmux says it is, and every key you press is
-forwarded to that pane in order (`send-keys`). `ctrl+]` returns to the
-list; no agent uses that key. The list keeps one width in every mode, and
-the pane is sized to the panel whenever no tmux client is attached to its
-session (a container, or a box session nobody is in), so the agent lays
-itself out once for the space you see. A session someone is attached to
-owns its windows' size, so those keep it and you see the bottom rows,
-where the prompt is; the palette's "fit" action resizes anyway. Frames are
-pushed only once two consecutive samples agree, so a program's mid-repaint
-states never show. There is no
-terminal emulator in the middle: tmux is the terminal, the TUI is a window
-onto it.
+There is no pane mirror. The panel renders the transcript, not the screen,
+so it scrolls and wraps and never guesses at what Claude is drawing: the
+input box, its menus, and `AskUserQuestion`'s options stay in the real
+pane, one key away. Closing a thread from the TUI asks first, naming the
+thread, and runs `thread.close`.
 
 Attach mode, `f`, hands your whole terminal to the agent's real pane
 for when you want scrollback, copy mode, or the full width. `prefix g`
