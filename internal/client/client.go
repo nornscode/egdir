@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -52,6 +53,14 @@ func Connect(socket, exe string, logPath string) (*Client, error) {
 	}
 	cmd := exec.Command(exe, "daemon")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	// Born from inside a tmux pane or not, the daemon serves the server its config names.
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "TMUX=") && !strings.HasPrefix(kv, "TMUX_PANE=") {
+			env = append(env, kv)
+		}
+	}
+	cmd.Env = env
 	if logPath != "" {
 		if f, ferr := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); ferr == nil {
 			cmd.Stdout, cmd.Stderr = f, f

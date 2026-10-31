@@ -349,7 +349,11 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 	if dir == "" {
 		dir = filepath.Join(w.Location, p.Name)
 	}
-	if w.Kind == "main" {
+	if w.Kind == "session" && p.Dir == "" && (existing == nil || existing.Dir == "") {
+		s.mu.Unlock()
+		return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("session %s has no project directory; give one with -d", w.Name)}
+	}
+	if w.Kind == "main" || w.Kind == "session" {
 		if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 			s.mu.Unlock()
 			return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("%s is not a directory; `eg new %s [git-url]` creates a project", dir, p.Name)}

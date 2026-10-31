@@ -14,10 +14,41 @@ import (
 	"github.com/nornscode/egdir/internal/tmux"
 )
 
-// reconcileLocal reads the box's own tmux session.
+// reconcileLocal reads every session of the box's own tmux: the configured
+// one is "main", where projects live and launches go; every other session
+// (eg's private viewers excepted) is a workspace of kind "session", read and
+// typed into like any other.
 func (s *Service) reconcileLocal(ctx context.Context) {
 	w := &model.Workspace{ID: "main", Name: "main", Kind: "main", Session: s.cfg.Tmux.MainSession, Location: s.cfg.Paths.Projects}
 	s.reconcileWorkspace(ctx, w, s.local)
+	sessions, err := s.local.Sessions(ctx)
+	if err != nil {
+		return
+	}
+	seen := map[string]bool{}
+	for _, name := range sessions {
+		if name == s.cfg.Tmux.MainSession || strings.HasPrefix(name, "eg-") {
+			continue
+		}
+		id := "session:" + name
+		seen[id] = true
+		s.reconcileWorkspace(ctx, &model.Workspace{ID: id, Name: name, Kind: "session", Session: name}, s.local)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, w := range s.workspaces {
+		if w.Kind == "session" && !seen[id] {
+			for aid, a := range s.agents {
+				if a.WorkspaceID == id {
+					delete(s.agents, aid)
+					s.hub.Publish(proto.Event{Type: "agent.removed", At: s.now(), Agent: &proto.AgentView{Agent: *a, Workspace: w.Name}})
+				}
+			}
+			delete(s.workspaces, id)
+			_ = s.store.DeleteWorkspace(ctx, id)
+			s.hub.Publish(proto.Event{Type: "workspace.removed", At: s.now(), Workspace: w})
+		}
+	}
 }
 
 // managedRecord is what box/runtime.py writes per workspace. Only these
@@ -136,8 +167,8 @@ func (s *Service) reconcileWorkspace(ctx context.Context, w *model.Workspace, se
 	if s.unreachable[w.ID] {
 		delete(s.unreachable, w.ID)
 	}
-	if !ok && w.Kind == "main" {
-		// No main session: nothing to show, but keep what we know as gone.
+	if !ok && (w.Kind == "main" || w.Kind == "session") {
+		// No such session: nothing to show, but keep what we know as gone.
 		if _, known := s.workspaces[w.ID]; !known {
 			return
 		}

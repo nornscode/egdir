@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"sort"
 	"strconv"
@@ -29,6 +30,7 @@ type ExecRunner struct{}
 
 func (ExecRunner) Run(ctx context.Context, argv []string) (string, error) {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Env = withoutTmux(os.Environ())
 	out, err := cmd.Output()
 	if err != nil {
 		var ee *exec.ExitError
@@ -38,6 +40,20 @@ func (ExecRunner) Run(ctx context.Context, argv []string) (string, error) {
 		return "", fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
 	}
 	return string(out), nil
+}
+
+// withoutTmux drops $TMUX and $TMUX_PANE: a daemon started from inside a
+// tmux pane must talk to the server named in its config, not the one it
+// happened to be born in.
+func withoutTmux(env []string) []string {
+	out := env[:0:0]
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "TMUX=") || strings.HasPrefix(kv, "TMUX_PANE=") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
 }
 
 // Server is one tmux server.
@@ -93,7 +109,8 @@ const paneFormat = "#{session_name}" + sep + "#{window_id}" + sep + "#{window_na
 // Panes lists every pane of one session. A missing session is not an error:
 // it returns no panes and ok=false.
 func (s Server) Panes(ctx context.Context, session string) (panes []Pane, ok bool, err error) {
-	out, err := s.run(ctx, "list-panes", "-s", "-t", session, "-F", paneFormat)
+	// "=name" makes tmux match the session exactly, instead of a window that happens to share the name.
+	out, err := s.run(ctx, "list-panes", "-s", "-t", "="+session, "-F", paneFormat)
 	if err != nil {
 		if strings.Contains(err.Error(), "can't find session") || strings.Contains(err.Error(), "no server running") ||
 			strings.Contains(err.Error(), "No such file") {
@@ -141,6 +158,18 @@ func FirstPanes(panes []Pane) []Pane {
 		out = append(out, p)
 	}
 	return out
+}
+
+// Sessions lists the server's sessions.
+func (s Server) Sessions(ctx context.Context) ([]string, error) {
+	out, err := s.run(ctx, "list-sessions", "-F", "#{session_name}")
+	if err != nil {
+		if strings.Contains(err.Error(), "no server running") || strings.Contains(err.Error(), "No such file") {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return strings.Fields(out), nil
 }
 
 // HasSession reports whether the session exists.
@@ -459,6 +488,7 @@ func (s Server) StreamScreen(ctx context.Context, target string, interval time.D
 	}
 	argv = append(argv, "sh", "-c", script)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Env = withoutTmux(os.Environ())
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	lifeline, err := cmd.StdinPipe()
@@ -534,6 +564,7 @@ func (s Server) OpenKeySink(ctx context.Context, target string) (*KeySink, error
 	}
 	argv = append(argv, "sh") // reads commands from stdin; exits at EOF, so it cannot outlive us
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Env = withoutTmux(os.Environ())
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	in, err := cmd.StdinPipe()

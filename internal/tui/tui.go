@@ -408,6 +408,38 @@ func (m *Model) interactStart() tea.Cmd {
 	return tea.Batch(m.watch(), m.call("agent.ack", proto.AgentRef{Agent: a.ID}, nil, ""))
 }
 
+// pickEnv jumps to environment n, unfolds it, and folds the others when it
+// was the only one asked for (press the same digit again to see all).
+func (m *Model) pickEnv(n int) tea.Cmd {
+	if n >= len(m.envs) {
+		return nil
+	}
+	target := m.envs[n]
+	alreadySolo := !target.collapsed
+	for _, e := range m.envs {
+		if e != target && !e.collapsed {
+			alreadySolo = false
+		}
+	}
+	for _, e := range m.envs {
+		e.collapsed = alreadySolo != (e == target) // solo it; a second press unfolds everything
+		if alreadySolo {
+			e.collapsed = false
+		}
+	}
+	m.selectedID = ""
+	m.rebuild()
+	for i, r := range m.rows {
+		if r.envHeader && r.env == target {
+			m.cursor = i
+			m.snap(1)
+			m.afterMove()
+			break
+		}
+	}
+	return m.watch()
+}
+
 // toggleEnv collapses or expands the environment under the cursor.
 func (m *Model) toggleEnv() tea.Cmd {
 	if e := m.env(); e != nil {
@@ -717,7 +749,11 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.input, cmd = m.input.Update(msg)
 		return m, cmd
 	}
-	// Navigate mode. Two-key chords ("g g") wait for their second key.
+	// Navigate mode. A digit picks an environment: 1 is the first group, and so on.
+	if len(k) == 1 && k[0] >= '1' && k[0] <= '9' && m.pendingKey == "" {
+		return m, m.pickEnv(int(k[0] - '1'))
+	}
+	// Two-key chords ("g g") wait for their second key.
 	if m.pendingKey != "" {
 		k = m.pendingKey + " " + k
 		m.pendingKey = ""
@@ -1027,9 +1063,10 @@ func (m *Model) rebuild() {
 // envRows lists one environment's workspaces, windows, servers, and tunnels.
 func (m *Model) envRows(e *env, q string) []row {
 	ws := append([]model.Workspace{}, e.state.Workspaces...)
+	rank := map[string]int{"main": 0, "session": 1, "managed": 2}
 	sort.SliceStable(ws, func(i, j int) bool {
-		if (ws[i].Kind == "main") != (ws[j].Kind == "main") {
-			return ws[i].Kind == "main"
+		if rank[ws[i].Kind] != rank[ws[j].Kind] {
+			return rank[ws[i].Kind] < rank[ws[j].Kind]
 		}
 		return ws[i].Name < ws[j].Name
 	})

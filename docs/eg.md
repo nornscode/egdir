@@ -81,7 +81,11 @@ cloud, only `[remote] host` changes. Workspace ports still come back with
 
 The list is grouped by environment: this machine, a box, a cloud box, each
 with its own supervisor and its own row at the top of its group, folded or
-unfolded with `z` or Enter. Selecting the row shows the machine: load,
+unfolded with `z` or Enter; a digit shows that environment alone and the
+same digit again shows all. On a machine, every tmux session is listed: the
+configured `main_session` is where projects live and launches go, and each
+other session is a workspace of its own, read and typed into the same way.
+Selecting the environment's row shows the machine: load,
 memory, disk, processes, uptime, containers. Configure them as
 `[environments.NAME]` tables (`examples/eg.toml`); without that table,
 `[remote] host` is one environment called `box`, and nothing at all is
