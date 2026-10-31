@@ -108,6 +108,15 @@ it; `ctrl+]` returns. The board captures every window a few times a second
 (one capture per workspace per tick, inside the container for a container
 workspace) and faster while you type.
 
+## A tmux of its own
+
+tmux's namespace is the server socket. With `socket_name = "eg"` under
+`[tmux]`, everything eg opens lives on `tmux -L eg`: plain `tmux ls` does
+not show it, `tmux -L eg attach` does, and sessions on the default server
+are left alone and unseen. Run `eg` from inside that server (or any
+terminal) so full screen and `eg back` stay on one server. On the box the
+default server is eg's, so nothing is set there.
+
 ## Managing windows
 
 A workspace's windows are tmux windows, and eg opens, renames, moves and
