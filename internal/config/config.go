@@ -75,7 +75,9 @@ type Profile struct {
 }
 
 type Defaults struct {
-	Profile string `toml:"profile"`
+	Profile    string `toml:"profile"`
+	Open       string `toml:"open"`        // command that opens a local directory; {dir} is replaced (default: the OS opener)
+	OpenRemote string `toml:"open_remote"` // command that opens a directory on a box; {host} and {dir} are replaced (default: VS Code over ssh)
 }
 
 // Duration parses "2s", "10m" in TOML.
@@ -98,7 +100,7 @@ var Actions = []string{
 	"window.close", "window.shell", "window.rename", "window.move_up", "window.move_down",
 	"prompt.focus", "panel.focus", "list.focus",
 	"view.filter", "view.attention", "view.gone", "view.refresh", "view.list_narrower", "view.list_wider",
-	"palette.open", "help.toggle", "app.quit", "env.toggle",
+	"palette.open", "help.toggle", "app.quit", "env.toggle", "open.dir",
 }
 
 func DefaultKeys() map[string][]string {
@@ -112,7 +114,7 @@ func DefaultKeys() map[string][]string {
 		"prompt.focus": {"i", "m"}, "panel.focus": {"l", "right"}, "list.focus": {"h", "left"},
 		"view.filter": {"/"}, "view.attention": {"A"}, "view.gone": {"."}, "view.refresh": {"r"},
 		"view.list_narrower": {"shift+left", "<", "H"}, "view.list_wider": {"shift+right", ">", "L"},
-		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "env.toggle": {"tab", "z"},
+		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "env.toggle": {"tab", "z"}, "open.dir": {"o"},
 	}
 }
 
@@ -239,6 +241,12 @@ func merge(cfg *Config, f Config, meta toml.MetaData) {
 	}
 	if set("defaults", "profile") {
 		cfg.Defaults.Profile = f.Defaults.Profile
+	}
+	if set("defaults", "open") {
+		cfg.Defaults.Open = f.Defaults.Open
+	}
+	if set("defaults", "open_remote") {
+		cfg.Defaults.OpenRemote = f.Defaults.OpenRemote
 	}
 	if set("remote", "host") {
 		cfg.Remote.Host = f.Remote.Host

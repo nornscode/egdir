@@ -24,6 +24,9 @@ return_key   = "g"   # documents the prefix binding in tmux.conf that runs `eg b
 
 [defaults]
 profile = "claude"
+# `o` opens the selected window's, thread's, or workspace's directory outside the terminal.
+# open       = "open {dir}"                                   # this machine; default: the OS opener (open, xdg-open)
+# open_remote = "code --remote ssh-remote+{host} {dir}"       # a box; default: VS Code over ssh when `code` is installed
 
 # On a laptop: drive the box instead of this machine. The supervisor runs on
 # the box; eg forwards its socket over ssh and enters agents with `ssh -t`.
@@ -77,6 +80,7 @@ host = ""   # e.g. "amackera@10.0.0.143" or an ssh config Host
 "view.refresh"         = ["r"]
 "view.list_narrower"   = ["shift+left", "<", "H"]   # or drag the divider with the mouse; the width is remembered
 "view.list_wider"      = ["shift+right", ">", "L"]
+"open.dir"             = ["o"]            # open the directory in Finder, or on a box in VS Code over ssh
 "palette.open"         = ["ctrl+p", ":"]
 "help.toggle"          = ["?"]
 "app.quit"             = ["q", "ctrl+c"]

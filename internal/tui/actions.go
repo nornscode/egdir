@@ -119,6 +119,10 @@ func (m *Model) actions() []Action {
 			return m.call(m.env(), "agent.interrupt", m.selectedRef(), nil, "interrupt sent to "+m.target().Name)
 		}},
 		{"thread.close", "Close the thread (asks first): its windows close, its worktrees go, its branch stays", needsThread, (*Model).closeThread},
+		{"open.dir", "Open the directory outside the terminal: Finder or the file manager here, VS Code over ssh on a box", func(m *Model) (bool, string) {
+			_, why := m.openTarget()
+			return why == "", why
+		}, (*Model).openDir},
 		{"agent.ack", "Acknowledge attention", needsTarget, func(m *Model) tea.Cmd {
 			return m.call(m.env(), "agent.ack", m.selectedRef(), nil, m.target().Name+" acknowledged")
 		}},

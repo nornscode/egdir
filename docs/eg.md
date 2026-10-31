@@ -176,6 +176,7 @@ by name with its keys, and an action that does not apply says why.
 | `j` `k`        | move (headers are skipped); `g g` `G` top and bottom; in the panel, scroll |
 | `i`, `m`       | type at the prompt: Enter sends the line to the selected agent or thread, or starts a thread when nothing is selected (on `main` it asks which project first, offering the last focused window's); `esc` clears, then returns to the list |
 | mouse wheel    | over the panel: scroll the conversation |
+| `o`            | open the row's directory outside the terminal: Finder or the file manager on this machine, VS Code over ssh on a box (`[defaults] open` and `open_remote` in eg.toml override; `{dir}` and `{host}` are replaced); nothing can open a directory inside a container |
 | `l`, `h` (or the arrow keys) | move the keys to the conversation panel, and back to the list; `esc` comes back too |
 | `enter`        | on a shell, attach; on an agent with a question open, attach to answer it; on any other agent or thread, type at the prompt; on a heading, fold or unfold |
 | `f`            | attach: hand this whole terminal to the agent's pane (on a thread, its agent's) |
