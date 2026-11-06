@@ -332,3 +332,11 @@ screen are the second; owned services and cloned databases the third.
 5. The palette covers session `main` as well as workspaces, on the box.
 6. Component secrets, so Fulla runs beside Norns in one workspace.
 7. Stable HTTPS ingress, OAuth callbacks, and webhooks (see workspaces.md).
+8. Moving a thread between hosts, and an agent that decides when. A
+   thread is its branch, its conversation, its memory, and its owned
+   services; `eg thread move THREAD HOST` carries the first three to
+   another host at a turn boundary and starts the services again there.
+   Mobile is a client, not a host: reaching a thread from a phone means
+   it runs on a host that stays awake. The mover is a supervisor method;
+   the manager that calls it when a laptop sleeps or a person moves is
+   an agent with the `eg` CLI, likely Fulla. Phase 4, after services.
