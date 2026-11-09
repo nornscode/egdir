@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/nornscode/egdir/internal/client"
 	"github.com/nornscode/egdir/internal/config"
 	"github.com/nornscode/egdir/internal/model"
 	"github.com/nornscode/egdir/internal/proto"
@@ -1248,3 +1250,60 @@ func TestEmptyThenGrowsThenEmptyAgain(t *testing.T) {
 
 // m0projects is the default projects root the test model's config carries.
 func m0projects() string { return config.Default().Paths.Projects }
+
+// A box with no connection yet is dialed from Init, the screen is not held
+// up, a failed dial shows on the row and is retried quietly, and a dial that
+// answers reports "connected" rather than "reconnected".
+func TestBoxDialsAfterOpen(t *testing.T) {
+	m, _ := testModel(proto.State{})
+	calls := 0
+	m.envs = append(m.envs, &env{Host: Host{Name: "box", Err: "connecting", Redial: func() (*client.Client, error) {
+		calls++
+		return nil, errors.New("ssh: no route to host")
+	}}, idx: 1})
+	cmd := m.Init()
+	if cmd == nil {
+		t.Fatal("Init returned no command")
+	}
+	batch, ok := cmd().(tea.BatchMsg)
+	if !ok {
+		t.Fatal("Init did not return a batch")
+	}
+	var dial tea.Cmd
+	for _, c := range batch {
+		if c == nil {
+			continue
+		}
+		if rn, ok := c().(redialNow); ok && rn.env == 1 {
+			_, dial = m.Update(rn)
+		}
+	}
+	if dial == nil {
+		t.Fatal("Init did not ask to dial the box")
+	}
+	if calls != 0 {
+		t.Fatal("the box was dialed before the screen opened")
+	}
+	res := dial()
+	if calls != 1 {
+		t.Fatalf("redial called %d times, want 1", calls)
+	}
+	_, retry := m.Update(res)
+	if got := m.envs[1].Err; got != "unreachable: ssh: no route to host" {
+		t.Fatalf("Err = %q", got)
+	}
+	if retry == nil {
+		t.Fatal("a failed dial scheduled no retry")
+	}
+	if m.flash != "" {
+		t.Fatalf("a failed first dial flashed %q", m.flash)
+	}
+	m.envs[1].Err = "connecting"
+	m.Update(redialed{env: 1, c: &client.Client{}})
+	if m.flash != "box: connected" {
+		t.Fatalf("flash = %q, want box: connected", m.flash)
+	}
+	if m.envs[1].Err != "" {
+		t.Fatalf("Err after connect = %q", m.envs[1].Err)
+	}
+}

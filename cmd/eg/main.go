@@ -358,17 +358,25 @@ func runTUI(cfg config.Config) error {
 	if err := insideRightTmux(cfg); err != nil {
 		return err
 	}
+	// This machine is dialed before the screen opens, since it answers at
+	// once. A box is dialed from inside the TUI: its ssh can take seconds,
+	// or fail, and the screen must not wait for it.
 	var hosts []tui.Host
 	var errs []string
 	for _, h := range cfg.HostList() {
 		h := h
+		redial := func() (*client.Client, error) { return connectHost(cfg, h) }
+		if box := boxOf(h); box != nil {
+			hosts = append(hosts, tui.Host{Name: h.Name, Box: box, Err: "connecting", Redial: redial})
+			continue
+		}
 		c, err := connectHost(cfg, h)
 		if err != nil {
 			errs = append(errs, h.Name+": "+err.Error())
-			hosts = append(hosts, tui.Host{Name: h.Name, Box: boxOf(h), Err: err.Error(), Redial: func() (*client.Client, error) { return connectHost(cfg, h) }})
+			hosts = append(hosts, tui.Host{Name: h.Name, Err: err.Error(), Redial: redial})
 			continue
 		}
-		hosts = append(hosts, tui.Host{Name: h.Name, Client: c, Box: boxOf(h), Redial: func() (*client.Client, error) { return connectHost(cfg, h) }})
+		hosts = append(hosts, tui.Host{Name: h.Name, Client: c, Redial: redial})
 	}
 	if len(hosts) == len(errs) {
 		return fmt.Errorf("no host answered: %s", strings.Join(errs, "; "))
