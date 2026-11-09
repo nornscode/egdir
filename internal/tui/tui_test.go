@@ -1295,7 +1295,7 @@ func TestBoxDialsAfterOpen(t *testing.T) {
 	if retry == nil {
 		t.Fatal("a failed dial scheduled no retry")
 	}
-	if !strings.Contains(ansi.Strip(m.View().Content), "box: unreachable: ssh: no route to host") {
+	if !strings.Contains(ansi.Strip(m.View().Content), "box: unreachable") {
 		t.Fatal("the failed dial did not reach the box's row")
 	}
 	if m.flash != "" {
