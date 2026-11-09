@@ -6,6 +6,7 @@
 package remote
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -93,8 +94,12 @@ func (t Target) Connect(ctx context.Context) error {
 	argv = append(argv, "-o", "StreamLocalBindUnlink=yes", "-o", "ExitOnForwardFailure=yes", "-N", "-f",
 		"-L", t.Socket()+":"+remoteSock, t.Host)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Stderr = os.Stderr
+	var stderr bytes.Buffer // the TUI may be on screen; nothing goes to the terminal
+	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return fmt.Errorf("forward %s: %s", t.Host, msg)
+		}
 		return fmt.Errorf("forward %s: %w", t.Host, err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
