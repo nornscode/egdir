@@ -1334,6 +1334,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		e := m.envs[msg.env]
 		e.Err = "connection lost; reconnecting"
+		m.rebuild()
 		m.flash, m.flashAt = e.Name+": connection lost; reconnecting", time.Now()
 		if e.Redial == nil {
 			return m, nil
@@ -1363,6 +1364,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		e := m.envs[msg.env]
 		if msg.err != nil {
 			e.Err = "unreachable: " + msg.err.Error()
+			m.rebuild() // the row carries the reason
 			idx := e.idx
 			return m, tea.Tick(5*time.Second, func(time.Time) tea.Msg { return redialNow{idx} })
 		}
