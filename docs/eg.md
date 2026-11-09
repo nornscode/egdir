@@ -110,6 +110,14 @@ start on a laptop, drop `session` from its `[hosts.local]` and kill the
 old `main` session on `tmux -L eg`; the threads under `~/threads` keep
 working, and new ones go under their workspace's folder.
 
+A workspace's folder may carry `egdir.json`, its recipe: the same schema
+as `runtime/recipes/*.json`, one component per repository, with `run`,
+`port`, `ready`, and `env` on the ones that are services and `databases`
+they share. `eg workspace new` writes a skeleton naming each repository
+with no `run`; a workspace without the file keeps working as it does; a
+bad one is a single error naming the key. What eg does with services is
+[services.md](services.md).
+
 ## The prompt, threads, and the conversation
 
 `eg` opens as two lines: a footer that says `?` and `q`, and the prompt.

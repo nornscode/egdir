@@ -1,43 +1,36 @@
 # egdir
 
-One cloud dev box that hosts coding agents. Close the laptop; the sessions keep going. Egdir is the giant who sits on the mound and watches the herd.
+Coding agents on machines you own, run from a terminal. Egdir is tmux plus conventions, a Go harness called `eg`, and a Linux box that stays on so the sessions keep going when the laptop closes. Egdir is the giant who sits on the mound and watches the herd.
 
-Any Linux machine that stays on, reached over plain ssh and mosh: the one at home, or a Hetzner server if there is none. tmux session `main` with one window per project under `~/projects`, each running Claude Code. Durability is the disk, git, and whatever backs the disk up. `egdir resume <name> [uuid]` brings a session back. The box does not know about Norns. Fulla, who runs on Norns, does: her existing `fulla-host` worker runs here and gives her tmux and shell tools under the name `egdir`, and a hook tells her when a session stops or asks something (`docs/fulla.md`).
+Three nouns ([GLOSSARY.md](GLOSSARY.md)):
 
-## Next: managed workspaces
+- A **host** is a machine: this laptop, the box at home, a cloud server. Each runs its own supervisor, and `eg` shows them all.
+- A **workspace** is a folder on a host holding a stack of repositories side by side, with a tmux session of its name. Made rarely, kept running, remembered when stopped.
+- A **thread** is one piece of work: a branch across the workspace's repositories, an agent, and the windows it opens. It opens in seconds and resumes after its windows are gone.
 
-The [direction](docs/direction.md) is the terminal-first HumanLayer.
-The [workspace plan](docs/workspaces.md) extends the tmux workflow to
-isolated remote environments. Two pieces exist.
+`eg` opens as a blank screen: a prompt and a footer that says `?` and `q`. Type a folder or a git URL and a workspace appears. Type a line on a workspace and a thread opens with an agent on it. Type a line on a thread and the agent gets it. `eg ls`, `eg thread new`, `eg send`, and the rest do the same from a shell or from another agent. Agents report their own state (working, waiting, idle, done) through hooks, and the attention queue is the ones that need a person.
 
-Local capture and export, with Python 3.9+ and Git, from this repository:
-
-```bash
-bin/egdir-workspace capture --from ~/projects/my-app --to /tmp/my-app-workspace
-bin/egdir-workspace export --from /tmp/my-app-workspace --to /tmp/my-app-result
+```
+go build -o ~/.local/bin/eg ./cmd/eg    # Go 1.27, pure Go
+eg hooks                                # Claude Code sessions on this machine report state
+eg                                      # the TUI; the supervisor starts on demand
 ```
 
-Both create a new Git checkout. Capture includes tracked working files with
-staged and unstaged edits and deletions; `--include FILE` adds a non-ignored
-untracked file. Source files, HEAD, and index stay untouched. Export also
-writes `.git/egdir-changes.patch`, the changes since capture, separate from
-the edits you started with. Submodules, LFS, merge conflicts, and escaping
-symlinks are rejected. On an installed box: `egdir workspace capture|export`.
+See [docs/eg.md](docs/eg.md) for the harness and [docs/direction.md](docs/direction.md) for what it is trying to be: the terminal-first [HumanLayer](https://humanlayer.dev), the other answer to [T3 Code](https://github.com/pingdotgg/t3code).
 
-The [remote runtime](docs/remote-prototype.md) runs recipe-described
-workspaces on a Linux host with Docker: one terminal container with a real
-tmux session, a private Postgres, a network and persistent volumes per
-workspace, and several components (repositories) per workspace, each with
-its own directory, window, database, port, and environment. `bin/egdir-remote`
-creates them from local checkouts, tunnels their ports over SSH, attaches,
-stops, starts, exports changes, and destroys them. Recipes are JSON in
-`runtime/recipes/`. Tests: `python3 -m unittest discover -s tests -v`.
+## Where it stands
+
+Phase 1, threads, and phase 2, hosts, workspaces, and the blank screen, are done ([threads.md](docs/threads.md), [hosts-and-workspaces.md](docs/hosts-and-workspaces.md)). Phase 3, [services](docs/services.md), is in progress: a workspace describes its stack in `egdir.json`, the same recipe schema the managed runtime uses. Next come workspace services on counted ports, a thread's own copy of a service with a database cloned from a template, tunnels, and `eg thread pr`. After that, moving a thread between hosts.
+
+## The box
+
+Any Linux machine that stays on, reached over plain ssh and mosh: the one at home, or a Hetzner server if there is none. Its tmux session `main` holds one window per repository under `~/projects`, each running Claude Code, and is the one workspace that predates threads; new work there opens as threads. Durability is the disk, git, and whatever backs the disk up. `egdir resume <name> [uuid]` brings a session back. The box does not know about Norns. Fulla, who runs on Norns, does: her existing `fulla-host` worker runs here and gives her tmux and shell tools under the name `egdir`, and a hook tells her when a session stops or asks something (`docs/fulla.md`).
 
 ## Agent-first
 
-`AGENTS.md` is the one description of the box for agents. It is `egdir llms`, `man egdir`, and the global instructions every Claude Code session on the box reads (`~/.claude/CLAUDE.md`). Fulla reads it with `egdir_exec egdir llms`. Agents already understand tmux; that page is what makes them understand egdir, and `egdir help` is the rest.
+`AGENTS.md` is the one description of the box for agents. It is `egdir llms`, `man egdir`, and the global instructions every Claude Code session on the box reads (`~/.claude/CLAUDE.md`). Fulla reads it with `egdir_exec egdir llms`. Agents already understand tmux; that page is what makes them understand egdir, and `egdir help` and `eg help` are the rest.
 
-The box configures itself: `~/.egdir` is a checkout of this repo, `egdir apply` pulls and re-runs the installer, and an agent on the box changes egdir by editing, applying, and opening a PR. The installer is idempotent and never restarts the tmux server.
+The box configures itself: `~/.egdir` is a checkout of this repo, `egdir apply` pulls and re-runs the installer, and an agent on the box changes egdir by editing, applying, and opening a PR. The installer is idempotent and never restarts the tmux server. Egdir is built the same way: its own phases run as `eg` threads on this repository.
 
 ## Set up
 
@@ -48,11 +41,11 @@ cp .env.example .env    # fill it in
 bin/egdir-setup         # pushes secrets, installs packages, clones this repo on the box, installs
 ```
 
-The bootstrap installs tmux, mosh, gh and friends with pacman or apt, masks sleep, and sets up Claude Code, the `egdir` CLI, the tmux service, and `fulla-host`. Docker is yours to install if the machine lacks it. Re-running `bin/egdir-setup` or `egdir apply` on the box is how anything changes.
+The bootstrap installs tmux, mosh, gh and friends with pacman or apt, masks sleep, and sets up Claude Code, the `egdir` CLI, the tmux service, `eg`, and `fulla-host`. Docker is yours to install if the machine lacks it. Re-running `bin/egdir-setup` or `egdir apply` on the box is how anything changes.
 
 No machine at home? `brew install hcloud`, fill the Hetzner lines in `.env`, and `cloud/egdir-create` makes one with `cloud/cloud-init.yaml` and writes the ssh config entry. Then the same `bin/egdir-setup`.
 
-Then `source local/egdir.sh` and run `egdir`. Bind `prefix g` in your local tmux to the mosh line at the bottom of that file.
+Then `source local/egdir.sh` and run `egdir`. Bind `prefix g` in your local tmux to the mosh line at the bottom of that file. To see the box from the laptop's `eg`, add a `[hosts.box]` table with its `ssh =` to `~/.config/egdir/eg.toml` (`examples/eg.toml`).
 
 ## On the box
 
@@ -77,6 +70,17 @@ The box runs Claude Code with permissions bypassed, so assume anything on it can
 
 Transcripts live in `~/.claude/projects` on the disk; back that directory up with the rest of the home directory. A new machine is `bin/egdir-setup`, clone the projects, restore that directory, `egdir resume`.
 
-## eg: the TUI
+## Managed workspaces: the Docker runtime
 
-`eg` is the keyboard overview of every agent on the box, with an attention queue and one key into any agent's real tmux pane. `go build -o ~/.local/bin/eg ./cmd/eg`, then `eg` on the box, or on the laptop with a `[hosts.box]` table naming the box. See [docs/eg.md](docs/eg.md).
+The [remote runtime](docs/remote-prototype.md) runs recipe-described workspaces on a Linux host with Docker: one terminal container with a real tmux session, a private Postgres, a network and persistent volumes per workspace, and several components (repositories) per workspace, each with its own directory, window, database, port, and environment. `bin/egdir-remote` creates them from local checkouts, tunnels their ports over SSH, attaches, stops, starts, exports changes, and destroys them. Recipes are JSON in `runtime/recipes/`, the same schema as a host workspace's `egdir.json`. The older [workspace plan](docs/workspaces.md) is its background.
+
+Local capture and export, with Python 3.9+ and Git, from this repository:
+
+```bash
+bin/egdir-workspace capture --from ~/projects/my-app --to /tmp/my-app-workspace
+bin/egdir-workspace export --from /tmp/my-app-workspace --to /tmp/my-app-result
+```
+
+Both create a new Git checkout. Capture includes tracked working files with staged and unstaged edits and deletions; `--include FILE` adds a non-ignored untracked file. Export also writes `.git/egdir-changes.patch`, the changes since capture. On an installed box: `egdir workspace capture|export`.
+
+Tests: `go vet ./... && go test ./...` and `python3 -m unittest discover -s tests -v`.

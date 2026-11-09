@@ -1,6 +1,6 @@
 # egdir, for agents
 
-egdir is one Linux box that hosts coding agents. It is tmux plus conventions. If you can drive tmux you can drive egdir; this page is the conventions and the one CLI that covers what tmux does not say.
+egdir is one Linux box that hosts coding agents, and `eg`, the harness that sees it and the other hosts from a laptop. It is tmux plus conventions. If you can drive tmux you can drive egdir; this page is the conventions and the one CLI that covers what tmux does not say.
 
 ## Layout
 
@@ -54,9 +54,14 @@ and never delete the folder. `eg thread new NAME [-w WORKSPACE] [-r REPO]...`
 opens a thread (worktrees on one branch, an agent, a window group) over every
 repository in the folder unless `-r` names some; on `main` it is required.
 `eg thread resume THREAD` starts a stopped workspace and resumes the thread's
-agent; `ls|show|close|log` as before. `eg` alone is the TUI; `prefix g`
+agent; `ls|show|close|log` as before. `eg workspace new` also writes a
+skeleton `egdir.json` at the folder's root, the workspace's recipe in the
+same schema as `runtime/recipes/`: one component per repository, and a
+component gains `run` and `port` when it is a service (`docs/services.md`);
+a bad recipe is one error naming the key. `eg` alone is the TUI; `prefix g`
 returns from an agent to it. It starts its supervisor on demand; `egdir
-status`, the hooks, and plain tmux keep working without it. See `docs/eg.md`.
+status`, the hooks, and plain tmux keep working without it. See `docs/eg.md`
+and `GLOSSARY.md` for the words (host, workspace, thread, repository).
 
 ## Workspace runtime
 
