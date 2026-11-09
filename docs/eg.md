@@ -78,13 +78,12 @@ The shared ssh master is opened with a pty (so both ends send without
 delay) and kept open; keepalives drop it within a minute of the box going
 away, and `eg` checks it before use and replaces a stale one on its own. If
 one ever wedges, `ssh -O exit -o ControlPath=~/.ssh/egdir-%r@%h:%p HOST`
-clears it by hand. When the box moves to the
-cloud, only its `ssh` changes. Workspace ports still come back with
+clears it by hand. Workspace ports still come back with
 `bin/egdir-remote tunnel NAME`.
 
 ## Hosts
 
-A host is a machine: this one, a box, a cloud box. Each has its own
+A host is a machine: this one, or a box. Each has its own
 supervisor and its own row at the top of its group, folded or unfolded
 with Tab or `z`; a digit shows that host alone and the same digit again
 shows all. On a host, every tmux session is a workspace: a folder of
