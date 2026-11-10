@@ -1,7 +1,7 @@
 # The desk: the plan
 
 Status: in progress again, 2026-11-10: A, B, C, G, H, D, E, F are on main;
-I and the heartbeat are open as threads on the box. Each slice each says below what was built where it differs from the plan.
+I and the heartbeat are open as threads on the box. Each slice says below what was built where it differs from the plan.
 The
 reasoning is in [direction.md](direction.md) and in
 [landscape.md](landscape.md): "Do not build or compete with a
