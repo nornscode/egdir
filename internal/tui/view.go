@@ -39,10 +39,11 @@ var (
 )
 
 // Geometry. The prompt and the footer are the two lines that are always
-// there: the footer names ? and q and carries a fresh flash, and nothing
-// else; every other key is learned from ?. The header is what needs you,
-// and is not there when nothing does; an ask card sits above the prompt
-// while the selected agent has one open.
+// there: the footer names ? and q, the keys that matter for the selected
+// row, and a fresh flash in their place. The header is
+// what needs you, and is not there when nothing does; an ask card sits above
+// the prompt while the selected agent has one open, and under it the error
+// block, until the next key.
 
 func (m *Model) flashing() bool { return m.flash != "" && time.Since(m.flashAt) < 6*time.Second }
 
@@ -59,7 +60,7 @@ func (m *Model) bodyTop() int {
 
 // bodyHeight is what the list and panel get once the lines that exist are taken.
 func (m *Model) bodyHeight() int {
-	h := m.height - 1 - m.bodyTop() - len(m.askLines(m.width))
+	h := m.height - 1 - m.bodyTop() - len(m.askLines(m.width)) - len(m.errLines(m.width))
 	if m.showFooter() {
 		h -= 2 // the footer and a blank line above it
 	}
@@ -93,6 +94,7 @@ func (m *Model) View() tea.View {
 		parts = append(parts, "")
 	}
 	parts = append(parts, m.askLines(m.width)...)
+	parts = append(parts, m.errLines(m.width)...)
 	if m.showFooter() {
 		parts = append(parts, m.viewFooter())
 	}
@@ -149,8 +151,15 @@ func (m *Model) viewHeader() string {
 
 // viewPrompt is the prompt line. Its prompt says what Enter does when that
 // matters: the selected agent or thread the line goes to, the workspace a
-// thread starts in, or a bare > when nothing is selected.
+// thread starts in, or a bare > when nothing is selected. A line too long
+// for the pane opens in the editor popup.
 func (m *Model) viewPrompt() string {
+	m.line.Prompt = m.promptText()
+	return ansi.Truncate(m.line.View(), m.width, "")
+}
+
+// promptText says what the line goes to.
+func (m *Model) promptText() string {
 	p := "> "
 	switch {
 	case m.selectedThread() != nil:
@@ -171,8 +180,7 @@ func (m *Model) viewPrompt() string {
 			}
 		}
 	}
-	m.line.Prompt = p
-	return ansi.Truncate(m.line.View(), m.width, "")
+	return p
 }
 
 // viewMain is the list: eg's pane holds nothing else. What an agent is
@@ -566,7 +574,11 @@ func (m *Model) viewPalette(h int) string {
 }
 
 func (m *Model) viewHelp(h int) string {
-	lines := m.helpLines(m.width)
+	paged := m.paged
+	if paged == nil {
+		paged = m.helpLines
+	}
+	lines := paged(m.width)
 	for len(lines) < h {
 		lines = append(lines, "")
 	}
@@ -607,6 +619,7 @@ func (m *Model) helpLines(width int) []string {
 	b.WriteString("   a folder (/… or ~/…) or a git URL (git@…, https://…, or ending in .git) makes a workspace named after it, on the selected row's host, else this machine\n")
 	b.WriteString("   text with an agent or a thread selected goes to that agent, or on a thread with no agent launches one with it; with a workspace or one of its windows selected it starts a thread there, named from its first three words\n")
 	b.WriteString("   a line starting with : runs a command, the same ones the palette lists\n")
+	b.WriteString(" an error stays above the prompt until the next key; :messages lists the last twenty errors and flashes\n")
 	b.WriteString(" esc clears the line, then returns to the list; up and down pick another target without leaving the line, and up past the first row selects nothing\n")
 	b.WriteString("\n" + bold.Render(" the desk") + "\n")
 	b.WriteString(" " + m.keysFor("agent.enter") + " on an agent or shell pulls its real pane beside eg, in place of what was there, and puts the keys in it; " + m.keysFor("desk.pull") + " adds a pane beside the others and " + m.keysFor("desk.release") + " gives one back to its window\n")
@@ -642,24 +655,68 @@ func (m *Model) viewFooter() string {
 	case modeHelp:
 		return dim.Render(" esc closes help")
 	}
-	// Two keys, always: every other key is learned from ?. A fresh flash
-	// follows them.
-	hint := func(id, label string) string {
-		return bold.Render(m.cfg.KeyFor(id)) + dim.Render(" "+label)
-	}
-	keys := " " + hint("help.toggle", "help") + "  " + hint("app.quit", "quit")
+	// ? and q, always, and while no flash wants the room the keys that
+	// matter for the selected row.
+	hint := func(key, label string) string { return bold.Render(key) + dim.Render(" "+label) }
+	keys := " " + hint(m.cfg.KeyFor("help.toggle"), "help") + "  " + hint(m.cfg.KeyFor("app.quit"), "quit")
 	if m.pendingKey != "" {
 		return ansi.Truncate(m.viewPending(), m.width, "…")
 	}
 	if !m.flashing() {
+		for _, h := range m.footerHints() {
+			more := "  " + hint(m.cfg.KeyFor(h.id), h.label)
+			if ansi.StringWidth(keys+more) > m.width {
+				break
+			}
+			keys += more
+		}
 		return keys
 	}
 	room := m.width - ansi.StringWidth(keys) - 3
-	flash := ansi.Truncate(m.flash, max(0, room), "…")
-	if strings.HasPrefix(m.flash, "error") {
-		flash = errSt.Render(flash)
+	return keys + "   " + ansi.Truncate(m.flash, max(0, room), "…")
+}
+
+// footerActions are the actions the footer may name, in the order they
+// matter on a row, each with its one word.
+var footerActions = []struct{ id, label string }{
+	{"agent.enter", "open"},
+	{"thread.diff", "diff"},
+	{"desk.release", "release"},
+	{"desk.pull", "pull"},
+	{"agent.resume", "resume"},
+	{"thread.shell", "shell"},
+	{"thread.launch", "agent"},
+	{"service.tunnel", "tunnel"},
+	{"agent.focus", "attach"},
+	{"thread.new", "thread"},
+	{"shell.new", "shell"},
+}
+
+// footerHints are up to three of those for the selected row, by help's
+// rule: the action applies now and a key reaches it here. Only when the
+// list has the keys; at the prompt they are text.
+func (m *Model) footerHints() (out []struct{ id, label string }) {
+	if m.mode != modeNav || m.focus != focusList || m.cursor < 0 || m.cursor >= len(m.rows) {
+		return nil
 	}
-	return keys + "   " + flash
+	actions := map[string]Action{}
+	for _, a := range m.actions() {
+		actions[a.ID] = a
+	}
+	for _, h := range footerActions {
+		a, known := actions[h.id]
+		key := m.cfg.KeyFor(h.id)
+		if !known || key == "" || m.keyAction(m.keys[key]) != h.id {
+			continue
+		}
+		if ok, _ := a.Enabled(m); !ok {
+			continue
+		}
+		if out = append(out, h); len(out) == 3 {
+			break
+		}
+	}
+	return out
 }
 
 // viewPending is the footer while a key waits for its second: the prefix,
@@ -676,11 +733,7 @@ func (m *Model) viewPending() string {
 			if !ok {
 				continue
 			}
-			title := titles[id]
-			if i := strings.IndexAny(title, ":;("); i > 0 {
-				title = strings.TrimSpace(title[:i])
-			}
-			next = append(next, bold.Render(rest)+dim.Render(" "+strings.ToLower(title)))
+			next = append(next, bold.Render(rest)+dim.Render(" "+strings.ToLower(shortTitle(titles[id]))))
 		}
 	}
 	sort.Strings(next)

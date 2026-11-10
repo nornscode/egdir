@@ -382,6 +382,7 @@ func (m *Model) actions() []Action {
 			return nil
 		}},
 		{"view.refresh", "Refresh from tmux now", always, func(m *Model) tea.Cmd { return m.reload(true) }},
+		{"view.messages", "Messages: the last twenty errors and flashes, with their times", always, (*Model).showMessages},
 		{"view.column", "Fold eg's pane on the desk to a column as wide as its names, or back to the width it had; remembered", func(m *Model) (bool, string) {
 			if m.deskEnv() == nil {
 				return false, "the desk is eg's own tmux window; run eg inside tmux"
@@ -438,11 +439,19 @@ func (m *Model) paletteItems(query string) []Action {
 	if m.choices != nil {
 		all = m.choices
 	}
+	return rankBy(all, func(a Action) (string, string, bool) {
+		ok, _ := a.Enabled(m)
+		return a.ID, a.Title, ok
+	}, query)
+}
+
+// rankBy is the palette's rule. Blank, it is what applies now, as help is;
+// typing finds the rest, best matches first.
+func rankBy[T any](all []T, about func(T) (id, title string, applies bool), query string) []T {
 	if query == "" {
-		// Opened blank, the palette is what applies now; typing finds the rest.
-		var now []Action
+		var now []T
 		for _, a := range all {
-			if ok, _ := a.Enabled(m); ok {
+			if _, _, ok := about(a); ok {
 				now = append(now, a)
 			}
 		}
@@ -450,19 +459,20 @@ func (m *Model) paletteItems(query string) []Action {
 	}
 	q := strings.ToLower(query)
 	type scored struct {
-		a Action
+		a T
 		s int
 	}
 	var out []scored
 	for _, a := range all {
-		hay := strings.ToLower(a.ID + " " + a.Title)
+		id, title, _ := about(a)
+		hay := strings.ToLower(id + " " + title)
 		score := 0
 		for _, word := range strings.Fields(q) {
 			if !strings.Contains(hay, word) {
 				score = -1
 				break
 			}
-			if strings.HasPrefix(strings.ToLower(a.Title), word) {
+			if strings.HasPrefix(strings.ToLower(title), word) {
 				score += 2
 			}
 			score++
@@ -472,7 +482,7 @@ func (m *Model) paletteItems(query string) []Action {
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].s > out[j].s })
-	items := make([]Action, len(out))
+	items := make([]T, len(out))
 	for i, s := range out {
 		items[i] = s.a
 	}

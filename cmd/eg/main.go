@@ -141,6 +141,12 @@ func run(args []string) error {
 			return fmt.Errorf("usage: eg pager [--rm] FILE")
 		}
 		return tui.Pager(args[0], rm)
+	case "popup":
+		// What the TUI's palette and long-line popups run: eg popup DIR.
+		if len(args) != 1 {
+			return fmt.Errorf("usage: eg popup DIR")
+		}
+		return tui.RunPopup(args[0])
 	case "stop":
 		return cmdStop(cfg)
 	case "thread":

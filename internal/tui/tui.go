@@ -22,6 +22,7 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nornscode/egdir/internal/client"
 	"github.com/nornscode/egdir/internal/config"
@@ -146,6 +147,9 @@ type Model struct {
 	filter        string
 	flash         string
 	flashAt       time.Time
+	errText       string                   // the error above the prompt, until the next key
+	messages      []message                // the last errors and flashes, oldest first
+	paged         func(width int) []string // what the pane shows in modeHelp when no popup can
 	mode          mode
 	focus         focus
 	pendingKey    string
@@ -153,12 +157,14 @@ type Model struct {
 	wide          int    // its width before it folded
 	prefsPath     string // where column and wide are remembered; "" remembers nothing
 	resizePane    func(pane string, width int) error
-	popup         func(client proto.ClientInfo, lines []string) error // help over the whole window; nil draws it in eg's pane
-	windowWidth   func(client proto.ClientInfo) int                   // the client's width, the popup's bound; nil is eg's own
-	pendingThread string                                              // a thread just asked for; its row is selected when it appears
-	pendingText   string                                              // the first prompt of a thread that still needs its project
-	pendingLater  bool                                                // and that thread is to be planned, not started
-	pendingName   string                                              // the workspace C is making, or the thread t is, while a second question is open
+	popup         func(client proto.ClientInfo, lines []string) error   // help over the whole window; nil draws it in eg's pane
+	windowWidth   func(client proto.ClientInfo) int                     // the client's width, the popup's bound; nil is eg's own
+	modal         func(client proto.ClientInfo, kind, dir string) error // the palette and long-line popup; nil draws in eg's pane
+	popupDir      string                                                // set while one opens or is open
+	pendingThread string                                                // a thread just asked for; its row is selected when it appears
+	pendingText   string                                                // the first prompt of a thread that still needs its project
+	pendingLater  bool                                                  // and that thread is to be planned, not started
+	pendingName   string                                                // the workspace C is making, or the thread t is, while a second question is open
 
 	line       textinput.Model // the prompt: the one permanent element
 	input      textinput.Model // the footer line for the filter, the palette, and named prompts
@@ -253,6 +259,7 @@ func Run(cfg config.Config, envs []Host) error {
 	m.column, m.wide = p.Column, p.Wide
 	m.resizePane = resizeTmux(cfg.Tmux.SocketName)
 	m.popup = popupTmux(cfg.Tmux.SocketName)
+	m.modal = modalTmux(cfg.Tmux.SocketName)
 	m.windowWidth = windowWidthTmux(cfg.Tmux.SocketName)
 	for i, e := range envs {
 		ev := &env{Host: e, idx: i}
@@ -696,6 +703,9 @@ func (m *Model) submitLine() tea.Cmd {
 		rest = strings.TrimSpace(rest)
 		// Review's two commands take the rest of the line.
 		// :later plans a thread from the rest of the line.
+		if rest == "messages" {
+			return m.showMessages()
+		}
 		if verb, arg, _ := strings.Cut(rest, " "); verb == "later" {
 			if strings.TrimSpace(arg) == "" {
 				return func() tea.Msg { return errMsg{fmt.Errorf(":later needs the thread's prompt")} }
@@ -918,7 +928,7 @@ func (m *Model) threadPR() tea.Cmd {
 	if c == nil {
 		return func() tea.Msg { return errMsg{fmt.Errorf("%s is unreachable", m.env().Name)} }
 	}
-	m.flash, m.flashAt = th.Name+": pushing and opening pull requests", time.Now()
+	m.setFlash(th.Name + ": pushing and opening pull requests")
 	name, id := th.Name, th.ID
 	return func() tea.Msg {
 		var v proto.ThreadView
@@ -944,7 +954,7 @@ func (m *Model) serveThread() tea.Cmd {
 	if c == nil {
 		return func() tea.Msg { return errMsg{fmt.Errorf("%s is unreachable", m.env().Name)} }
 	}
-	m.flash, m.flashAt = th.Name+": starting its own services", time.Now()
+	m.setFlash(th.Name + ": starting its own services")
 	name, id := th.Name, th.ID
 	return func() tea.Msg {
 		var w model.Workspace
@@ -1648,7 +1658,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		e := m.envs[msg.env]
 		e.Err = "connection lost; reconnecting"
 		m.rebuild()
-		m.flash, m.flashAt = e.Name+": connection lost; reconnecting", time.Now()
+		m.setFlash(e.Name + ": connection lost; reconnecting")
 		if e.Redial == nil {
 			return m, nil
 		}
@@ -1686,28 +1696,37 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			word = "connected"
 		}
 		e.Client, e.Err = msg.c, ""
-		m.flash, m.flashAt = e.Name+": "+word, time.Now()
+		m.setFlash(e.Name + ": " + word)
 		return m, tea.Batch(m.reloadEnv(e, false), m.listenEnv(e))
 	case tea.MouseClickMsg:
 		return m.click(msg.Mouse())
 	case tea.PasteMsg:
+		if m.popupDir != "" {
+			appendAhead(m.popupDir, strings.ReplaceAll(msg.Content, "\n", " "))
+			return m, nil
+		}
 		if m.mode == modeNav && m.focus == focusPrompt {
 			m.line.SetValue(m.line.Value() + strings.ReplaceAll(msg.Content, "\n", " "))
 			m.line.CursorEnd()
+			if m.lineOutgrown() {
+				return m, m.openEditor()
+			}
 		}
 		return m, nil
 	case flashMsg:
-		m.flash, m.flashAt = string(msg), time.Now()
+		m.setFlash(string(msg))
 		return m, nil
 	case helpFallback:
 		m.mode = modeHelp
 		return m, nil
+	case popupDone:
+		return m, m.popupClosed(msg)
 	case shellOpened:
 		return m, m.shellOpened(msg)
 	case tunnelMsg:
 		return m, m.tunnelOpened(msg)
 	case errMsg:
-		m.flash, m.flashAt = "error: "+msg.err.Error(), time.Now()
+		m.fail(msg.err.Error())
 		return m, nil
 	case tickMsg:
 		m.reapTunnels()
@@ -1723,7 +1742,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.r.Session != "" {
 			m.remoteDesk[key] = msg.r
 		}
-		m.flash, m.flashAt = msg.flash, time.Now()
+		m.setFlash(msg.flash)
 		return m, nil
 	case deskListMsg:
 		return m, m.adoptRemoteDesk(msg.Remote)
@@ -1759,6 +1778,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyPressMsg:
+		m.errText = "" // held until a key, which still does what it does
+		if m.popupDir != "" {
+			appendAhead(m.popupDir, msg.Text)
+			return m, nil
+		}
 		return m.key(msg)
 	}
 	return m, nil
@@ -1830,11 +1854,7 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			if m.paletteIdx < len(m.palette) {
 				a := m.palette[m.paletteIdx]
 				m.mode, m.choices = modeNav, nil
-				if ok, why := a.Enabled(m); !ok {
-					m.flash, m.flashAt = a.Title+": "+why, time.Now()
-					return m, nil
-				}
-				return m, a.Run(m)
+				return m, m.runAction(a)
 			}
 			return m, nil
 		}
@@ -1887,24 +1907,33 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	// A shared key is the first of its actions that is for this row.
-	id := ids[len(ids)-1]
-	for _, cand := range ids {
-		if rows := actionRows[cand]; rows == nil || rows(m) {
-			id = cand
-			break
-		}
-	}
+	id := m.keyAction(ids)
 	for _, a := range m.actions() {
 		if a.ID == id {
-			if ok, why := a.Enabled(m); !ok {
-				m.flash, m.flashAt = a.Title+": "+why, time.Now()
-				return m, nil
-			}
-			return m, a.Run(m)
+			return m, m.runAction(a)
 		}
 	}
 	return m, nil
+}
+
+// keyAction is the action a key's bindings mean on the selected row: a
+// shared key is the first of its actions that is for this row.
+func (m *Model) keyAction(ids []string) string {
+	for _, cand := range ids {
+		if rows := actionRows[cand]; rows == nil || rows(m) {
+			return cand
+		}
+	}
+	return ids[len(ids)-1]
+}
+
+// runAction runs an action, or says in the error block why it does not apply.
+func (m *Model) runAction(a Action) tea.Cmd {
+	if ok, why := a.Enabled(m); !ok {
+		m.fail(shortTitle(a.Title) + ": " + why)
+		return nil
+	}
+	return a.Run(m)
 }
 
 // actionRows says which rows an action that shares its key is for; an
@@ -1967,8 +1996,23 @@ func (m *Model) promptKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	var cmd tea.Cmd
+	before := len(m.line.Value())
 	m.line, cmd = m.line.Update(msg)
+	if len(m.line.Value()) > before && m.lineOutgrown() {
+		return m, tea.Batch(cmd, m.openEditor())
+	}
 	return m, cmd
+}
+
+// lineOutgrown says the prompt line no longer fits eg's pane and a popup
+// could hold it.
+func (m *Model) lineOutgrown() bool {
+	return m.width > 0 && m.canPopup() && ansi.StringWidth(m.promptText())+ansi.StringWidth(m.line.Value())+1 > m.width
+}
+
+// openEditor moves the line into the popup, where it wraps.
+func (m *Model) openEditor() tea.Cmd {
+	return m.startModal(popupReq{Kind: popupEditor, Prompt: m.promptText(), Text: m.line.Value(), Cursor: m.line.Position()}, nil)
 }
 
 func (m *Model) openFilter() tea.Cmd {
@@ -1979,26 +2023,35 @@ func (m *Model) openFilter() tea.Cmd {
 	return m.input.Focus()
 }
 
-// openPalette shows every action, narrowed by query when one is given.
+// openPalette shows every action, narrowed by query when one is given:
+// over the whole window in a popup, else in eg's pane.
 func (m *Model) openPalette(query string) tea.Cmd {
-	m.mode, m.choices = modePalette, nil
-	m.input.Prompt = "> "
-	m.input.Placeholder = "action"
-	m.input.SetValue(query)
-	m.input.CursorEnd()
-	m.palette = m.paletteItems(query)
-	m.paletteIdx = 0
-	return m.input.Focus()
+	if m.canPopup() {
+		return m.startModal(popupReq{Kind: popupPalette, Prompt: "> ", Query: query, Items: m.popupItems(m.actions())}, nil)
+	}
+	return m.paletteHere(query, "> ", nil)
 }
 
 // openChoice shows choices in the palette's place, to pick one with the
 // same keys: type to narrow, up and down, enter, esc.
 func (m *Model) openChoice(prompt string, choices []Action) tea.Cmd {
+	if m.canPopup() {
+		return m.startModal(popupReq{Kind: popupPalette, Prompt: prompt, Items: m.popupItems(choices)}, choices)
+	}
+	return m.paletteHere("", prompt, choices)
+}
+
+// paletteHere is the palette in eg's pane: choices when there are any.
+func (m *Model) paletteHere(query, prompt string, choices []Action) tea.Cmd {
 	m.mode, m.choices = modePalette, choices
 	m.input.Prompt = prompt
 	m.input.Placeholder = ""
-	m.input.SetValue("")
-	m.palette = m.paletteItems("")
+	if choices == nil {
+		m.input.Placeholder = "action"
+	}
+	m.input.SetValue(query)
+	m.input.CursorEnd()
+	m.palette = m.paletteItems(query)
 	m.paletteIdx = 0
 	return m.input.Focus()
 }
@@ -2842,7 +2895,7 @@ func (m *Model) review() tea.Cmd {
 		return nil
 	}
 	if ok, why := m.diffable(th); !ok {
-		m.flash, m.flashAt = th.Name+" is in review; "+why, time.Now()
+		m.setFlash(th.Name + " is in review; " + why)
 		return nil
 	}
 	var steps []tea.Cmd

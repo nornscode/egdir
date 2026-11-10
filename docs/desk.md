@@ -421,6 +421,15 @@ line, the error block and `:messages`, the contextual footer. Files:
 and holds, `:messages` keeps twenty, the footer's keys follow the
 selection; the popups themselves only where a test can run tmux.
 
+As built: `eg popup DIR` is the program in the popup, the palette, its
+profile picker, and the editor; request and result are files in a private
+directory, so tests run that program with only tmux faked. Keys that reach
+eg before the popup is up go to the popup as text. The block sits above
+the footer, where the ask card does; an action that does not apply is an
+error too, and `:messages` keeps flashes beside errors. A flash takes the
+contextual keys' room, since three keys at 48 columns leave none. The
+footer's prompts (a comment, a name) stay one line with no editor.
+
 ### J. The desk follows the selection
 
 The section above. Files: `internal/tui` (afterMove, a settle tick, the
