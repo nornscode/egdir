@@ -124,10 +124,10 @@ var Actions = []string{
 	"nav.down", "nav.up", "nav.top", "nav.bottom", "nav.page_down", "nav.page_up",
 	"agent.enter", "agent.focus", "agent.last", "agent.next_attention", "agent.interrupt", "agent.ack",
 	"desk.pull", "desk.release", "desk.clear",
-	"agent.launch", "agent.resume", "workspace.new", "workspace.start", "workspace.stop", "workspace.rm", "thread.resume", "thread.close", "thread.pr",
+	"shell.new", "agent.resume", "workspace.new", "workspace.start", "workspace.stop", "workspace.rm", "thread.resume", "thread.close", "thread.pr",
 	"service.tunnel",
 	"thread.review", "thread.diff", "thread.comment", "thread.hold",
-	"window.close", "window.shell", "window.rename", "window.move_up", "window.move_down",
+	"window.close", "window.rename", "window.move_up", "window.move_down",
 	"prompt.focus",
 	"view.filter", "view.attention", "view.gone", "view.refresh",
 	"palette.open", "help.toggle", "app.quit", "host.toggle", "open.dir",
@@ -140,8 +140,8 @@ func DefaultKeys() map[string][]string {
 		"agent.enter": {"enter"}, "agent.focus": {"f"}, "agent.last": {"'"}, "agent.next_attention": {"n"},
 		"agent.interrupt": {"x"}, "agent.ack": {"a"}, "desk.pull": {"p"}, "desk.release": {"P"},
 		"thread.review": {"r"}, "thread.diff": {"d"}, "thread.comment": {}, "thread.hold": {},
-		"agent.launch": {"c"}, "agent.resume": {"R"}, "workspace.new": {"C"},
-		"window.close": {"D"}, "window.shell": {"s"}, "window.rename": {"e"}, "window.move_up": {"["}, "window.move_down": {"]"},
+		"shell.new": {"c", "s"}, "agent.resume": {"R"}, "workspace.new": {"C"},
+		"window.close": {"D"}, "window.rename": {"e"}, "window.move_up": {"["}, "window.move_down": {"]"},
 		"prompt.focus": {"i", "m"},
 		"view.filter":  {"/"}, "view.attention": {"A"}, "view.gone": {"."}, "view.refresh": {"ctrl+r"},
 		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "host.toggle": {"tab", "z"}, "open.dir": {"o"},
@@ -248,6 +248,19 @@ func legacy(cfg *Config, f Config, meta toml.MetaData) []string {
 			delete(cfg.Keys, old)
 			warns = append(warns, "[keys] "+old+" is now "+now)
 		}
+	}
+	// c is a shell now, and s with it; agents come from threads, and eg
+	// launch stays in the CLI.
+	var shellKeys []string
+	for _, old := range []string{"agent.launch", "window.shell"} {
+		if keys, ok := f.Keys[old]; ok {
+			shellKeys = append(shellKeys, keys...)
+			delete(cfg.Keys, old)
+			warns = append(warns, "[keys] "+old+" is now shell.new, a shell named shell asking nothing; agents start from a thread")
+		}
+	}
+	if shellKeys != nil {
+		cfg.Keys["shell.new"] = shellKeys
 	}
 	// The conversation panel left the TUI (docs/desk.md): eg's pane is the
 	// list alone, so nothing scrolls a panel or sizes the list against one.

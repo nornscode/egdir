@@ -51,8 +51,7 @@ const (
 type promptKind int
 
 const (
-	promptLaunch promptKind = iota
-	promptNew
+	promptNew promptKind = iota
 	promptRename
 	promptKill
 	promptCloseThread
@@ -1286,10 +1285,24 @@ func (m *Model) promptWorkspaceName() string {
 	return id
 }
 
-// newShell opens a shell window in the workspace under the cursor, named
-// shell, shell2, shell3 as needed.
+// shellPlace is where c opens a shell: the selected thread's worktree (on
+// a thread's row or one of its windows), else the folder of the workspace
+// a new window would go in. where names it for the flash.
+func (m *Model) shellPlace() (e *env, ws, dir, where string) {
+	if th := m.reviewThread(); th != nil && !th.Planned && th.Dir != "" {
+		return m.env(), th.WorkspaceID, th.Dir, th.Name
+	}
+	e, ws = m.promptWorkspace()
+	if w := m.workspace(e, ws); w != nil {
+		return e, ws, w.Location, w.Name
+	}
+	return e, ws, "", ws
+}
+
+// newShell opens a shell named shell, asking nothing: in the selected
+// thread, else the selected workspace. A name in use gets the next number.
 func (m *Model) newShell() tea.Cmd {
-	e, ws := m.promptWorkspace()
+	e, ws, dir, where := m.shellPlace()
 	if e == nil || ws == "" {
 		return nil
 	}
@@ -1314,11 +1327,11 @@ func (m *Model) newShell() tea.Cmd {
 			if taken[name] {
 				continue
 			}
-			err := c("agent.launch", proto.LaunchParams{Name: name, Workspace: ws, Profile: "shell"}, nil)
+			err := c("agent.launch", proto.LaunchParams{Name: name, Workspace: ws, Profile: "shell", Dir: dir}, nil)
 			if err == nil {
-				return flashMsg("opened " + name)
+				return flashMsg("opened " + name + " in " + where)
 			}
-			if !strings.Contains(err.Error(), "already exists") {
+			if !strings.Contains(err.Error(), "already") {
 				return errMsg{err}
 			}
 		}
@@ -1874,9 +1887,6 @@ func (m *Model) openPrompt(kind promptKind) tea.Cmd {
 	m.mode, m.prompt = modePrompt, kind
 	m.input.SetValue("")
 	switch kind {
-	case promptLaunch:
-		m.input.Prompt = "new window in " + m.promptWorkspaceName() + ": "
-		m.input.Placeholder = "name [claude|codex|shell] [dir]    e.g. api codex"
 	case promptNew:
 		host := "this machine"
 		if e := m.env(); e != nil && e.Box != nil {
@@ -1925,16 +1935,6 @@ func (m *Model) submitPrompt(text string) tea.Cmd {
 	yes := strings.ToLower(f[0]) == "y" || strings.ToLower(f[0]) == "yes"
 	e := m.env()
 	switch m.prompt {
-	case promptLaunch:
-		pe, ws := m.promptWorkspace()
-		p := proto.LaunchParams{Name: f[0], Workspace: ws}
-		if len(f) > 1 {
-			p.Profile = f[1]
-		}
-		if len(f) > 2 {
-			p.Dir = f[2]
-		}
-		return m.call(pe, "agent.launch", p, nil, "opened "+p.Name)
 	case promptRename:
 		return m.call(e, "window.rename", proto.RenameParams{AgentRef: m.selectedRef(), Name: f[0]}, nil, "renamed to "+f[0])
 	case promptKill:

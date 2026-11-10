@@ -131,6 +131,15 @@ host = "me@box"
 		t.Fatal("env.toggle should not survive as an action")
 	}
 
+	// agent.launch and window.shell are shell.new now, their keys merged.
+	cfg, err = LoadFile(write(t, "[keys]\n\"agent.launch\" = [\"c\"]\n\"window.shell\" = [\"S\"]\n"))
+	if err != nil || len(cfg.Warnings) != 2 || !strings.Contains(cfg.Warnings[0], "shell.new") {
+		t.Fatal(err, cfg.Warnings)
+	}
+	if k := cfg.Keys["shell.new"]; len(k) != 2 {
+		t.Fatalf("shell.new keys: %v", k)
+	}
+
 	// The panel's keys are gone with it; an old file still loads.
 	cfg, err = LoadFile(write(t, "[keys]\n\"panel.focus\" = [\"l\"]\n\"view.list_wider\" = [\">\"]\n"))
 	if err != nil || len(cfg.Warnings) != 2 || !strings.Contains(cfg.Warnings[0], "gone with the conversation panel") {

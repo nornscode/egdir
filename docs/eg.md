@@ -271,10 +271,12 @@ On the box the default server is eg's, so nothing is set there.
 ## Managing windows
 
 A workspace's windows are tmux windows, and eg opens, renames, moves and
-closes them: `s` opens a shell in the workspace under the cursor, `c` asks
-for a name and a profile (claude, codex, or shell) and opens that, `e`
-renames, `[` and `]` swap the window with its neighbour, and `D` closes it
-after a `y`. The list follows tmux's window order, so a moved window's row
+closes them: `c` (or `s`) opens a shell named `shell`, asking nothing, in
+the selected thread's worktree or else the selected workspace's folder
+(`shell2` when the name is taken), `e` renames, `[` and `]` swap the
+window with its neighbour, and `D` closes it after a `y`. Agents come only
+from threads, by typing at the prompt; `eg launch` stays in the CLI for
+the box's `main`. The list follows tmux's window order, so a moved window's row
 moves with it. The CLI has the same verbs: `eg launch`, `eg rename`, `eg
 move` and `eg kill`.
 
@@ -306,8 +308,7 @@ by name with its keys, and an action that does not apply says why.
 | `p`, `P`       | pull the agent's pane onto the desk beside eg; release it to its own window (`desk.clear` in the palette releases them all) |
 | `1` `2` `3`, `y` `n` | answer an open permission ask (shown above the prompt); a digit on an empty prompt line answers too |
 | `tab`, `z`     | fold or unfold this level: the host, workspace, or thread under the cursor (on a window, what holds it) |
-| `s`            | new shell in this workspace (shell, shell2, …)            |
-| `c`            | new window in this workspace: `name [claude\|codex\|shell] [dir]` |
+| `c`, `s`       | new shell named `shell` in the selected thread's worktree, else the workspace's folder; asks nothing (`shell.new`) |
 | `e`            | rename the window                                          |
 | `[` `]`        | move the window up or down in its session                 |
 | `D`            | close the window, after a y; a gone window's record is forgotten; on a thread, close the thread; on a workspace's row, stop it (its folder and threads stay) |
@@ -316,7 +317,7 @@ by name with its keys, and an action that does not apply says why.
 | `/`            | filter by workspace, thread, agent, state, directory      |
 | `a`            | acknowledge: clear its attention until it reports again   |
 | `t`            | on a service or listener row on a box, tunnel its port here; again closes it |
-| `c` `R` `C`    | launch, resume, new workspace: `name [folder] [url\|checkout ...]`; `workspace.start`, `workspace.stop`, `workspace.rm`, `workspace.up`, `workspace.down`, `workspace.snapshot`, `thread.resume`, `thread.serve`, and `thread.pr` have no key and live in the palette |
+| `R` `C`        | resume, new workspace: `name [folder] [url\|checkout ...]`; `workspace.start`, `workspace.stop`, `workspace.rm`, `workspace.up`, `workspace.down`, `workspace.snapshot`, `thread.resume`, `thread.serve`, and `thread.pr` have no key and live in the palette |
 | `ctrl+r`       | refresh from tmux now                                     |
 | `q`            | quit; agents keep running                                 |
 

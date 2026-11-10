@@ -261,7 +261,6 @@ func (m *Model) actions() []Action {
 		{"agent.ack", "Acknowledge attention", needsTarget, func(m *Model) tea.Cmd {
 			return m.call(m.env(), "agent.ack", m.selectedRef(), nil, m.target().Name+" acknowledged")
 		}},
-		{"agent.launch", "New window in this workspace: an agent (claude, codex) or a shell", needsWorkspace, func(m *Model) tea.Cmd { return m.openPrompt(promptLaunch) }},
 		{"agent.resume", "Resume: reopen the window as it ran before (an agent continues its last session)", func(m *Model) (bool, string) {
 			a := m.selected()
 			if a == nil {
@@ -335,7 +334,15 @@ func (m *Model) actions() []Action {
 			}
 			return m.openPrompt(promptKill)
 		}},
-		{"window.shell", "New shell in this workspace", needsWorkspace, (*Model).newShell},
+		{"shell.new", "New shell named shell, in the selected thread's worktree or the selected workspace; asks nothing", func(m *Model) (bool, string) {
+			if th := m.reviewThread(); th != nil && !th.Planned && th.Dir != "" {
+				if ws := m.workspace(m.env(), th.WorkspaceID); ws != nil && stopped(*ws) {
+					return false, ws.Name + " is stopped"
+				}
+				return true, ""
+			}
+			return needsWorkspace(m)
+		}, (*Model).newShell},
 		{"window.rename", "Rename the window", func(m *Model) (bool, string) {
 			if m.selected() == nil {
 				return false, "no window selected"

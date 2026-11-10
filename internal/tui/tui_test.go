@@ -1658,3 +1658,39 @@ func TestReleaseABoxAgent(t *testing.T) {
 		t.Fatal("still on the desk")
 	}
 }
+
+// c opens a shell named shell, asking nothing: in the selected thread's
+// worktree, else in the workspace's folder, with the next number when the
+// name is taken. Agents do not come from c, and the palette has no launch.
+func TestCOpensAShellAskingNothing(t *testing.T) {
+	m, f := testModel(mixedState())
+	press(m, "esc")
+	for i, r := range m.rows {
+		if r.thread != nil {
+			m.moveTo(i)
+		}
+	}
+	press(m, "c")
+	if m.mode != modeNav {
+		t.Fatalf("c asked something: mode %v %q", m.mode, m.input.Prompt)
+	}
+	c, ok := f.last("agent.launch")
+	p, _ := c.params.(proto.LaunchParams)
+	if !ok || p.Name != "shell" || p.Profile != "shell" || p.Workspace != "main" || p.Dir != "/home/u/threads/fix-login" {
+		t.Fatalf("c on a thread: %+v %v", p, f.methods())
+	}
+	// On the workspace, with shell taken, it is shell2 at the workspace's folder.
+	m.envs[0].state.Agents = append(m.envs[0].state.Agents, proto.AgentView{Agent: model.Agent{ID: "a5", WorkspaceID: "main", Name: "shell", Lifecycle: model.LifecycleShell}, Workspace: "main"})
+	m.rebuild()
+	m.selectID("a3")
+	press(m, "c")
+	c, _ = f.last("agent.launch")
+	if p = c.params.(proto.LaunchParams); p.Name != "shell2" || p.Dir != "/home/u/projects" {
+		t.Fatalf("c on a loose window: %+v", p)
+	}
+	for _, a := range m.actions() {
+		if a.ID == "agent.launch" || a.ID == "window.shell" {
+			t.Fatalf("%s is still a TUI action", a.ID)
+		}
+	}
+}
