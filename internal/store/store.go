@@ -43,6 +43,10 @@ CREATE TABLE IF NOT EXISTS threads (
 CREATE TABLE IF NOT EXISTS clients (
   tty TEXT PRIMARY KEY, origin_session TEXT, overview_window TEXT, viewer_session TEXT, wrapper_session TEXT,
   agent_id TEXT, updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS services (
+  workspace_id TEXT NOT NULL, component TEXT NOT NULL, thread_id TEXT NOT NULL DEFAULT '', port INTEGER NOT NULL,
+  window TEXT, started_at INTEGER NOT NULL, PRIMARY KEY(workspace_id, component, thread_id));
 `
 
 // Open creates the file and schema if needed. Only the owner can read it.
@@ -118,7 +122,70 @@ func (s *Store) DeleteWorkspace(ctx context.Context, id string) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM agents WHERE workspace_id=?`, id); err != nil {
 		return err
 	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM services WHERE workspace_id=?`, id); err != nil {
+		return err
+	}
 	_, err := s.db.ExecContext(ctx, `DELETE FROM workspaces WHERE id=?`, id)
+	return err
+}
+
+// Counters: named integers that survive restarts. The port counter is one
+// (docs/services.md): every service on this host takes the next free port
+// from it, so two workspaces never hand out the same port.
+
+// Counter reads a named counter; ok is false when it was never set.
+func (s *Store) Counter(ctx context.Context, name string) (value int, ok bool, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT value FROM counters WHERE name=?`, name).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	return value, err == nil, err
+}
+
+func (s *Store) SetCounter(ctx context.Context, name string, value int) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO counters(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value`, name, value)
+	return err
+}
+
+// Services: one row per running copy of a component, the workspace's own
+// (thread id "") or a thread's. A row holds the port while the service
+// runs and goes when it stops; the supervisor reconciles rows against tmux.
+
+// ServiceRow is a model.Service with the workspace it belongs to.
+type ServiceRow struct {
+	WorkspaceID string
+	model.Service
+}
+
+func (s *Store) PutService(ctx context.Context, workspaceID string, svc model.Service) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO services(workspace_id,component,thread_id,port,window,started_at) VALUES(?,?,?,?,?,?)
+		ON CONFLICT(workspace_id,component,thread_id) DO UPDATE SET port=excluded.port, window=excluded.window, started_at=excluded.started_at`,
+		workspaceID, svc.Component, svc.ThreadID, svc.Port, svc.Window, svc.StartedAt.Unix())
+	return err
+}
+
+func (s *Store) Services(ctx context.Context) ([]ServiceRow, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT workspace_id,component,thread_id,port,window,started_at FROM services ORDER BY workspace_id, thread_id, component`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ServiceRow
+	for rows.Next() {
+		var r ServiceRow
+		var window sql.NullString
+		var started int64
+		if err := rows.Scan(&r.WorkspaceID, &r.Component, &r.ThreadID, &r.Port, &window, &started); err != nil {
+			return nil, err
+		}
+		r.Window, r.StartedAt = window.String, time.Unix(started, 0)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteService(ctx context.Context, workspaceID, component, threadID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM services WHERE workspace_id=? AND component=? AND thread_id=?`, workspaceID, component, threadID)
 	return err
 }
 
