@@ -375,14 +375,18 @@ func (m *Model) renderAgent(a *proto.AgentView, w int, selected bool, indent boo
 	name += strings.Repeat(" ", nameW-ansi.StringWidth(name))
 	stateCol := fmt.Sprintf("%-*s", stateW, ansi.Truncate(state, stateW, ""))
 	ageCol := fmt.Sprintf("%*s", ageW, age)
+	lead := " " // a bar marks a pane that is on the desk, beside eg
+	if a.Desk != "" {
+		lead = "▌"
+	}
 	if selected {
-		plain := pad + " " + mark + " " + glyph + " " + name + " " + stateCol + " " + ageCol
+		plain := pad + lead + mark + " " + glyph + " " + name + " " + stateCol + " " + ageCol
 		return cursorSt.Render(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
 	}
 	if mark == "!" {
 		mark = attnSt.Render(mark)
 	}
-	return pad + " " + mark + " " + st.Render(glyph) + " " + name + " " + st.Render(stateCol) + " " + dim.Render(ageCol)
+	return pad + dim.Render(lead) + mark + " " + st.Render(glyph) + " " + name + " " + st.Render(stateCol) + " " + dim.Render(ageCol)
 }
 
 // renderEnv draws a host's header row.

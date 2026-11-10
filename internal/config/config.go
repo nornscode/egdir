@@ -57,6 +57,7 @@ type Tmux struct {
 	SocketName  string `toml:"socket_name"` // -L; empty for the default server
 	ReturnKey   string `toml:"return_key"`  // documentation of the prefix binding that runs `eg back`
 	Style       *bool  `toml:"style"`       // on a server of eg's own: hide the status line and bind the return key (default true)
+	DeskWidth   int    `toml:"desk_width"`  // columns eg keeps when the first pane is pulled beside it (default 48)
 }
 
 // Styled says whether eg sets up its own tmux server's look and keys.
@@ -121,6 +122,7 @@ func (d *Duration) UnmarshalText(b []byte) error {
 var Actions = []string{
 	"nav.down", "nav.up", "nav.top", "nav.bottom", "nav.page_down", "nav.page_up",
 	"agent.enter", "agent.focus", "agent.last", "agent.next_attention", "agent.interrupt", "agent.ack",
+	"desk.pull", "desk.release", "desk.clear",
 	"agent.launch", "agent.resume", "workspace.new", "workspace.start", "workspace.stop", "workspace.rm", "thread.resume", "thread.close",
 	"window.close", "window.shell", "window.rename", "window.move_up", "window.move_down",
 	"prompt.focus", "panel.focus", "list.focus",
@@ -133,7 +135,7 @@ func DefaultKeys() map[string][]string {
 		"nav.down": {"j", "down"}, "nav.up": {"k", "up"}, "nav.top": {"g g", "home"}, "nav.bottom": {"G", "end"},
 		"nav.page_down": {"ctrl+d", "pgdown"}, "nav.page_up": {"ctrl+u", "pgup"},
 		"agent.enter": {"enter"}, "agent.focus": {"f"}, "agent.last": {"'"}, "agent.next_attention": {"n"},
-		"agent.interrupt": {"x"}, "agent.ack": {"a"},
+		"agent.interrupt": {"x"}, "agent.ack": {"a"}, "desk.pull": {"p"}, "desk.release": {"P"},
 		"agent.launch": {"c"}, "agent.resume": {"R"}, "workspace.new": {"C"},
 		"window.close": {"D"}, "window.shell": {"s"}, "window.rename": {"e"}, "window.move_up": {"["}, "window.move_down": {"]"},
 		"prompt.focus": {"i", "m"}, "panel.focus": {"l", "right"}, "list.focus": {"h", "left"},
@@ -153,7 +155,7 @@ func Default() Config {
 			Projects: filepath.Join(home, "projects"), Work: filepath.Join(home, "work"), Threads: filepath.Join(home, "threads"), Log: filepath.Join(state, "eg.log"),
 		},
 		Supervisor: Supervisor{Poll: Duration{2 * time.Second}, StaleAfter: Duration{10 * time.Minute}, Containers: Duration{6 * time.Second}, ForgetGoneAfter: Duration{7 * 24 * time.Hour}, IdleExit: Duration{15 * time.Minute}},
-		Tmux:       Tmux{MainSession: "main", ReturnKey: "g"},
+		Tmux:       Tmux{MainSession: "main", ReturnKey: "g", DeskWidth: 48},
 		Keys:       DefaultKeys(),
 		Hosts:      map[string]Host{},
 		Profiles: map[string]Profile{
@@ -298,6 +300,9 @@ func merge(cfg *Config, f Config, meta toml.MetaData) {
 	}
 	if set("tmux", "style") {
 		cfg.Tmux.Style = f.Tmux.Style
+	}
+	if set("tmux", "desk_width") {
+		cfg.Tmux.DeskWidth = f.Tmux.DeskWidth
 	}
 	if set("defaults", "profile") {
 		cfg.Defaults.Profile = f.Defaults.Profile

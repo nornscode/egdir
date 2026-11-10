@@ -1,0 +1,379 @@
+package supervisor
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+
+	"github.com/nornscode/egdir/internal/model"
+	"github.com/nornscode/egdir/internal/proto"
+	"github.com/nornscode/egdir/internal/tmux"
+)
+
+// The desk is eg's own tmux window with agents' real panes pulled in beside
+// it (docs/desk.md). A pull is join-pane: the pane keeps its id, so its hook
+// keeps reporting, and two pane options remember where it came from. A
+// release is break-pane back into that session under that name. tmux lays
+// the panes out; eg only moves them and marks them.
+//
+// Option names on panes and windows:
+//
+//	@eg_home   on a pulled pane: its workspace session
+//	@eg_name   on a pulled pane: its window name, restored on release
+//	@eg_state  on a pulled pane: what the agent last reported, for the border
+//	@eg_desk   on eg's own pane
+//	@eg_hold   on the window that keeps a session alive while its only agent is away
+
+const (
+	optHome    = "@eg_home"
+	optName    = "@eg_name"
+	optState   = "@eg_state"
+	optDesk    = "@eg_desk"
+	optHold    = "@eg_hold"
+	holdWindow = "eg-hold"
+	// borderFormat shows the agent's name and state along the top of its
+	// pane, the state in the attention colour while it ends in "!".
+	borderFormat = " #{?#{@eg_name},#{@eg_name}  #{?#{m:*!,#{@eg_state}},#[fg=colour3#,bold],}#{@eg_state}#[default],eg} "
+)
+
+// deskOf finds the desk in the caller's window: the pane the TUI named, or
+// the one marked @eg_desk when a CLI in another pane of the window asks.
+func (s *Service) deskOf(ctx context.Context, c proto.ClientInfo) (window, pane string, perr *proto.Error) {
+	if c.Overview == "" {
+		return "", "", &proto.Error{Code: proto.ErrUnavailable, Message: "the desk is eg's own tmux window; this is not inside tmux"}
+	}
+	panes, err := s.local.WindowPanes(ctx, c.Overview)
+	if err != nil {
+		return "", "", &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+	}
+	for _, p := range panes {
+		if p.IsDesk {
+			return c.Overview, p.PaneID, nil
+		}
+	}
+	if c.Pane != "" {
+		return c.Overview, c.Pane, nil
+	}
+	return "", "", &proto.Error{Code: proto.ErrUnavailable, Message: "no desk in this window; run eg here first"}
+}
+
+// DeskPull moves the agent's pane onto the caller's desk and, with Select,
+// puts the keys in it.
+func (s *Service) DeskPull(ctx context.Context, p proto.DeskParams) (proto.DeskResult, *proto.Error) {
+	desk, egPane, perr := s.deskOf(ctx, p.Client)
+	if perr != nil {
+		return proto.DeskResult{}, perr
+	}
+	s.mu.Lock()
+	a, perr := s.resolve(p.Agent)
+	if perr != nil {
+		s.mu.Unlock()
+		return proto.DeskResult{}, perr
+	}
+	w := s.workspaces[a.WorkspaceID]
+	switch {
+	case w == nil:
+		s.mu.Unlock()
+		return proto.DeskResult{}, &proto.Error{Code: proto.ErrNotFound, Message: "workspace of " + a.Name + " is gone"}
+	case w.Kind == "managed":
+		s.mu.Unlock()
+		return proto.DeskResult{}, &proto.Error{Code: proto.ErrUnavailable, Message: a.Name + " lives inside a container; its pane cannot cross to the desk. f attaches to it"}
+	case a.PaneID == "" || a.Lifecycle == model.LifecycleGone || a.Lifecycle == model.LifecycleUnknown:
+		s.mu.Unlock()
+		return proto.DeskResult{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("%s has no pane to pull (%s)", a.Name, a.Lifecycle)}
+	}
+	// Looking at an agent acknowledges what it was asking.
+	a.AckAt = s.now()
+	s.save(ctx, a)
+	agent, session := *a, w.Session
+	s.mu.Unlock()
+	res := proto.DeskResult{Target: session + ":" + agent.Name}
+
+	if agent.Desk == desk {
+		if p.Select {
+			_ = s.local.SelectPane(ctx, agent.PaneID)
+		}
+		return res, nil
+	}
+	if agent.Desk == "" {
+		// Leaving its window: keep the session alive, and remember the way back.
+		if err := s.holdSession(ctx, session, agent.WindowID); err != nil {
+			return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+		}
+		if roe, _ := s.local.Display(ctx, agent.PaneID, "#{remain-on-exit}"); roe == "on" {
+			_ = s.local.SetPaneOption(ctx, agent.PaneID, "remain-on-exit", "on")
+		}
+		for name, value := range map[string]string{optHome: session, optName: agent.Name} {
+			if err := s.local.SetPaneOption(ctx, agent.PaneID, name, value); err != nil {
+				return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+			}
+		}
+	}
+	_ = s.local.SetPaneOption(ctx, egPane, optDesk, "1")
+	_ = s.local.SetWindowOption(ctx, desk, "pane-border-status", "top")
+	_ = s.local.SetWindowOption(ctx, desk, "pane-border-format", borderFormat)
+	// Beside eg when it is alone in its window; under the lowest desk pane after that.
+	if below := s.local.LowestPane(ctx, desk); below != "" && below != agent.PaneID {
+		if err := s.local.JoinPane(ctx, agent.PaneID, below, false, 0); err != nil {
+			return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+		}
+		_ = s.local.SpreadPanes(ctx, agent.PaneID)
+	} else {
+		size := 0
+		ww, pw := s.widths(ctx, desk, egPane)
+		if pw == ww && ww > s.cfg.Tmux.DeskWidth+10 {
+			size = ww - s.cfg.Tmux.DeskWidth - 1
+		}
+		s.log.Printf("desk: first pull, window %d, eg pane %d, agent gets %d", ww, pw, size)
+		if err := s.local.JoinPane(ctx, agent.PaneID, egPane, true, size); err != nil {
+			return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+		}
+	}
+	if p.Select {
+		_ = s.local.SelectPane(ctx, agent.PaneID)
+	}
+	s.mu.Lock()
+	if a = s.agents[agent.ID]; a != nil {
+		a.Desk, a.WindowID = desk, desk
+		s.save(ctx, a)
+	}
+	s.mu.Unlock()
+	res.Pulled = true
+	return res, nil
+}
+
+// widths is the window's width and the pane's.
+func (s *Service) widths(ctx context.Context, window, pane string) (int, int) {
+	ww, _ := s.local.Display(ctx, window, "#{window_width}")
+	pw, _ := s.local.Display(ctx, pane, "#{pane_width}")
+	w, _ := strconv.Atoi(ww)
+	p, _ := strconv.Atoi(pw)
+	return w, p
+}
+
+// holdSession opens the hold window when window is the only one in session
+// and the pane about to leave is its only pane, so the session outlives
+// the pull and the workspace stays running.
+func (s *Service) holdSession(ctx context.Context, session, window string) error {
+	ids, err := s.local.WindowIDs(ctx, session)
+	if err != nil {
+		return err
+	}
+	if len(ids) != 1 {
+		return nil
+	}
+	if panes, err := s.local.WindowPanes(ctx, window); err == nil && len(panes) > 1 {
+		return nil
+	}
+	id, err := s.local.NewWindow(ctx, session, holdWindow, "", "", nil)
+	if err != nil {
+		return err
+	}
+	return s.local.SetWindowOption(ctx, id, optHold, "1")
+}
+
+// releaseHold closes hold windows in session once something else is there.
+func (s *Service) releaseHold(ctx context.Context, session string) {
+	panes, ok, err := s.local.Panes(ctx, session)
+	if err != nil || !ok {
+		return
+	}
+	windows, holds := map[string]bool{}, map[string]bool{}
+	for _, p := range panes {
+		windows[p.WindowID] = true
+		if p.Hold {
+			holds[p.WindowID] = true
+		}
+	}
+	if len(windows) <= len(holds) {
+		return
+	}
+	for id := range holds {
+		_ = s.local.KillWindow(ctx, id)
+	}
+}
+
+// releasePane gives one pulled pane its window back and returns the
+// window's id. The session is made again if it went away.
+func (s *Service) releasePane(ctx context.Context, p tmux.Pane) (string, error) {
+	if p.Home == "" {
+		return "", fmt.Errorf("%s is not on a desk", p.PaneID)
+	}
+	name := p.Name
+	if name == "" {
+		name = "agent"
+	}
+	if !s.local.HasSession(ctx, p.Home) {
+		id, err := s.local.NewSession(ctx, p.Home, holdWindow, "", "")
+		if err != nil {
+			return "", err
+		}
+		_ = s.local.SetWindowOption(ctx, id, optHold, "1")
+	}
+	window, err := s.local.BreakPane(ctx, p.PaneID, p.Home, name)
+	if err != nil {
+		return "", err
+	}
+	for _, opt := range []string{optHome, optName, optState} {
+		_ = s.local.UnsetPaneOption(ctx, p.PaneID, opt)
+	}
+	s.releaseHold(ctx, p.Home)
+	return window, nil
+}
+
+// DeskRelease returns the agent's pane to its own window.
+func (s *Service) DeskRelease(ctx context.Context, p proto.DeskParams) (proto.DeskResult, *proto.Error) {
+	s.mu.Lock()
+	a, perr := s.resolve(p.Agent)
+	if perr != nil {
+		s.mu.Unlock()
+		return proto.DeskResult{}, perr
+	}
+	if a.Desk == "" {
+		s.mu.Unlock()
+		return proto.DeskResult{}, &proto.Error{Code: proto.ErrUnavailable, Message: a.Name + " is not on a desk"}
+	}
+	agent := *a
+	s.mu.Unlock()
+	panes, err := s.local.WindowPanes(ctx, agent.Desk)
+	if err != nil {
+		return proto.DeskResult{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+	}
+	for _, pane := range panes {
+		if pane.PaneID != agent.PaneID {
+			continue
+		}
+		window, err := s.releasePane(ctx, pane)
+		if err != nil {
+			return proto.DeskResult{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+		}
+		s.mu.Lock()
+		if a = s.agents[agent.ID]; a != nil {
+			a.Desk, a.WindowID = "", window
+			s.save(ctx, a)
+		}
+		s.mu.Unlock()
+		return proto.DeskResult{Target: pane.Home + ":" + pane.Name}, nil
+	}
+	return proto.DeskResult{}, &proto.Error{Code: proto.ErrUnavailable, Message: agent.Name + "'s pane is no longer on the desk"}
+}
+
+// DeskClear releases every pane on the caller's desk: what the TUI does
+// as it quits.
+func (s *Service) DeskClear(ctx context.Context, p proto.DeskClearParams) *proto.Error {
+	if p.Client.Overview == "" {
+		return nil
+	}
+	if err := s.clearDesk(ctx, p.Client.Overview); err != nil {
+		return &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+	}
+	return nil
+}
+
+func (s *Service) clearDesk(ctx context.Context, window string) error {
+	panes, err := s.local.WindowPanes(ctx, window)
+	if err != nil {
+		return err
+	}
+	byPane := map[string]*model.Agent{}
+	s.mu.Lock()
+	for _, a := range s.agents {
+		if a.Desk == window {
+			byPane[a.PaneID] = a
+		}
+	}
+	s.mu.Unlock()
+	var first error
+	for _, pane := range panes {
+		if pane.Home == "" {
+			continue
+		}
+		newWindow, err := s.releasePane(ctx, pane)
+		if err != nil {
+			if first == nil {
+				first = err
+			}
+			continue
+		}
+		s.mu.Lock()
+		if a := byPane[pane.PaneID]; a != nil {
+			a.Desk, a.WindowID = "", newWindow
+			s.save(ctx, a)
+		}
+		s.mu.Unlock()
+	}
+	return first
+}
+
+// sweepDesks releases the panes of a desk whose eg is gone: the window kept
+// the agents when eg's pane died, and nobody is there to give them back.
+// Called on every local poll; it costs one list-panes while no desk is in use.
+func (s *Service) sweepDesks(ctx context.Context) {
+	panes, err := s.local.DeskPanes(ctx)
+	if err != nil || len(panes) == 0 {
+		return
+	}
+	windows := map[string]bool{}
+	for _, p := range panes {
+		windows[p.WindowID] = true
+	}
+	for window := range windows {
+		all, err := s.local.WindowPanes(ctx, window)
+		if err != nil {
+			continue
+		}
+		orphan := true
+		for _, p := range all {
+			if p.IsDesk {
+				orphan = false
+			}
+		}
+		if orphan {
+			s.log.Printf("desk %s has no eg; releasing its panes", window)
+			_ = s.clearDesk(ctx, window)
+		}
+	}
+}
+
+// deskLabel is what a pulled pane's border says about the agent.
+func deskLabel(st model.Status) string {
+	label := string(st.Activity)
+	if st.Attention != model.AttentionNone {
+		label += " !"
+	}
+	return label
+}
+
+// markDesk writes the agent's state to its pane for the border, when it is
+// on a desk and the state changed. Call with s.mu held; the tmux call runs
+// off the lock.
+func (s *Service) markDesk(a *model.Agent) {
+	if a.Desk == "" || a.PaneID == "" {
+		return
+	}
+	label := deskLabel(model.Describe(*a, s.now(), s.cfg.Supervisor.StaleAfter.Duration))
+	if s.deskState[a.PaneID] == label {
+		return
+	}
+	s.deskState[a.PaneID] = label
+	pane := a.PaneID
+	go func() { _ = s.local.SetPaneOption(context.Background(), pane, optState, label) }()
+}
+
+// onDesk says whether a client's current window is a desk, and which pane is eg's.
+func (s *Service) onDesk(ctx context.Context, tty string) (window, egPane string) {
+	window, err := s.local.DisplayClient(ctx, tty, "#{window_id}")
+	if err != nil || window == "" {
+		return "", ""
+	}
+	panes, err := s.local.WindowPanes(ctx, window)
+	if err != nil {
+		return "", ""
+	}
+	for _, p := range panes {
+		if p.IsDesk {
+			return window, p.PaneID
+		}
+	}
+	return "", ""
+}

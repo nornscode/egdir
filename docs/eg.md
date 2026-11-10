@@ -17,6 +17,9 @@ session, and every agent keeps running where tmux put it.
   a turn since you last looked.
 - Hands your tmux client to an agent's real pane and brings it back with one
   key, per client.
+- Is a desk inside tmux: the agents you are working with sit beside it as
+  real panes, pulled in and released with a key, laid out by tmux
+  ([desk.md](desk.md)).
 - Launches and resumes agents from TOML profiles, interrupts them, types into
   them.
 - Remembers identities, observations, and events in SQLite, and reconciles
@@ -78,13 +81,12 @@ The shared ssh master is opened with a pty (so both ends send without
 delay) and kept open; keepalives drop it within a minute of the box going
 away, and `eg` checks it before use and replaces a stale one on its own. If
 one ever wedges, `ssh -O exit -o ControlPath=~/.ssh/egdir-%r@%h:%p HOST`
-clears it by hand. When the box moves to the
-cloud, only its `ssh` changes. Workspace ports still come back with
+clears it by hand. Workspace ports still come back with
 `bin/egdir-remote tunnel NAME`.
 
 ## Hosts
 
-A host is a machine: this one, a box, a cloud box. Each has its own
+A host is a machine: this one, or a box. Each has its own
 supervisor and its own row at the top of its group, folded or unfolded
 with Tab or `z`; a digit shows that host alone and the same digit again
 shows all. On a host, every tmux session is a workspace: a folder of
@@ -109,6 +111,14 @@ repository window under `main`; `eg thread new -p` is `-r`. For a blank
 start on a laptop, drop `session` from its `[hosts.local]` and kill the
 old `main` session on `tmux -L eg`; the threads under `~/threads` keep
 working, and new ones go under their workspace's folder.
+
+A workspace's folder may carry `egdir.json`, its recipe: the same schema
+as `runtime/recipes/*.json`, one component per repository, with `run`,
+`port`, `ready`, and `env` on the ones that are services and `databases`
+they share. `eg workspace new` writes a skeleton naming each repository
+with no `run`; a workspace without the file keeps working as it does; a
+bad one is a single error naming the key. What eg does with services is
+[services.md](services.md).
 
 ## The prompt, threads, and the conversation
 
@@ -228,10 +238,11 @@ by name with its keys, and an action that does not apply says why.
 | mouse wheel    | over the panel: scroll the conversation |
 | `o`            | open the row's directory outside the terminal: Finder or the file manager on this machine, VS Code over ssh on a box (`[defaults] open` and `open_remote` in eg.toml override; `{dir}` and `{host}` are replaced); nothing can open a directory inside a container |
 | `l`, `h` (or the arrow keys) | move the keys to the conversation panel, and back to the list; `esc` comes back too |
-| `enter`        | on a shell, attach; on an agent with a question open, attach to answer it; on any other agent or thread, type at the prompt; on a thread with no window, resume it; on a stopped workspace, start it; on any other heading, fold or unfold |
-| `f`            | attach: hand this whole terminal to the agent's pane (on a thread, its agent's) |
+| `enter`        | on a shell, or an agent with a question open, put the keys in its pane: on the desk when it can be pulled there, else attach; on any other agent or thread, type at the prompt; on a thread with no window, resume it; on a stopped workspace, start it; on any other heading, fold or unfold |
+| `f`            | attach: hand this whole terminal to the agent's pane (on a thread, its agent's); on the desk, zoom its pane |
 | `'`            | attach to the agent you were in last                      |
-| `n`            | next thread that needs you, then next window outside a thread |
+| `n`            | next thread that needs you, then next window outside a thread; inside tmux its pane comes onto the desk |
+| `p`, `P`       | pull the agent's pane onto the desk beside eg; release it to its own window (`desk.clear` in the palette releases them all) |
 | `1` `2` `3`, `y` `n` | answer an open permission ask (shown above the prompt); a digit on an empty prompt line answers too |
 | `tab`, `z`     | fold or unfold this level: the host, workspace, or thread under the cursor (on a window, what holds it) |
 | `shift+left` `shift+right` | narrow or widen the list (`<` `>` too, or drag the divider); the width is remembered |
@@ -261,6 +272,32 @@ for when you want scrollback, copy mode, or the full width. `prefix g`
 comes back to the overview. That binding
 lives in the egdir block of `tmux.conf` and runs `eg back '#{client_tty}'`;
 when eg is not running it falls back to tmux's last window.
+
+## The desk
+
+Inside tmux, eg's window is a desk ([desk.md](desk.md) has the plan and
+the reasoning). `p`, `n`, and `enter` pull an agent's real pane into the
+window beside eg with `join-pane`; `P` gives it back with `break-pane`.
+The pane keeps its id, so its hooks keep reporting, and two pane options
+(`@eg_home`, `@eg_name`) remember the session and window name it returns
+to. The first pane pulled takes the width beyond `[tmux] desk_width`
+(48 columns); later ones stack under it and are spread evenly. After
+that the layout is yours: prefix and arrows, the mouse, zoom, any
+tmux layout. eg never reapplies one.
+
+Each pulled pane shows its name and state along its top border
+(`norns  waiting !`), written by the supervisor as the agent reports.
+`enter` on a shell or a question puts the keys in the pane; `prefix g`
+brings them back to eg's pane, unzooming first if `f` zoomed. The row of
+an agent on the desk carries a bar at its left.
+
+A session is never left empty: pulling the only pane of a session's only
+window first opens a window named `eg-hold` there, which eg ignores and
+closes once the agent is back. Agents inside containers cannot be pulled;
+`f` attaches to them as before. Quitting eg releases every pane on its
+desk, and the supervisor releases the panes of a desk whose eg died. The
+CLI has the same verbs: `eg desk pull AGENT`, `eg desk release AGENT`,
+`eg desk clear`, run from any pane of the desk's window.
 
 ## How the handoff works
 

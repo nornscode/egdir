@@ -1,6 +1,6 @@
 # egdir, for agents
 
-egdir is one Linux box that hosts coding agents. It is tmux plus conventions. If you can drive tmux you can drive egdir; this page is the conventions and the one CLI that covers what tmux does not say.
+egdir is one Linux box that hosts coding agents, and `eg`, the harness that sees it and the other hosts from a laptop. It is tmux plus conventions. If you can drive tmux you can drive egdir; this page is the conventions and the one CLI that covers what tmux does not say.
 
 ## Layout
 
@@ -54,9 +54,21 @@ and never delete the folder. `eg thread new NAME [-w WORKSPACE] [-r REPO]...`
 opens a thread (worktrees on one branch, an agent, a window group) over every
 repository in the folder unless `-r` names some; on `main` it is required.
 `eg thread resume THREAD` starts a stopped workspace and resumes the thread's
-agent; `ls|show|close|log` as before. `eg` alone is the TUI; `prefix g`
-returns from an agent to it. It starts its supervisor on demand; `egdir
-status`, the hooks, and plain tmux keep working without it. See `docs/eg.md`.
+agent; `ls|show|close|log` as before. `eg workspace new` also writes a
+skeleton `egdir.json` at the folder's root, the workspace's recipe in the
+same schema as `runtime/recipes/`: one component per repository, and a
+component gains `run` and `port` when it is a service (`docs/services.md`);
+a bad recipe is one error naming the key. `eg` alone is the TUI; `prefix g`
+returns from an agent to it. Inside tmux the TUI's window is a desk: `n`
+pulls the next agent that needs a person onto it as a real pane beside
+`eg`, `p` and `P` pull and release by hand, and `eg desk pull|release AGENT`
+and `eg desk clear` do the same from a shell. A pulled pane keeps its id and
+its hooks and shows under its workspace in `eg ls` and `egdir status`; its
+own window comes back on release, so address it by name, never by window
+index, while it is away. It starts its supervisor on demand; `egdir
+status`, the hooks, and plain tmux keep working without it. See `docs/eg.md`
+and `docs/desk.md`, and `GLOSSARY.md` for the words (host, workspace,
+thread, repository).
 
 ## Workspace runtime
 
@@ -90,7 +102,7 @@ The box configures itself through its own repo. Edit under `~/.egdir`, run `egdi
 
 - `egdir apply` must stay idempotent and must never restart the tmux server; everyone's sessions live in it.
 - Secrets stay in `~/.config/egdir/env`, never in the repo.
-- `cloud-init.yaml` only matters for a rebuild. The things that apply live changes are `box/install.sh`, `box/egdir`, `box/tmux.conf`, `box/claude/`.
+- The things that apply live changes are `box/install.sh`, `box/egdir`, `box/tmux.conf`, `box/claude/`.
 - Keep this page true. It is `egdir llms`, `man egdir`, and the global instructions every Claude session on the box reads.
 
 ## From outside the box
