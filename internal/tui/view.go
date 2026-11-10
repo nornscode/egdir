@@ -183,7 +183,7 @@ func (m *Model) viewMain(h int) string {
 	listW := m.listWidth()
 	panelW := m.panelWidth()
 	if panelW <= 0 {
-		listW = m.width
+		listW = max(10, m.width-2) // list only, as on the desk: two columns of air before the pane border
 	}
 	m.listW = listW
 	if len(m.rows) == 0 && m.filter == "" && !m.attentionOnly {
@@ -191,7 +191,7 @@ func (m *Model) viewMain(h int) string {
 	}
 	list := m.viewList(listW, h)
 	if panelW <= 0 {
-		return list
+		return fit(strings.Split(list, "\n"), m.width, h)
 	}
 	right := m.viewPanel(panelW, h)
 	bar := "│"
