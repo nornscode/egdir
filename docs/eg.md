@@ -385,6 +385,16 @@ TEXT`, `eg thread hold THREAD [NOTE]`, and `eg desk diff THREAD` are the
 same from a shell, and `eg attention` lists the review queue under the
 other.
 
+A planned thread is a name and a prompt and nothing else yet: no
+worktrees, no branch, no agent. `:later TEXT` at the prompt plans one in
+the selected workspace (on `main` it asks for the repository first), and
+`eg thread new NAME -m TEXT --later` does the same from a shell. Its row
+is dim with a `◌` and its prompt, its panel shows the prompt in full, and
+Enter on it (`thread.start`, or `eg thread start THREAD`) opens it as
+`thread new` would, with the repositories and profile it recorded. So
+five can be written in the morning and started at the pace you can
+review them. Closing a planned thread drops it.
+
 ## How the handoff works
 
 tmux has one current window per session, so two clients attached to one
@@ -508,7 +518,7 @@ marker, never a stalled supervisor. Event types are `agent.changed`,
 `workspace.stop`, `workspace.rm` (each `{workspace}`; `rm` answers with
 the kept `volume`), `workspace.up`,
 `workspace.down`, `workspace.snapshot`, `thread.new`, `thread.close`,
-`thread.resume`, `thread.serve {thread, components, wait}`, `thread.pr`,
+`thread.resume`, `thread.start`, `thread.serve {thread, components, wait}`, `thread.pr`,
 `thread.list`, `thread.diff`, `thread.comment`, `thread.hold`,
 `desk.diff`, `transcript.read`,
 `event.report`, `reconcile`, `ping`, `daemon.stop`. `workspace.create` is

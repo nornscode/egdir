@@ -380,9 +380,18 @@ type ThreadNewParams struct {
 	Components []string `json:"components,omitempty"` // managed: recipe components; host: the same as Projects. Default: every repository in the workspace
 	Profile    string   `json:"profile,omitempty"`
 	Message    string   `json:"message,omitempty"`
+	// Later records the thread as planned instead of opening it: the name,
+	// the message as its prompt, the repositories, and the profile, checked
+	// now and used when thread.start opens it. See docs/desk.md.
+	Later bool `json:"later,omitempty"`
 }
 
 type ThreadCloseParams struct {
+	ThreadRef
+}
+
+// ThreadStartParams opens a planned thread with what it recorded.
+type ThreadStartParams struct {
 	ThreadRef
 }
 

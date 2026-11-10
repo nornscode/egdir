@@ -60,6 +60,8 @@ windows alone, so new work on that stack is a thread in the new workspace.
 never delete the folder. `eg thread new NAME [-w WORKSPACE] [-r REPO]...`
 opens a thread (worktrees on one branch, an agent, a window group) over every
 repository in the folder unless `-r` names some; on `main` it is required.
+`eg thread new NAME -m TEXT --later` plans a thread, a name and a prompt
+with no worktrees or agent yet, and `eg thread start THREAD` opens it.
 `eg thread resume THREAD` starts a stopped workspace and resumes the thread's
 agent; `ls|show|close|log` as before. A thread whose agent stopped with a
 diff that moved since it was last reviewed is in review: `eg attention`

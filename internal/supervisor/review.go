@@ -103,7 +103,7 @@ func (r *reviewer) snap(id string) *reviewSnap {
 
 // inReview derives a thread's review state. Call with s.mu held.
 func (s *Service) inReview(t *model.Thread, v proto.ThreadView) bool {
-	if !t.Open() {
+	if !t.Open() || t.Planned {
 		return false
 	}
 	switch v.Activity {
@@ -188,7 +188,7 @@ func (s *Service) pollReviews(ctx context.Context) {
 	r := s.reviews()
 	for _, t := range s.threads {
 		w := s.workspaces[t.WorkspaceID]
-		if !t.Open() || w == nil || len(t.Components) == 0 {
+		if !t.Open() || t.Planned || w == nil || len(t.Components) == 0 {
 			continue
 		}
 		v := s.threadView(t)
@@ -235,6 +235,9 @@ func (s *Service) reviewTarget(ref string) (model.Workspace, model.Thread, *prot
 	}
 	if !t.Open() {
 		return model.Workspace{}, model.Thread{}, &proto.Error{Code: proto.ErrUnavailable, Message: t.Name + " is closed"}
+	}
+	if t.Planned {
+		return model.Workspace{}, model.Thread{}, &proto.Error{Code: proto.ErrUnavailable, Message: t.Name + " is planned and has no diff yet"}
 	}
 	w := s.workspaces[t.WorkspaceID]
 	if w == nil {

@@ -1704,3 +1704,42 @@ func TestHeldThreadShowsNote(t *testing.T) {
 		t.Fatalf("held row:\n%s", v)
 	}
 }
+
+// A planned thread's row shows its prompt; enter starts it, and :later plans one.
+func TestPlannedThreadRowAndEnter(t *testing.T) {
+	st := mixedState()
+	st.Threads = append(st.Threads, proto.ThreadView{Thread: model.Thread{ID: "th2", WorkspaceID: "main", Name: "tidy", Planned: true, Prompt: "tidy the store", Components: []string{"egdir"}, CreatedAt: time.Now()}, Workspace: "main"})
+	m, f := testModel(st)
+	m.listPref = 70
+	for i, r := range m.rows {
+		if r.thread != nil && r.thread.ID == "th2" {
+			m.moveTo(i)
+		}
+	}
+	if th := m.selectedThread(); th == nil || th.ID != "th2" {
+		t.Fatalf("selected: %+v", m.rows[m.cursor])
+	}
+	v := ansi.Strip(m.View().Content)
+	if !strings.Contains(v, "◌ tidy") || !strings.Contains(v, "tidy the store") || !strings.Contains(v, "enter starts it") {
+		t.Fatalf("planned row and panel:\n%s", v)
+	}
+	press(m, "enter")
+	c, ok := f.last("thread.start")
+	if p, _ := c.params.(proto.ThreadStartParams); !ok || p.Thread != "th2" {
+		t.Fatalf("enter: %v %v", c, f.methods())
+	}
+	if _, ok := f.last("thread.resume"); ok {
+		t.Fatal("a planned thread is started, not resumed")
+	}
+	// :later on main asks for the repository, then plans.
+	m.line.SetValue(":later rename the config keys")
+	run(m, m.submitLine())
+	if m.mode != modePrompt || m.prompt != promptThreadProject {
+		t.Fatalf("main asks for a project: mode %v prompt %v", m.mode, m.prompt)
+	}
+	run(m, m.submitPrompt("egdir"))
+	c, ok = f.last("thread.new")
+	if p, _ := c.params.(proto.ThreadNewParams); !ok || !p.Later || p.Message != "rename the config keys" || strings.Join(p.Projects, ",") != "egdir" {
+		t.Fatalf(":later: %+v", c)
+	}
+}

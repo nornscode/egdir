@@ -74,6 +74,9 @@ func Open(path string) (*Store, error) {
 	_, _ = db.Exec(`ALTER TABLE threads ADD COLUMN reviewed_at INTEGER`)
 	_, _ = db.Exec(`ALTER TABLE threads ADD COLUMN held INTEGER`)
 	_, _ = db.Exec(`ALTER TABLE threads ADD COLUMN note TEXT`)
+	_, _ = db.Exec(`ALTER TABLE threads ADD COLUMN planned INTEGER`)
+	_, _ = db.Exec(`ALTER TABLE threads ADD COLUMN prompt TEXT`)
+	_, _ = db.Exec(`ALTER TABLE threads ADD COLUMN profile TEXT`)
 	_ = os.Chmod(path, 0o600)
 	return &Store{db: db}, nil
 }
@@ -247,21 +250,25 @@ func (s *Store) PutThread(ctx context.Context, t model.Thread) error {
 		b, _ := json.Marshal(t.Reviewed)
 		reviewed = string(b)
 	}
-	held := 0
+	held, planned := 0, 0
 	if t.Held {
 		held = 1
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO threads(id,workspace_id,name,branch,dir,components,created_at,closed_at,session,prs,reviewed,reviewed_at,held,note)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET workspace_id=excluded.workspace_id, name=excluded.name,
+	if t.Planned {
+		planned = 1
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO threads(id,workspace_id,name,branch,dir,components,created_at,closed_at,session,prs,reviewed,reviewed_at,held,note,planned,prompt,profile)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET workspace_id=excluded.workspace_id, name=excluded.name,
 		branch=excluded.branch, dir=excluded.dir, components=excluded.components, closed_at=excluded.closed_at, session=excluded.session, prs=excluded.prs,
-		reviewed=excluded.reviewed, reviewed_at=excluded.reviewed_at, held=excluded.held, note=excluded.note`,
+		reviewed=excluded.reviewed, reviewed_at=excluded.reviewed_at, held=excluded.held, note=excluded.note,
+		planned=excluded.planned, prompt=excluded.prompt, profile=excluded.profile`,
 		t.ID, t.WorkspaceID, t.Name, t.Branch, t.Dir, string(comps), t.CreatedAt.Unix(), unix(t.ClosedAt), t.Session, prs,
-		reviewed, unix(t.ReviewedAt), held, t.Note)
+		reviewed, unix(t.ReviewedAt), held, t.Note, planned, t.Prompt, t.Profile)
 	return err
 }
 
 func (s *Store) Threads(ctx context.Context) ([]model.Thread, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,workspace_id,name,branch,dir,components,created_at,closed_at,session,prs,reviewed,reviewed_at,held,note FROM threads ORDER BY workspace_id, name`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,workspace_id,name,branch,dir,components,created_at,closed_at,session,prs,reviewed,reviewed_at,held,note,planned,prompt,profile FROM threads ORDER BY workspace_id, name`)
 	if err != nil {
 		return nil, err
 	}
@@ -269,16 +276,17 @@ func (s *Store) Threads(ctx context.Context) ([]model.Thread, error) {
 	var out []model.Thread
 	for rows.Next() {
 		var t model.Thread
-		var comps, session, prs, reviewed, note sql.NullString
+		var comps, session, prs, reviewed, note, prompt, profile sql.NullString
 		var created int64
-		var closed, reviewedAt, held sql.NullInt64
-		if err := rows.Scan(&t.ID, &t.WorkspaceID, &t.Name, &t.Branch, &t.Dir, &comps, &created, &closed, &session, &prs, &reviewed, &reviewedAt, &held, &note); err != nil {
+		var closed, reviewedAt, held, planned sql.NullInt64
+		if err := rows.Scan(&t.ID, &t.WorkspaceID, &t.Name, &t.Branch, &t.Dir, &comps, &created, &closed, &session, &prs, &reviewed, &reviewedAt, &held, &note, &planned, &prompt, &profile); err != nil {
 			return nil, err
 		}
 		if reviewed.String != "" {
 			_ = json.Unmarshal([]byte(reviewed.String), &t.Reviewed)
 		}
 		t.ReviewedAt, t.Held, t.Note = fromUnix(reviewedAt), held.Int64 == 1, note.String
+		t.Planned, t.Prompt, t.Profile = planned.Int64 == 1, prompt.String, profile.String
 		if comps.String != "" {
 			_ = json.Unmarshal([]byte(comps.String), &t.Components)
 		}

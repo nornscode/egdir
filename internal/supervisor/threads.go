@@ -38,8 +38,36 @@ type component struct {
 // ThreadNew opens a thread: a worktree on branch p.Name per component, the
 // row, the state file, and the agent window named p.Name in the first
 // component's worktree, given p.Message as its first prompt when set. It
-// takes as long as the worktrees take.
+// takes as long as the worktrees take. With p.Later it checks the same
+// things and records a planned thread instead, which ThreadStart opens.
 func (s *Service) ThreadNew(ctx context.Context, p proto.ThreadNewParams) (proto.ThreadView, *proto.Error) {
+	return s.openThread(ctx, p, false)
+}
+
+// ThreadStart opens a planned thread with the prompt, repositories, and
+// profile it recorded.
+func (s *Service) ThreadStart(ctx context.Context, p proto.ThreadStartParams) (proto.ThreadView, *proto.Error) {
+	s.mu.Lock()
+	t, perr := s.resolveThread(p.Thread)
+	if perr != nil {
+		s.mu.Unlock()
+		return proto.ThreadView{}, perr
+	}
+	if !t.Planned {
+		s.mu.Unlock()
+		return proto.ThreadView{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("thread %s is not planned; eg thread resume %s continues it", t.Name, t.Name)}
+	}
+	np := proto.ThreadNewParams{Workspace: t.WorkspaceID, Name: t.Name, Projects: t.Components, Components: t.Components, Profile: t.Profile, Message: t.Prompt}
+	s.mu.Unlock()
+	return s.openThread(ctx, np, true)
+}
+
+// openThread is ThreadNew; start says a planned thread of this name is the
+// one being opened.
+func (s *Service) openThread(ctx context.Context, p proto.ThreadNewParams, start bool) (proto.ThreadView, *proto.Error) {
+	if p.Later && strings.TrimSpace(p.Message) == "" {
+		return proto.ThreadView{}, &proto.Error{Code: proto.ErrBadRequest, Message: "a planned thread is a name and a prompt; give it the prompt (-m)"}
+	}
 	if p.Name == "" || strings.ContainsAny(p.Name, " :./") || strings.HasPrefix(p.Name, "-") {
 		return proto.ThreadView{}, &proto.Error{Code: proto.ErrBadRequest, Message: "a thread name is a tmux window name and a branch: no spaces, ':', '.', or '/', and not starting with '-'"}
 	}
@@ -68,9 +96,18 @@ func (s *Service) ThreadNew(ctx context.Context, p proto.ThreadNewParams) (proto
 			prev = t
 		}
 	}
-	if prev != nil && prev.Open() {
+	if prev != nil && prev.Planned && !start {
+		s.mu.Unlock()
+		return proto.ThreadView{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("thread %s is planned in %s; `eg thread start %s` opens it, `eg thread close %s` drops it", p.Name, w.Name, p.Name, p.Name)}
+	}
+	if prev != nil && prev.Open() && !prev.Planned {
 		s.mu.Unlock()
 		return proto.ThreadView{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("thread %s is open in %s; `eg thread close %s` first, or pick another name", p.Name, w.Name, p.Name)}
+	}
+	var planned *model.Thread // the record to put back if starting fails
+	if prev != nil && prev.Planned {
+		cp := *prev
+		planned = &cp
 	}
 	for _, a := range s.agents {
 		if a.WorkspaceID == w.ID && a.Name == p.Name && a.Lifecycle == model.LifecycleLive {
@@ -83,14 +120,38 @@ func (s *Service) ThreadNew(ctx context.Context, p proto.ThreadNewParams) (proto
 	// The branch is the thread's. One that exists already belongs to someone
 	// else, unless a thread of this name made it: then this is a reopening and
 	// the worktree checks it out as it stands.
+	exists := map[string]bool{}
 	for _, c := range comps {
 		out, err := s.gitIn(ctx, w, c.checkout, "branch", "--list", "--", p.Name)
 		if err != nil {
 			return proto.ThreadView{}, &proto.Error{Code: proto.ErrInternal, Message: err.Error()}
 		}
+		// A planned thread was checked the same way when it was planned, so a
+		// branch it finds at start is a closed thread's of this name, planned again.
 		if out != "" && prev == nil {
 			return proto.ThreadView{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("branch %s already exists in %s and no thread made it; pick another name", p.Name, c.name)}
 		}
+		exists[c.name] = out != ""
+	}
+	names := make([]string, len(comps))
+	for i, c := range comps {
+		names[i] = c.name
+	}
+
+	if p.Later {
+		// Planned: the record and nothing else. No directory, so no reconcile
+		// can take it for a thread that lost its worktrees.
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		t := prev
+		if t == nil {
+			t = &model.Thread{ID: newID("th"), WorkspaceID: w.ID, Name: p.Name, CreatedAt: s.now()}
+			s.threads[t.ID] = t
+		}
+		t.Branch, t.Dir, t.Components, t.ClosedAt = p.Name, "", names, time.Time{}
+		t.Planned, t.Prompt, t.Profile = true, p.Message, p.Profile
+		s.putThread(ctx, t)
+		return s.threadView(t), nil
 	}
 
 	if w.Kind != "managed" {
@@ -99,10 +160,6 @@ func (s *Service) ThreadNew(ctx context.Context, p proto.ThreadNewParams) (proto
 		}
 	}
 	dir := pathpkg.Join(s.threadsRoot(w), p.Name)
-	names := make([]string, len(comps))
-	for i, c := range comps {
-		names[i] = c.name
-	}
 	// The directory and the row appear together, under the lock, so a reconcile
 	// in between neither closes the row for want of a directory nor makes a
 	// second row for a directory without one.
@@ -117,7 +174,7 @@ func (s *Service) ThreadNew(ctx context.Context, p proto.ThreadNewParams) (proto
 		t = &model.Thread{ID: newID("th"), WorkspaceID: w.ID, Name: p.Name, CreatedAt: now}
 		s.threads[t.ID] = t
 	}
-	t.Branch, t.Dir, t.Components, t.ClosedAt = p.Name, dir, names, time.Time{}
+	t.Branch, t.Dir, t.Components, t.ClosedAt, t.Planned = p.Name, dir, names, time.Time{}, false
 	s.putThread(ctx, t)
 	id := t.ID
 	s.mu.Unlock()
@@ -129,13 +186,13 @@ func (s *Service) ThreadNew(ctx context.Context, p proto.ThreadNewParams) (proto
 		// would block the add; pruning first costs nothing.
 		_, _ = s.gitIn(ctx, w, c.checkout, "worktree", "prune")
 		args := []string{"worktree", "add", wt}
-		if prev != nil {
+		if exists[c.name] {
 			args = append(args, p.Name)
 		} else {
 			args = append(args, "-B", p.Name)
 		}
 		if _, err := s.gitIn(ctx, w, c.checkout, args...); err != nil {
-			s.undoThread(ctx, w, id, made, dir)
+			s.undoThread(ctx, w, id, made, dir, planned)
 			return proto.ThreadView{}, &proto.Error{Code: proto.ErrInternal, Message: fmt.Sprintf("worktree for %s: %v", c.name, err)}
 		}
 		made = append(made, c)
@@ -168,8 +225,9 @@ func (s *Service) ThreadNew(ctx context.Context, p proto.ThreadNewParams) (proto
 }
 
 // undoThread takes back a thread that failed to open: the worktrees made so
-// far, the directory, the row, and the state file.
-func (s *Service) undoThread(ctx context.Context, w *model.Workspace, id string, made []component, dir string) {
+// far, the directory, the row, and the state file. A planned thread that
+// failed to start is put back as it was.
+func (s *Service) undoThread(ctx context.Context, w *model.Workspace, id string, made []component, dir string, planned *model.Thread) {
 	for _, c := range made {
 		if _, err := s.gitIn(ctx, w, c.checkout, "worktree", "remove", "--force", pathpkg.Join(dir, c.name)); err != nil {
 			s.log.Printf("undo worktree %s: %v", c.name, err)
@@ -180,6 +238,11 @@ func (s *Service) undoThread(ctx context.Context, w *model.Workspace, id string,
 	defer s.mu.Unlock()
 	t := s.threads[id]
 	if t == nil {
+		return
+	}
+	if planned != nil {
+		*t = *planned
+		s.putThread(ctx, t)
 		return
 	}
 	delete(s.threads, id)
@@ -194,6 +257,20 @@ func (s *Service) undoThread(ctx context.Context, w *model.Workspace, id string,
 // and drops the databases it cloned, and removes its worktrees. The branch
 // and the transcript stay; the row says when it closed.
 func (s *Service) ThreadClose(ctx context.Context, p proto.ThreadCloseParams) (proto.ThreadView, *proto.Error) {
+	// A planned thread has nothing to close: closing it drops the record.
+	s.mu.Lock()
+	if t, perr := s.resolveThread(p.Thread); perr == nil && t.Planned {
+		defer s.mu.Unlock()
+		v := s.threadView(t)
+		v.ClosedAt = s.now()
+		delete(s.threads, t.ID)
+		if err := s.store.DeleteThread(ctx, t.ID); err != nil {
+			s.log.Printf("delete thread %s: %v", t.Name, err)
+		}
+		s.hub.Publish(proto.Event{Type: "thread.removed", At: s.now(), Thread: &v})
+		return v, nil
+	}
+	s.mu.Unlock()
 	// Services first, outside s.mu: they take svcMu, which is taken before it.
 	s.mu.Lock()
 	if t, perr := s.resolveThread(p.Thread); perr == nil && t.Open() {
@@ -275,6 +352,12 @@ func (s *Service) ThreadResume(ctx context.Context, p proto.ThreadResumeParams) 
 	if !t.Open() {
 		s.mu.Unlock()
 		return proto.ThreadView{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("thread %s is closed; `eg thread new %s` reopens it", t.Name, t.Name)}
+	}
+	if t.Planned {
+		// Nothing to resume yet: resuming a planned thread is starting it.
+		ref := t.ID
+		s.mu.Unlock()
+		return s.ThreadStart(ctx, proto.ThreadStartParams{ThreadRef: proto.ThreadRef{Thread: ref}})
 	}
 	w := s.workspaces[t.WorkspaceID]
 	if w == nil {
@@ -455,7 +538,7 @@ func (s *Service) threadOfDir(workspaceID, dir string) *model.Thread {
 		return nil
 	}
 	for _, t := range s.threads {
-		if t.WorkspaceID == workspaceID && t.Open() && (dir == t.Dir || strings.HasPrefix(dir, t.Dir+"/")) {
+		if t.WorkspaceID == workspaceID && t.Open() && t.Dir != "" && (dir == t.Dir || strings.HasPrefix(dir, t.Dir+"/")) {
 			return t
 		}
 	}
@@ -727,6 +810,11 @@ func (s *Service) reconcileThreads(ctx context.Context, w *model.Workspace) {
 		comps := dirs[name]
 		t := byName[name]
 		switch {
+		case t != nil && t.Planned:
+			// Its directory was made by hand: it is started.
+			t.Planned, t.Dir, t.Components = false, pathpkg.Join(root, name), comps
+			s.log.Printf("planned thread %s found started at %s", name, t.Dir)
+			s.putThread(ctx, t)
 		case t == nil:
 			t = &model.Thread{ID: newID("th"), WorkspaceID: w.ID, Name: name, Branch: name, Dir: pathpkg.Join(root, name), Components: comps, CreatedAt: now}
 			s.threads[t.ID] = t
@@ -742,7 +830,7 @@ func (s *Service) reconcileThreads(ctx context.Context, w *model.Workspace) {
 		}
 	}
 	for _, t := range byName {
-		if _, present := dirs[t.Name]; t.Open() && !present {
+		if _, present := dirs[t.Name]; t.Open() && !t.Planned && !present {
 			t.ClosedAt = now
 			s.log.Printf("thread %s closed: %s is gone", t.Name, t.Dir)
 			s.putThread(ctx, t)
@@ -771,7 +859,7 @@ func (s *Service) putThread(ctx context.Context, t *model.Thread) {
 		s.log.Printf("store thread %s: %v", t.Name, err)
 	}
 	path := s.threadStatePath(t.Name)
-	if t.Open() {
+	if t.Open() && !t.Planned {
 		if err := writeThreadFile(path, *t); err != nil {
 			s.log.Printf("thread file %s: %v", path, err)
 		}

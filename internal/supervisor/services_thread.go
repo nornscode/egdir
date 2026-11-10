@@ -56,6 +56,8 @@ func (s *Service) ThreadServe(ctx context.Context, p proto.ThreadServeParams) (m
 	switch {
 	case !t.Open():
 		return model.Workspace{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("thread %s is closed", t.Name)}
+	case t.Planned:
+		return model.Workspace{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("thread %s is planned; eg thread start %s first", t.Name, t.Name)}
 	case w.Kind != "host":
 		return model.Workspace{}, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("%s is a managed workspace; its services are the runtime's (egdir-remote)", w.Name)}
 	case w.ID == "main":
