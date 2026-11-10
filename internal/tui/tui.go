@@ -1210,7 +1210,7 @@ func (m *Model) pullRemote(e *env, a *proto.AgentView, how pullHow, flash string
 	return func() tea.Msg {
 		failed := func(err error) tea.Msg { return pullFailed{agent: id, pull: t, follow: how.follow, err: err} }
 		var res proto.FocusResult
-		if err := boxc("agent.focus", proto.FocusParams{AgentRef: proto.AgentRef{Agent: id}, Follow: how.follow}, &res); err != nil {
+		if err := boxc("agent.focus", proto.FocusParams{AgentRef: proto.AgentRef{Agent: id}, Bare: true, Follow: how.follow}, &res); err != nil {
 			return failed(err)
 		}
 		if len(res.Argv) == 0 || res.Session == "" {

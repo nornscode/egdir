@@ -467,6 +467,14 @@ func (s Server) StyleServer(ctx context.Context, exe, returnKey string) error {
 
 // StyleViewer gives a handoff session the one status line eg's server
 // shows: the window you are in, and the way back.
+// BareViewer makes a viewer session show nothing but its window: no status
+// line. A desk pane names itself on its border, so the bar would only add
+// a second tmux's chrome inside the first.
+func (s Server) BareViewer(ctx context.Context, session string) error {
+	_, err := s.run(ctx, "set-option", "-t", "="+session+":", "status", "off")
+	return err
+}
+
 func (s Server) StyleViewer(ctx context.Context, session, returnKey string) error {
 	back := "prefix " + returnKey + " back to eg"
 	if returnKey == "" {

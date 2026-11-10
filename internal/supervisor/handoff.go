@@ -117,7 +117,13 @@ func (s *Service) handOff(ctx context.Context, p proto.FocusParams, ws model.Wor
 		if err := s.local.NewGroupedSession(ctx, viewer, ws.Session); err != nil {
 			return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 		}
-		s.styleViewer(ctx, viewer)
+		if p.Bare {
+			if err := s.local.BareViewer(ctx, viewer); err != nil {
+				s.log.Printf("bare %s: %v", viewer, err)
+			}
+		} else {
+			s.styleViewer(ctx, viewer)
+		}
 		if err := s.local.SelectWindow(ctx, viewer+":"+agent.WindowID); err != nil {
 			_ = s.local.KillSession(ctx, viewer)
 			return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}

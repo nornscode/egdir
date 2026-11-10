@@ -260,6 +260,7 @@ type FocusParams struct {
 	Window    string     `json:"window,omitempty"`
 	Client    ClientInfo `json:"client"`
 	Follow    bool       `json:"follow,omitempty"` // for a desk that follows the selection: acknowledges nothing
+	Bare      bool       `json:"bare,omitempty"`   // the attach is for a desk pane: no status line on the viewer
 }
 
 // FocusResult is the handoff plan. Either the supervisor already switched the

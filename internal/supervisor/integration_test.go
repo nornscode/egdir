@@ -327,6 +327,20 @@ func TestFocusFromOrdinaryTerminalMakesPrivateGroupedSession(t *testing.T) {
 	if cur != "other" || mainCur != "claude" {
 		t.Fatalf("viewer on %q, main on %q", cur, mainCur)
 	}
+	// A desk pane's viewer carries no status line; a plain attach keeps its bar.
+	if on, _ := srv.Display(ctx, res.Session+":", "#{status}"); on != "on" {
+		t.Fatalf("a plain viewer's status is %q, want on", on)
+	}
+	bare, perr := svc.Focus(ctx, proto.FocusParams{AgentRef: proto.AgentRef{Agent: "main/other"}, Bare: true})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if off, _ := srv.Display(ctx, bare.Session+":", "#{status}"); off != "off" {
+		t.Fatalf("a bare viewer's status is %q, want off", off)
+	}
+	if perr := svc.Release(ctx, bare.Session); perr != nil {
+		t.Fatal(perr)
+	}
 	if perr := svc.Release(ctx, res.Session); perr != nil {
 		t.Fatal(perr)
 	}

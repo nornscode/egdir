@@ -296,8 +296,9 @@ func TestABoxPullIsCancelledWhenTheCursorMoves(t *testing.T) {
 	if c, ok := f.last("focus.release"); !ok || c.params.(proto.ReleaseParams).Session != "eg-v1" {
 		t.Fatalf("the viewer was not released: %v", f.methods())
 	}
-	if p, _ := f.last("agent.focus"); !p.params.(proto.FocusParams).Follow {
-		t.Fatal("a following pull acknowledged the box's agent")
+	c, _ := f.last("agent.focus")
+	if p := c.params.(proto.FocusParams); !p.Follow || !p.Bare {
+		t.Fatalf("a following pull asks for a bare viewer and no acknowledgement: %+v", p)
 	}
 }
 
