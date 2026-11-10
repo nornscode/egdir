@@ -191,18 +191,14 @@ func TestEmptyStateIsThePromptAndTwoKeys(t *testing.T) {
 	}
 }
 
-// With rows the footer is still the two keys, and a fresh flash follows them.
-func TestFooterIsTwoKeysAndAFlash(t *testing.T) {
+// A fresh flash takes the room of the row's keys; ? and q stay.
+func TestFooterKeepsTwoKeysBesideAFlash(t *testing.T) {
 	m := mixedModel()
 	press(m, "esc")
 	m.flash = ""
-	lines := view(m)
-	if got := strings.TrimSpace(lines[len(lines)-2]); got != "? help  q quit" {
-		t.Fatalf("footer with rows: %q", got)
-	}
 	m.Update(flashMsg("opened fix-login"))
-	lines = view(m)
-	if got := strings.TrimSpace(lines[len(lines)-2]); !strings.HasPrefix(got, "? help  q quit") || !strings.Contains(got, "opened fix-login") {
+	lines := view(m)
+	if got := strings.TrimSpace(lines[len(lines)-2]); got != "? help  q quit   opened fix-login" {
 		t.Fatalf("footer with a flash: %q", got)
 	}
 }

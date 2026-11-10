@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/nornscode/egdir/internal/proto"
 )
 
 // An error is a block above the footer, wrapped to the pane and as tall as
@@ -124,5 +126,97 @@ func TestMessagesKeepTwenty(t *testing.T) {
 	press(m, "?")
 	if !strings.Contains(strings.Join(view(m), "\n"), "keys") {
 		t.Fatal("help is still help")
+	}
+}
+
+func footerLine(m *Model) string {
+	lines := view(m)
+	return strings.TrimRight(lines[len(lines)-2], " ")
+}
+
+// The footer's keys follow the selection, each by help's rule, on one line
+// at 48 columns; at the prompt, where those keys are text, there are none.
+func TestFooterKeysFollowTheSelection(t *testing.T) {
+	m := mixedModel()
+	m.width = 48
+	m.envs[0].client = proto.ClientInfo{TTY: "/dev/pts/1", Overview: "@1", Pane: "%1"}
+	m.envs[0].state.Agents[2].PaneID = "%9"
+	m.rebuild()
+	m.setFocus(focusList)
+	m.flash = ""
+	sel := func(pick func(r row) bool) {
+		t.Helper()
+		for i, r := range m.rows {
+			if pick(r) {
+				m.moveTo(i)
+				return
+			}
+		}
+		t.Fatal("no such row")
+	}
+	check := func(want string) {
+		t.Helper()
+		got := footerLine(m)
+		if got != " ? help  q quit"+want {
+			t.Fatalf("footer %q, want the keys %q", got, want)
+		}
+		if ansi.StringWidth(got) > 48 {
+			t.Fatalf("%d columns: %q", ansi.StringWidth(got), got)
+		}
+	}
+	// By help's rule: every key named is one help lists now.
+	inHelp := func() {
+		t.Helper()
+		help := ansi.Strip(strings.Join(m.helpLines(120), "\n"))
+		for _, h := range m.footerHints() {
+			if !strings.Contains(help, h.id) {
+				t.Fatalf("%s is in the footer and not in help", h.id)
+			}
+		}
+	}
+	sel(func(r row) bool { return r.thread != nil })
+	check("  enter open  d diff  s shell")
+	inHelp()
+	sel(func(r row) bool { return r.agent != nil && r.agent.ID == "a3" })
+	check("  enter open  p pull  f attach")
+	inHelp()
+	sel(func(r row) bool { return r.wsID == "ws1" })
+	check("  enter open  t thread  c shell")
+	inHelp()
+	m.setFocus(focusPrompt)
+	check("")
+	// Outside tmux the desk's keys do not apply, so they are not named.
+	m.setFocus(focusList)
+	m.envs[0].client = proto.ClientInfo{}
+	sel(func(r row) bool { return r.agent != nil && r.agent.ID == "a3" })
+	check("  enter open  f attach  t thread")
+}
+
+// A narrow pane drops a whole key
+// rather than cutting one.
+func TestFooterDropsWholeKeys(t *testing.T) {
+	m := mixedModel()
+	m.setFocus(focusList)
+	m.selectID("a3")
+	m.width = 30
+	m.flash = ""
+	if got := footerLine(m); got != " ? help  q quit  enter open" {
+		t.Fatalf("%q", got)
+	}
+}
+
+// A key two actions share is named for the one it runs on this row, and
+// not at all where that one does not apply.
+func TestFooterNamesASharedKeyForItsRow(t *testing.T) {
+	m, _, _ := serviceModel(t)
+	selectItem(t, m, func(it *item) bool { return it.kind == "service" && it.thread == "" })
+	m.setFocus(focusList)
+	m.flash = ""
+	if got := footerLine(m); !strings.Contains(got, "t tunnel") || strings.Contains(got, "t thread") {
+		t.Fatalf("on a service: %q", got)
+	}
+	m.envs[0].Box = nil // the tunnel does not apply here, and t still means it
+	if got := footerLine(m); strings.Contains(got, "t tunnel") || strings.Contains(got, "t thread") {
+		t.Fatalf("with no tunnel to open: %q", got)
 	}
 }

@@ -39,7 +39,8 @@ var (
 )
 
 // Geometry. The prompt and the footer are the two lines that are always
-// there: the footer names ? and q and carries a fresh flash. The header is
+// there: the footer names ? and q, the keys that matter for the selected
+// row, and a fresh flash in their place. The header is
 // what needs you, and is not there when nothing does; an ask card sits above
 // the prompt while the selected agent has one open, and under it the error
 // block, until the next key.
@@ -654,20 +655,68 @@ func (m *Model) viewFooter() string {
 	case modeHelp:
 		return dim.Render(" esc closes help")
 	}
-	// Two keys, always: every other key is learned from ?. A fresh flash
-	// follows them.
-	hint := func(id, label string) string {
-		return bold.Render(m.cfg.KeyFor(id)) + dim.Render(" "+label)
-	}
-	keys := " " + hint("help.toggle", "help") + "  " + hint("app.quit", "quit")
+	// ? and q, always, and while no flash wants the room the keys that
+	// matter for the selected row.
+	hint := func(key, label string) string { return bold.Render(key) + dim.Render(" "+label) }
+	keys := " " + hint(m.cfg.KeyFor("help.toggle"), "help") + "  " + hint(m.cfg.KeyFor("app.quit"), "quit")
 	if m.pendingKey != "" {
 		return ansi.Truncate(m.viewPending(), m.width, "…")
 	}
 	if !m.flashing() {
+		for _, h := range m.footerHints() {
+			more := "  " + hint(m.cfg.KeyFor(h.id), h.label)
+			if ansi.StringWidth(keys+more) > m.width {
+				break
+			}
+			keys += more
+		}
 		return keys
 	}
 	room := m.width - ansi.StringWidth(keys) - 3
 	return keys + "   " + ansi.Truncate(m.flash, max(0, room), "…")
+}
+
+// footerActions are the actions the footer may name, in the order they
+// matter on a row, each with its one word.
+var footerActions = []struct{ id, label string }{
+	{"agent.enter", "open"},
+	{"thread.diff", "diff"},
+	{"desk.release", "release"},
+	{"desk.pull", "pull"},
+	{"agent.resume", "resume"},
+	{"thread.shell", "shell"},
+	{"thread.launch", "agent"},
+	{"service.tunnel", "tunnel"},
+	{"agent.focus", "attach"},
+	{"thread.new", "thread"},
+	{"shell.new", "shell"},
+}
+
+// footerHints are up to three of those for the selected row, by help's
+// rule: the action applies now and a key reaches it here. Only when the
+// list has the keys; at the prompt they are text.
+func (m *Model) footerHints() (out []struct{ id, label string }) {
+	if m.mode != modeNav || m.focus != focusList || m.cursor < 0 || m.cursor >= len(m.rows) {
+		return nil
+	}
+	actions := map[string]Action{}
+	for _, a := range m.actions() {
+		actions[a.ID] = a
+	}
+	for _, h := range footerActions {
+		a, known := actions[h.id]
+		key := m.cfg.KeyFor(h.id)
+		if !known || key == "" || m.keyAction(m.keys[key]) != h.id {
+			continue
+		}
+		if ok, _ := a.Enabled(m); !ok {
+			continue
+		}
+		if out = append(out, h); len(out) == 3 {
+			break
+		}
+	}
+	return out
 }
 
 // viewPending is the footer while a key waits for its second: the prefix,
