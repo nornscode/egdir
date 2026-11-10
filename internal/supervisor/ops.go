@@ -47,6 +47,14 @@ func (s *Service) Report(ctx context.Context, p proto.ReportParams) *proto.Error
 			break
 		}
 	}
+	if p.Event == model.HeartbeatEvent {
+		// Only the time: no event row, no state, no attention, nothing published or forwarded.
+		// A beat for a window not seen yet is still in its file on the next poll.
+		if a != nil && p.At.After(a.HeartbeatAt) {
+			a.HeartbeatAt = p.At
+		}
+		return nil
+	}
 	if a == nil {
 		// The hook spoke before we saw the window; the next reconcile fills in the pane.
 		a = &model.Agent{ID: newID("ag"), WorkspaceID: w.ID, Name: p.Window, Dir: p.Cwd, Lifecycle: model.LifecycleUnknown, CreatedAt: s.now()}

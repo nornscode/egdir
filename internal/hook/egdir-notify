@@ -12,8 +12,11 @@ agent said, never what the screen looks like:
   Notification       waiting   a permission or question prompt; idle_prompt means idle
   Stop               idle      the turn ended
   SessionEnd         done      the session ended
+  PostToolUse        (none)    a heartbeat: the agent is alive, and nothing more
 
-Other events keep the last state. Never fails the hook, prints nothing on stdout.
+Other events keep the last state. A heartbeat goes to its own file, <window>.beat, so it
+never replaces the window's last event, and to nobody else. Never fails the hook, prints
+nothing on stdout.
 """
 import json
 import os
@@ -27,6 +30,7 @@ import urllib.request
 STATES = {"SessionStart": "idle", "UserPromptSubmit": "working", "PermissionRequest": "waiting",
           "Stop": "idle", "SessionEnd": "done"}
 FORWARD = {"Notification", "Stop"}
+HEARTBEAT = "PostToolUse"
 
 
 def env_file():
@@ -127,6 +131,18 @@ def push_eg(sock_path, body):
         pass
 
 
+def beat(events, window):
+    """Record that the agent is alive. The supervisor reads this file on its poll, inside
+    containers as well, and takes the time from it; a stop or a prompt in the event file
+    beside it stays where it is."""
+    if not window:
+        return
+    body = {"window": window, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "event": HEARTBEAT,
+            "tmux_socket": tmux_socket(), "workspace": workspace_name() or None}
+    events.mkdir(parents=True, exist_ok=True)
+    (events / f"{window}.beat").write_text(json.dumps(body) + "\n")
+
+
 def main():
     try:
         hook = json.loads(sys.stdin.read() or "{}")
@@ -135,6 +151,9 @@ def main():
     event = hook.get("hook_event_name") or ""
     window = window_name()
     events = Path(os.environ.get("EGDIR_STATE", str(Path.home() / ".local/state/egdir"))) / "events"
+    if event == HEARTBEAT:
+        beat(events, window)
+        return
     previous = None
     if window:
         try:

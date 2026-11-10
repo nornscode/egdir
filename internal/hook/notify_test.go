@@ -55,3 +55,28 @@ func TestHookCarriesThreadAndPermissionTool(t *testing.T) {
 		t.Fatalf("stop body: %v", body)
 	}
 }
+
+// PostToolUse is a heartbeat: its own file, and the window's last event
+// stays what it was.
+func TestHookPostToolUseIsAHeartbeat(t *testing.T) {
+	home := t.TempDir()
+	body := runHook(t, home, []string{"EGDIR_WORKSPACE=stack"}, `{"hook_event_name":"UserPromptSubmit","session_id":"s1"}`)
+	if body["state"] != "working" {
+		t.Fatalf("prompt: %v", body)
+	}
+	after := runHook(t, home, []string{"EGDIR_WORKSPACE=stack"}, `{"hook_event_name":"PostToolUse","session_id":"s1","tool_name":"Bash"}`)
+	if after["event"] != "UserPromptSubmit" || after["at"] != body["at"] {
+		t.Fatalf("a heartbeat replaced the event: %v", after)
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".local", "state", "egdir", "events", "w.beat"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var beat map[string]any
+	if err := json.Unmarshal(data, &beat); err != nil {
+		t.Fatal(err)
+	}
+	if beat["event"] != "PostToolUse" || beat["window"] != "w" || beat["workspace"] != "stack" || beat["at"] == nil || beat["state"] != nil {
+		t.Fatalf("beat: %v", beat)
+	}
+}

@@ -15,7 +15,7 @@ import (
 var Script []byte
 
 // Events the hook listens to; the same set box/claude/settings.json ships.
-var Events = []string{"SessionStart", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop", "SessionEnd"}
+var Events = []string{"SessionStart", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop", "SessionEnd", "PostToolUse"}
 
 // Install writes the hook to ~/.local/bin/egdir-notify and merges it into
 // ~/.claude/settings.json, keeping whatever else is there. It returns what
