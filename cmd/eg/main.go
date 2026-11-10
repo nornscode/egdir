@@ -1025,14 +1025,22 @@ func cmdLaunch(ctx context.Context, c *client.Client, resume bool, args []string
 	}
 	rest := fs.Args()
 	if len(rest) < 1 {
-		return fmt.Errorf("usage: eg launch NAME [-p PROFILE] [-w WORKSPACE] [-d DIR] [-- args]")
+		if resume {
+			return fmt.Errorf("usage: eg resume NAME [-p PROFILE] [-w WORKSPACE] [-d DIR]")
+		}
+		return fmt.Errorf("usage: eg launch THREAD [-p PROFILE] [-- args], or eg launch NAME -w main [-d DIR] for a window on the box's main")
+	}
+	p := proto.LaunchParams{Workspace: *workspace, Name: rest[0], Profile: *profile, Dir: *dir, Resume: resume, Extra: rest[1:]}
+	if !resume && *workspace == "" && *dir == "" {
+		// An agent is launched in a thread; it names its own window.
+		p.Thread, p.Name = rest[0], ""
 	}
 	var a proto.AgentView
-	err := c.Call(ctx, "agent.launch", proto.LaunchParams{Workspace: *workspace, Name: rest[0], Profile: *profile, Dir: *dir, Resume: resume, Extra: rest[1:]}, &a)
+	err := c.Call(ctx, "agent.launch", p, &a)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s/%s running in %s (%s)\n", a.Workspace, a.Name, a.Target, a.ID)
+	fmt.Fprintf(stdout, "%s/%s running in %s (%s)\n", a.Workspace, a.Name, a.Target, a.ID)
 	return nil
 }
 
@@ -1249,7 +1257,7 @@ func cmdWorkspaceNew(ctx context.Context, cfg config.Config, c *client.Client, a
 	if err := c.Call(ctx, "workspace.new", p, &w); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "%s open at %s; eg thread new NAME -w %s starts an agent there\n", w.Name, w.Location, w.Name)
+	fmt.Fprintf(stdout, "%s open at %s; eg thread new NAME -w %s opens a thread there, -m TEXT with an agent\n", w.Name, w.Location, w.Name)
 	return nil
 }
 
@@ -1332,7 +1340,7 @@ func cmdWorkspaceAdopt(ctx context.Context, cfg config.Config, c *client.Client,
 		}
 		fmt.Fprintf(stdout, "  %s -> %s\n", name, target)
 	}
-	fmt.Fprintf(stdout, "eg thread new NAME -w %s starts an agent there; windows already open on these checkouts stay where they are\n", w.Name)
+	fmt.Fprintf(stdout, "eg thread new NAME -w %s opens a thread there; windows already open on these checkouts stay where they are\n", w.Name)
 	return nil
 }
 
@@ -1532,7 +1540,7 @@ func threadNewParams(args []string, warn io.Writer) (proto.ThreadNewParams, erro
 	fs.Var(&repos, "r", "a repository in the workspace folder (repeatable; default all of them, required on main)")
 	fs.Var(&projects, "p", "the old name of -r")
 	fs.Var(&components, "c", "a recipe component, in a managed workspace (repeatable)")
-	message := fs.String("m", "", "the agent's first prompt")
+	message := fs.String("m", "", "the agent's first prompt; without it (or --profile) the thread opens with its shell and no agent")
 	profile := fs.String("profile", "", "profile")
 	later := fs.Bool("later", false, "plan it: record the name and -m as its prompt; eg thread start opens it")
 	if err := fs.Parse(flagsFirst(args, "later")); err != nil {
@@ -2054,7 +2062,10 @@ const usage = `eg: egdir's agent harness
   eg desk pull AGENT      pull the agent's pane onto the desk in this window, beside eg
   eg desk release AGENT   give the pane its own window back; eg desk clear releases them all
   eg desk diff THREAD     the thread's diff in a pane on the desk, through [defaults] pager
-  eg launch NAME [-p PROFILE] [-w WORKSPACE] [-d DIR] [-- extra args]
+  eg launch THREAD [-p PROFILE] [-- extra args]
+                          an agent in the thread, in its first worktree; a second one is <thread>-2
+  eg launch NAME -w main [-p PROFILE] [-d DIR]
+                          a window outside any thread, on the box's main only (a shell anywhere)
   eg resume NAME          launch NAME again, continuing its last session
   eg workspace new NAME [--dir DIR] [URL|PATH...]
                           a folder of repositories with a tmux session of its name (eg new is the same)
@@ -2077,8 +2088,9 @@ const usage = `eg: egdir's agent harness
   eg hooks                install the Claude Code hook on this machine, so local sessions report state
   eg stop                 stop this machine's on-demand supervisor (it also leaves by itself after idle_exit)
   eg thread new NAME [-w WORKSPACE] [-r REPO]... [-c COMPONENT]... [-m MESSAGE] [--profile P] [--later]
+                          worktrees on branch NAME and its shell, NAME-sh; with -m or --profile, its agent instead
   eg thread start THREAD  open a planned thread (--later) with its prompt
-  eg thread resume THREAD start its workspace if stopped and resume its agent's conversation
+  eg thread resume THREAD start its workspace if stopped and resume every agent it had
   eg thread ls [-a]       open threads with their rolled-up state
   eg thread show THREAD   one thread in detail, with its windows
   eg thread log THREAD [N]
