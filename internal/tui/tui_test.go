@@ -2122,17 +2122,14 @@ func TestEnterReplacesTheDeskAndPAddsBesideIt(t *testing.T) {
 	other.Desk = "@2"
 	mm, cmd := m.Update(eventMsg{0, proto.Event{Type: "agent.changed", Agent: &other}})
 	run(mm.(*Model), cmd)
-	var target string
-	for _, a := range m.envs[0].state.Agents {
-		if a.ID != other.ID && a.Lifecycle == model.LifecycleLive && a.PaneID != "" {
-			target = a.Name
-			break
+	// egdir (a3) has a pane, so it can come onto the desk.
+	for i := range m.envs[0].state.Agents {
+		if m.envs[0].state.Agents[i].ID == "a3" {
+			m.envs[0].state.Agents[i].PaneID = "%3"
 		}
 	}
-	if target == "" {
-		t.Skip("no second live agent in the fixture")
-	}
-	selectAgent(t, m, target)
+	m.rebuild()
+	selectAgent(t, m, "egdir")
 	f.calls = nil
 	press(m, "enter")
 	methods := f.methods()
