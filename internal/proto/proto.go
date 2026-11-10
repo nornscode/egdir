@@ -307,6 +307,14 @@ type WorkspaceRef struct {
 	Workspace string `json:"workspace"` // id or name
 }
 
+// WorkspaceRemoved answers workspace.rm: the workspace as it was, and the
+// docker volume its databases were kept in, when it had a Postgres
+// container, so the CLI can name the `docker volume rm` that drops them.
+type WorkspaceRemoved struct {
+	model.Workspace
+	Volume string `json:"volume,omitempty"`
+}
+
 // WorkspaceNewParams makes a host workspace: the folder Dir (default
 // <[paths] work>/<Name>), each of Repos cloned into it (a git URL) or
 // symlinked in (a path to an existing checkout), and a tmux session named

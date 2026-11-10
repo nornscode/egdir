@@ -958,10 +958,11 @@ func cmdWorkspace(ctx context.Context, cfg config.Config, c *client.Client, args
 		if len(rest) != 1 {
 			return fmt.Errorf("usage: eg workspace %s WORKSPACE", sub)
 		}
-		var w model.Workspace
-		if err := c.Call(ctx, "workspace."+sub, proto.WorkspaceRef{Workspace: rest[0]}, &w); err != nil {
+		var r proto.WorkspaceRemoved // workspace.rm's answer; the others fill its Workspace
+		if err := c.Call(ctx, "workspace."+sub, proto.WorkspaceRef{Workspace: rest[0]}, &r); err != nil {
 			return err
 		}
+		w := r.Workspace
 		switch sub {
 		case "start":
 			fmt.Fprintf(stdout, "%s running at %s\n", w.Name, w.Location)
@@ -969,6 +970,9 @@ func cmdWorkspace(ctx context.Context, cfg config.Config, c *client.Client, args
 			fmt.Fprintf(stdout, "%s stopped; %s is kept, and eg workspace start %s opens it again\n", w.Name, w.Location, w.Name)
 		case "rm":
 			fmt.Fprintf(stdout, "%s forgotten; %s is kept\n", w.Name, w.Location)
+			if r.Volume != "" {
+				fmt.Fprintf(stdout, "its databases are kept in volume %s; docker volume rm %s drops them\n", r.Volume, r.Volume)
+			}
 		}
 		return nil
 	}

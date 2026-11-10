@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -787,5 +789,45 @@ func gitIn(t *testing.T, dir string, args ...string) {
 	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=eg", "GIT_AUTHOR_EMAIL=eg@test", "GIT_COMMITTER_NAME=eg", "GIT_COMMITTER_EMAIL=eg@test", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+}
+
+// workspace rm names the volume its databases were kept in, and the
+// command that drops it, when the answer carries one.
+func TestWorkspaceRmNamesTheKeptVolume(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "s")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		var req proto.Request
+		if json.NewDecoder(conn).Decode(&req) != nil || req.Method != "workspace.rm" {
+			return
+		}
+		res, _ := json.Marshal(proto.WorkspaceRemoved{Workspace: model.Workspace{Name: "shop", Location: "/w/shop"}, Volume: "egdir-ws-shop-db"})
+		_ = json.NewEncoder(conn).Encode(proto.Response{V: 1, ID: req.ID, Result: res})
+	}()
+	c, err := client.Dial(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	var buf bytes.Buffer
+	was := stdout
+	stdout = &buf
+	defer func() { stdout = was }()
+	if err := cmdWorkspace(context.Background(), config.Config{}, c, []string{"rm", "shop"}); err != nil {
+		t.Fatal(err)
+	}
+	want := "shop forgotten; /w/shop is kept\nits databases are kept in volume egdir-ws-shop-db; docker volume rm egdir-ws-shop-db drops them\n"
+	if buf.String() != want {
+		t.Fatalf("rm printed %q", buf.String())
 	}
 }

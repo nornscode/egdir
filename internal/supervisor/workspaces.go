@@ -218,15 +218,16 @@ func (s *Service) StopWorkspace(ctx context.Context, p proto.WorkspaceRef) (mode
 	if perr != nil {
 		return model.Workspace{}, perr
 	}
-	return s.stopWorkspace(ctx, w, false)
+	w, _, perr = s.stopWorkspace(ctx, w, false)
+	return w, perr
 }
 
 // stopWorkspace kills the session, and with it every service window, and
 // stops the workspace's Postgres container; remove removes the container
-// too, keeping its volume.
-func (s *Service) stopWorkspace(ctx context.Context, w model.Workspace, remove bool) (model.Workspace, *proto.Error) {
+// too, keeping its volume, whose name it returns.
+func (s *Service) stopWorkspace(ctx context.Context, w model.Workspace, remove bool) (model.Workspace, string, *proto.Error) {
 	svcMu.Lock()
-	s.stopServices(ctx, w, remove)
+	volume := s.stopServices(ctx, w, remove)
 	svcMu.Unlock()
 	if !w.Running {
 		if len(w.Services) > 0 {
@@ -235,33 +236,34 @@ func (s *Service) stopWorkspace(ctx context.Context, w model.Workspace, remove b
 			s.putWorkspace(ctx, &w)
 			s.mu.Unlock()
 		}
-		return s.workspaceCopy(w.ID), nil
+		return s.workspaceCopy(w.ID), volume, nil
 	}
 	w.Services = nil
 	if err := s.local.KillSession(ctx, w.Session); err != nil && s.local.HasSession(ctx, w.Session) {
-		return model.Workspace{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+		return model.Workspace{}, volume, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 	}
 	w.Running = false
 	s.mu.Lock()
 	s.putWorkspace(ctx, &w)
 	s.mu.Unlock()
 	s.reconcileWorkspace(ctx, &w, s.local)
-	return s.workspaceCopy(w.ID), nil
+	return s.workspaceCopy(w.ID), volume, nil
 }
 
 // RemoveWorkspace stops a workspace and forgets it: the record, its agents'
 // records, and its thread rows go; the folder and everything in it stay. A
-// session of that name made again is discovered as a new workspace.
-func (s *Service) RemoveWorkspace(ctx context.Context, p proto.WorkspaceRef) (model.Workspace, *proto.Error) {
+// session of that name made again is discovered as a new workspace. The
+// Postgres container goes too; its volume stays, and the answer names it.
+func (s *Service) RemoveWorkspace(ctx context.Context, p proto.WorkspaceRef) (proto.WorkspaceRemoved, *proto.Error) {
 	s.mu.Lock()
 	w, perr := s.hostWorkspace(p.Workspace)
 	s.mu.Unlock()
 	if perr != nil {
-		return model.Workspace{}, perr
+		return proto.WorkspaceRemoved{}, perr
 	}
-	w, perr = s.stopWorkspace(ctx, w, true)
+	w, volume, perr := s.stopWorkspace(ctx, w, true)
 	if perr != nil {
-		return model.Workspace{}, perr
+		return proto.WorkspaceRemoved{}, perr
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -269,7 +271,7 @@ func (s *Service) RemoveWorkspace(ctx context.Context, p proto.WorkspaceRef) (mo
 		s.forgetLocked(ctx, cur)
 	}
 	w.Running = false
-	return w, nil
+	return proto.WorkspaceRemoved{Workspace: w, Volume: volume}, nil
 }
 
 // forgetLocked drops a workspace and what hangs off it: its agents' records

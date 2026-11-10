@@ -265,8 +265,8 @@ func TestWorkspaceUpDown(t *testing.T) {
 	}
 
 	// rm removes the container and keeps the volume.
-	if _, perr := svc.RemoveWorkspace(ctx, proto.WorkspaceRef{Workspace: name}); perr != nil {
-		t.Fatal(perr)
+	if rm, perr := svc.RemoveWorkspace(ctx, proto.WorkspaceRef{Workspace: name}); perr != nil || rm.Volume != db {
+		t.Fatalf("rm: %v, volume %q", perr, rm.Volume)
 	}
 	if state, _ := containerState(ctx, db); state != "" {
 		t.Fatalf("container after rm: %s", state)

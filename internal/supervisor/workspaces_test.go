@@ -517,9 +517,9 @@ func TestWorkspaceLifecycle(t *testing.T) {
 
 	// Remove: the record goes, the session with it, the folder stays.
 	_ = events(sub)
-	w, perr = svc.RemoveWorkspace(ctx, proto.WorkspaceRef{Workspace: "stack"})
-	if perr != nil || w.Running {
-		t.Fatalf("rm: %v %+v", perr, w)
+	rm, perr := svc.RemoveWorkspace(ctx, proto.WorkspaceRef{Workspace: "stack"})
+	if perr != nil || rm.Running || rm.Volume != "" {
+		t.Fatalf("rm: %v %+v", perr, rm)
 	}
 	noWorkspaceNamed(t, svc, "stack")
 	if srv.HasSession(ctx, "stack") {

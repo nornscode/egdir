@@ -347,10 +347,10 @@ func (s *Service) dropService(ctx context.Context, w model.Workspace, component 
 // stopServices is what workspace.stop and rm do to services: the windows
 // went with the session, so the rows go, and the Postgres container stops
 // (rm removes it, keeping the volume).
-func (s *Service) stopServices(ctx context.Context, w model.Workspace, remove bool) {
+func (s *Service) stopServices(ctx context.Context, w model.Workspace, remove bool) (volume string) {
 	rows, err := s.store.Services(ctx)
 	if err != nil {
-		return
+		return ""
 	}
 	db := false
 	for _, row := range rows {
@@ -366,8 +366,9 @@ func (s *Service) stopServices(ctx context.Context, w model.Workspace, remove bo
 	// A stop with no database row has no container running to stop; rm
 	// looks for one either way.
 	if db || remove {
-		s.postgresDown(ctx, w, remove)
+		return s.postgresDown(ctx, w, remove)
 	}
+	return ""
 }
 
 // Ports
@@ -933,20 +934,20 @@ func postgresServer(raw, workspace string) (*postgres, *proto.Error) {
 }
 
 // postgresDown stops the workspace's container and forgets its row; with
-// remove it also removes the container, keeping the volume, and logs the
-// command that would drop the data.
-func (s *Service) postgresDown(ctx context.Context, w model.Workspace, remove bool) {
+// remove it also removes the container, keeping the volume, logs the
+// command that would drop the data, and returns the volume's name.
+func (s *Service) postgresDown(ctx context.Context, w model.Workspace, remove bool) (volume string) {
 	_ = s.store.DeleteService(ctx, w.ID, dbRow, "")
 	if s.cfg.Defaults.Postgres != "" {
-		return
+		return ""
 	}
 	if _, err := exec.LookPath("docker"); err != nil {
-		return
+		return ""
 	}
 	name := dbContainer(w.Name)
 	state, err := containerState(ctx, name)
 	if err != nil || state == "" {
-		return
+		return ""
 	}
 	if !remove {
 		if state == "running" {
@@ -954,13 +955,14 @@ func (s *Service) postgresDown(ctx context.Context, w model.Workspace, remove bo
 				s.log.Printf("docker stop %s: %s", name, strings.TrimSpace(string(out)))
 			}
 		}
-		return
+		return ""
 	}
 	if out, err := exec.CommandContext(ctx, "docker", "rm", "-f", name).CombinedOutput(); err != nil {
 		s.log.Printf("docker rm %s: %s", name, strings.TrimSpace(string(out)))
-		return
+		return ""
 	}
 	s.log.Printf("workspace %s: its databases are kept in volume %s; docker volume rm %s drops them", w.Name, name, name)
+	return name
 }
 
 // dbPassword is the workspace's Postgres password, made once and kept in
