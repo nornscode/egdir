@@ -23,11 +23,12 @@ way until a person removes it. Threads live inside a workspace.
 ## Thread
 
 One piece of work inside a workspace: a branch across the repositories it
-touches, an agent working on it, and the windows that work opened. A
-thread is cheap and opens in seconds. It is the unit a person thinks in,
-the unit the screen lists, and the unit that needs attention. Every agent
-works in a thread. A thread remembers its conversation, so it can be
-resumed after its windows are gone.
+touches, its agents, and the windows that work opened. A thread is cheap
+and opens in seconds, and may open with no agent yet. It is the unit a
+person thinks in, the unit the screen lists, and the unit that needs
+attention. Every agent works in a thread; a thread usually has one and
+may have several. A thread remembers its agents' conversations, so it
+can be resumed after its windows are gone.
 
 ## Repository
 
