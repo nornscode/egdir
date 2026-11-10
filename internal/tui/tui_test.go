@@ -1455,3 +1455,62 @@ func TestThreadPRActionAndTheArrow(t *testing.T) {
 		t.Fatalf("the thread's row should carry ↗:\n%s", view)
 	}
 }
+
+func TestEnterOnAServiceRowAttachesToItsWindow(t *testing.T) {
+	m, f, _ := serviceModel(t)
+	f.replies["agent.focus"] = func(params, out any) error {
+		out.(*proto.FocusResult).Switched, out.(*proto.FocusResult).Target = true, "main:fix-login-app"
+		return nil
+	}
+	selectItem(t, m, func(it *item) bool { return it.kind == "service" && it.thread == "fix-login" })
+	press(m, "enter")
+	c, ok := f.last("agent.focus")
+	if !ok {
+		t.Fatalf("enter on a service row: calls %v", f.methods())
+	}
+	p := c.params.(proto.FocusParams)
+	if p.Agent != "" || p.Workspace != "main" || p.Window != "fix-login-app" || !strings.Contains(m.flash, "in main:fix-login-app") {
+		t.Fatalf("focus %+v, flash %q", p, m.flash)
+	}
+}
+
+// A thread owning a service that stopped answering shows it on the row.
+func TestThreadServeActionAndTheFailedMark(t *testing.T) {
+	m, f, _ := serviceModel(t)
+	ws := &m.envs[0].state.Workspaces
+	(*ws)[0] = model.Workspace{ID: "stack", Name: "stack", Kind: "host", Location: "/w/stack", Running: true,
+		Components: []model.Component{{Name: "app", Path: "app", Run: "npm start"}}, Databases: []string{"app"},
+		Services: []model.Service{{Component: "app", ThreadID: "th1", Port: 4001, Window: "@7", Failed: true}}}
+	m.envs[0].state.Threads[0].WorkspaceID, m.envs[0].state.Threads[0].Workspace = "stack", "stack"
+	for i := range m.envs[0].state.Agents {
+		if m.envs[0].state.Agents[i].WorkspaceID == "main" {
+			m.envs[0].state.Agents[i].WorkspaceID = "stack"
+		}
+	}
+	m.rebuild()
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, ":4001 ✗") {
+		t.Fatalf("a failed service should carry ✗:\n%s", view)
+	}
+	f.replies["thread.serve"] = func(params, out any) error {
+		out.(*model.Workspace).Services = []model.Service{{Component: "app", ThreadID: "th1", Port: 4001}}
+		return nil
+	}
+	for i, r := range m.rows {
+		if r.thread != nil {
+			m.cursor = i
+			m.afterMove()
+		}
+	}
+	for _, a := range m.actions() {
+		if a.ID == "thread.serve" {
+			if ok, why := a.Enabled(m); !ok {
+				t.Fatalf("thread.serve disabled: %s", why)
+			}
+			run(m, a.Run(m))
+		}
+	}
+	c, ok := f.last("thread.serve")
+	if !ok || c.params.(proto.ThreadServeParams).Thread != "th1" || !strings.Contains(m.flash, "fix-login serves app :4001") {
+		t.Fatalf("thread.serve: %v %+v %q", ok, c, m.flash)
+	}
+}

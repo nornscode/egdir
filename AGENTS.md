@@ -64,7 +64,12 @@ and never delete the folder. `eg thread new NAME [-w WORKSPACE] [-r REPO]...`
 opens a thread (worktrees on one branch, an agent, a window group) over every
 repository in the folder unless `-r` names some; on `main` it is required.
 `eg thread resume THREAD` starts a stopped workspace and resumes the thread's
-agent; `ls|show|close|log` as before. `eg workspace new` also writes a
+agent; `ls|show|close|log` as before. `eg workspace up|down NAME` runs and
+stops the recipe's services, `eg workspace snapshot NAME` refreshes the
+`<db>_template` databases threads clone from, and `eg thread serve THREAD
+[COMPONENT...]` gives a thread its own copy of a service in its worktree,
+on its own port and a `<db>_<thread>` clone, in a window
+`<thread>-<component>`; `eg thread close` stops it and drops the clone. `eg workspace new` also writes a
 skeleton `egdir.json` at the folder's root, the workspace's recipe in the
 same schema as `runtime/recipes/`: one component per repository, and a
 component gains `run` and `port` when it is a service (`docs/services.md`);

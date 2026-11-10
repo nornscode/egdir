@@ -141,14 +141,15 @@ type Component struct {
 func (c Component) IsService() bool { return c.Run != "" }
 
 // Service is one running copy of a component: the workspace's own, or a
-// thread's when ThreadID is set. Nothing starts one in slice A; workspace.up
-// and thread.serve (docs/services.md, slices B and C) fill these in.
+// thread's when ThreadID is set. workspace.up and thread.serve
+// (docs/services.md) fill these in.
 type Service struct {
 	Component string    `json:"component"`
 	ThreadID  string    `json:"thread_id,omitempty"` // "" when the workspace runs it
 	Port      int       `json:"port"`
-	Window    string    `json:"window"` // the tmux window the run command lives in, which is its log
-	Ready     bool      `json:"ready"`  // the component's ready path answered on the last check
+	Window    string    `json:"window"`           // the tmux window the run command lives in, which is its log
+	Ready     bool      `json:"ready"`            // the component's ready path answered on the last check
+	Failed    bool      `json:"failed,omitempty"` // a thread's copy whose ready answered once and no longer does
 	StartedAt time.Time `json:"started_at"`
 }
 

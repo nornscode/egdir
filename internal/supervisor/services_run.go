@@ -81,6 +81,24 @@ func (s *Service) envPath(workspace, component string) string {
 	return filepath.Join(s.servicesDir(workspace), component+".env")
 }
 
+// rowEnvPath is the env file of a service row: the workspace's own, or
+// <component>.<thread id>.env for a thread's copy.
+func (s *Service) rowEnvPath(workspace string, r model.Service) string {
+	if r.ThreadID == "" {
+		return s.envPath(workspace, r.Component)
+	}
+	return filepath.Join(s.servicesDir(workspace), r.Component+"."+r.ThreadID+".env")
+}
+
+// svcKey names a service row within its workspace: a component, and the
+// thread that owns the copy ("" for the workspace's own).
+func svcKey(component, threadID string) string {
+	if threadID == "" {
+		return component
+	}
+	return threadID + "/" + component
+}
+
 // UpWorkspace starts services: the named components, or every component
 // with a run command. A stopped workspace's session is opened first. A
 // service already running keeps its window and port. It returns once each
@@ -144,7 +162,7 @@ func (s *Service) UpWorkspace(ctx context.Context, p proto.WorkspaceUpParams) (m
 		return model.Workspace{}, perr
 	}
 	for _, c := range comps {
-		if _, ok := running[c.Name]; ok {
+		if _, ok := running[svcKey(c.Name, "")]; ok {
 			continue
 		}
 		port, err := s.takePort(ctx, c.Port)
@@ -183,11 +201,7 @@ func (s *Service) UpWorkspace(ctx context.Context, p proto.WorkspaceUpParams) (m
 		if err := writeEnvFile(s.envPath(w.Name, t.c.Name), t.env); err != nil {
 			return fail(&proto.Error{Code: proto.ErrInternal, Message: err.Error()})
 		}
-		script := "set -a; . " + tmux.Quote([]string{s.envPath(w.Name, t.c.Name)}) + "; set +a; " + t.c.Run + `; exec "${SHELL:-/bin/sh}"`
-		id, err := s.local.NewWindow(ctx, w.Session, t.c.Name, filepath.Join(w.Location, t.c.Path), tmux.Quote([]string{"/bin/sh", "-c", script}), nil)
-		if err == nil {
-			err = s.local.SetWindowOption(ctx, id, serviceOpt, t.c.Name)
-		}
+		id, err := s.serviceWindow(ctx, w, t.c, t.c.Name, filepath.Join(w.Location, t.c.Path), s.envPath(w.Name, t.c.Name))
 		if err != nil {
 			return fail(&proto.Error{Code: proto.ErrTmux, Message: err.Error()})
 		}
@@ -254,7 +268,19 @@ func (s *Service) DownWorkspace(ctx context.Context, p proto.WorkspaceDownParams
 		return model.Workspace{}, &proto.Error{Code: proto.ErrNotFound, Message: fmt.Sprintf("%s runs no %s", w.Name, strings.Join(left, ", "))}
 	}
 	if len(p.Components) == 0 {
-		s.postgresDown(ctx, w, false)
+		// Threads' own copies run on clones in the same Postgres; it stays
+		// until they stop.
+		owned := 0
+		for _, row := range rows {
+			if row.WorkspaceID == w.ID && row.ThreadID != "" {
+				owned++
+			}
+		}
+		if owned == 0 {
+			s.postgresDown(ctx, w, false)
+		} else {
+			s.log.Printf("workspace %s: Postgres kept for %d service(s) threads own", w.Name, owned)
+		}
 	}
 	return s.refreshServices(ctx, w.ID), nil
 }
@@ -288,6 +314,22 @@ func pickServices(r *Recipe, names []string) ([]RecipeComponent, *proto.Error) {
 	return out, nil
 }
 
+// serviceWindow opens the window a service runs in: name in the
+// workspace's session at dir, sourcing envFile and then running the
+// component's run, marked with @eg_service so it is a log and not an agent.
+// When run ends, the window keeps a shell, so its last output stays.
+func (s *Service) serviceWindow(ctx context.Context, w model.Workspace, c RecipeComponent, name, dir, envFile string) (string, error) {
+	script := "set -a; . " + tmux.Quote([]string{envFile}) + "; set +a; " + c.Run + `; exec "${SHELL:-/bin/sh}"`
+	id, err := s.local.NewWindow(ctx, w.Session, name, dir, tmux.Quote([]string{"/bin/sh", "-c", script}), nil)
+	if err == nil {
+		err = s.local.SetWindowOption(ctx, id, serviceOpt, c.Name)
+	}
+	if err != nil && id != "" {
+		_ = s.local.KillWindow(ctx, id)
+	}
+	return id, err
+}
+
 // dropService kills a service's window and forgets its row and env file.
 func (s *Service) dropService(ctx context.Context, w model.Workspace, component string) {
 	rows, _ := s.store.Services(ctx)
@@ -318,7 +360,7 @@ func (s *Service) stopServices(ctx context.Context, w model.Workspace, remove bo
 			db = true
 		default:
 			_ = s.store.DeleteService(ctx, w.ID, row.Component, row.ThreadID)
-			_ = os.Remove(s.envPath(w.Name, row.Component))
+			_ = os.Remove(s.rowEnvPath(w.Name, row.Service))
 		}
 	}
 	// A stop with no database row has no container running to stop; rm
@@ -417,7 +459,7 @@ func componentEnv(workspace string, c RecipeComponent, port int, pg *postgres, d
 	if pg != nil {
 		common["DB_HOST"], common["DB_PORT"], common["DB_USER"], common["DB_PASSWORD"] = pg.host, strconv.Itoa(pg.port), pg.user, pg.password
 		for _, db := range databases {
-			common["DB_URL_"+db] = pg.url(pg.name(db))
+			common["DB_URL_"+db] = pg.url(pg.target(db))
 		}
 	}
 	env := map[string]string{"PORT": strconv.Itoa(port), "EGDIR_WORKSPACE": workspace}
@@ -519,11 +561,12 @@ func (s *Service) runSetup(ctx context.Context, w model.Workspace, c RecipeCompo
 
 // Rows and readiness
 
-// liveServices is the workspace's own services whose windows are open, by
-// component, with the rows of the ones that are gone dropped. The db row
-// is kept while its server answers or its container runs. A row with no
-// window yet is an up between holding a port and opening the window: kept
-// while pending says an up runs, dropped otherwise (an up that died).
+// liveServices is the workspace's services whose windows are open, its own
+// and its threads', by svcKey, with the rows of the ones that are gone
+// dropped. The db row is kept while its server answers or its container
+// runs. A row with no window yet is an up (or serve, or snapshot) between
+// holding a port and opening the window: kept while pending says one runs,
+// dropped otherwise (one that died).
 func (s *Service) liveServices(ctx context.Context, w model.Workspace, pending bool) map[string]model.Service {
 	rows, err := s.store.Services(ctx)
 	if err != nil {
@@ -549,30 +592,33 @@ func (s *Service) liveServices(ctx context.Context, w model.Workspace, pending b
 	}
 	out := map[string]model.Service{}
 	for _, r := range mine {
+		key := svcKey(r.Component, r.ThreadID)
 		switch {
 		case r.Component == dbRow:
 			if dialable(r.Port) || s.containerRunning(ctx, dbContainer(w.Name)) {
 				r.Ready = dialable(r.Port)
-				out[r.Component] = r.Service
+				out[key] = r.Service
 				continue
 			}
 		case r.Window == "":
 			if pending {
-				out[r.Component] = r.Service
+				out[key] = r.Service
 				continue
 			}
 		case windows[r.Window] == r.Component:
-			out[r.Component] = r.Service
+			out[key] = r.Service
 			continue
 		}
 		_ = s.store.DeleteService(ctx, w.ID, r.Component, r.ThreadID)
-		_ = os.Remove(s.envPath(w.Name, r.Component))
+		_ = os.Remove(s.rowEnvPath(w.Name, r.Service))
 	}
 	return out
 }
 
 // reconcileServices fills in a workspace's Services from its rows, with
-// each one's readiness checked now. Called on every pass.
+// each one's readiness checked now: the workspace's own in the recipe's
+// order, its Postgres, then each thread's copies. A thread's copy that was
+// ready and no longer answers is Failed. Called on every pass.
 func (s *Service) reconcileServices(ctx context.Context, w *model.Workspace) {
 	if w.Kind != "host" {
 		return
@@ -583,36 +629,67 @@ func (s *Service) reconcileServices(ctx context.Context, w *model.Workspace) {
 	if held {
 		svcMu.Unlock()
 	}
-	var comps map[string]model.Component
-	if len(live) > 0 {
-		comps = map[string]model.Component{}
-		for _, c := range w.Components {
-			comps[c.Name] = c
-		}
-	}
-	var svcs []model.Service
+	comps := map[string]model.Component{}
 	var order []string
 	for _, c := range w.Components {
+		comps[c.Name] = c
 		order = append(order, c.Name)
 	}
-	order = append(order, dbRow)
-	for _, name := range order {
-		svc, ok := live[name]
+	var svcs []model.Service
+	take := func(key string) {
+		svc, ok := live[key]
 		if !ok {
+			return
+		}
+		delete(live, key)
+		if svc.Component != dbRow {
+			if c, known := comps[svc.Component]; known {
+				svc.Ready = svc.Window != "" && serviceReady(svc.Port, c)
+			} else if svc.Window != "" { // a component the recipe no longer names, still running
+				svc.Ready = dialable(svc.Port)
+			}
+		}
+		svcs = append(svcs, svc)
+	}
+	for _, name := range append(order, dbRow) {
+		take(svcKey(name, ""))
+	}
+	rest := make([]string, 0, len(live))
+	for k := range live {
+		rest = append(rest, k)
+	}
+	sort.Strings(rest) // a component the recipe dropped, then threads' copies by thread id
+	for _, k := range rest {
+		if !strings.Contains(k, "/") {
+			take(k)
+		}
+	}
+	for _, k := range rest {
+		if strings.Contains(k, "/") {
+			take(k)
+		}
+	}
+	// Failed is "was ready, is not now": remembered per row while it lives.
+	s.mu.Lock()
+	seen := map[string]bool{}
+	for i := range svcs {
+		sv := &svcs[i]
+		if sv.ThreadID == "" || sv.Component == dbRow {
 			continue
 		}
-		delete(live, name)
-		if name != dbRow {
-			svc.Ready = svc.Window != "" && serviceReady(svc.Port, comps[name])
+		key := w.ID + "/" + svcKey(sv.Component, sv.ThreadID) + "/" + sv.Window
+		seen[key] = true
+		if sv.Ready {
+			s.wasReady[key] = true
 		}
-		svcs = append(svcs, svc)
+		sv.Failed = !sv.Ready && s.wasReady[key]
 	}
-	for _, svc := range live { // a component the recipe no longer names, still running
-		if svc.Window != "" {
-			svc.Ready = dialable(svc.Port)
+	for k := range s.wasReady {
+		if strings.HasPrefix(k, w.ID+"/") && !seen[k] {
+			delete(s.wasReady, k)
 		}
-		svcs = append(svcs, svc)
 	}
+	s.mu.Unlock()
 	w.Services = svcs
 }
 
@@ -678,10 +755,20 @@ type postgres struct {
 	user      string
 	password  string
 	admin     string // the database psql connects to, to make others
+	thread    string // set on a thread's view of it: URLs name the thread's clones
 }
 
 // name is a recipe database's name on this Postgres.
 func (p *postgres) name(db string) string { return p.prefix + db }
+
+// target is the database a service's ${DB_URL_<db>} names: the
+// workspace's, or on a thread's view, the thread's clone of it.
+func (p *postgres) target(db string) string {
+	if p.thread != "" {
+		return cloneName(p.name(db), p.thread)
+	}
+	return p.name(db)
+}
 
 func (p *postgres) url(db string) string {
 	u := url.URL{Scheme: "postgresql", User: url.UserPassword(p.user, p.password), Host: net.JoinHostPort(p.host, strconv.Itoa(p.port)), Path: "/" + db}

@@ -32,6 +32,9 @@ func (s *Service) viewerName(key string) string { return "eg-" + key }
 // client itself. From an ordinary terminal it returns argv for the client to
 // exec, and the session to release afterwards.
 func (s *Service) Focus(ctx context.Context, p proto.FocusParams) (proto.FocusResult, *proto.Error) {
+	if p.Agent == "" && p.Window != "" {
+		return s.focusWindow(ctx, p)
+	}
 	s.mu.Lock()
 	a, perr := s.resolve(p.Agent)
 	if perr != nil {
@@ -49,7 +52,43 @@ func (s *Service) Focus(ctx context.Context, p proto.FocusParams) (proto.FocusRe
 	agent := *a
 	ws := *w
 	s.mu.Unlock()
+	return s.handOff(ctx, p, ws, agent)
+}
 
+// focusWindow is focus on a window that is no agent: a service's, which is
+// its log. It must be one of the host workspace's service windows.
+func (s *Service) focusWindow(ctx context.Context, p proto.FocusParams) (proto.FocusResult, *proto.Error) {
+	s.mu.Lock()
+	w, perr := s.workspace(p.Workspace)
+	var ws model.Workspace
+	if perr == nil {
+		ws = *w
+	}
+	s.mu.Unlock()
+	if perr != nil {
+		return proto.FocusResult{}, perr
+	}
+	if ws.Kind != "host" {
+		return proto.FocusResult{}, &proto.Error{Code: proto.ErrBadRequest, Message: ws.Name + " is a managed workspace; its windows are inside the container"}
+	}
+	name := ""
+	for _, svc := range ws.Services {
+		if svc.Window == p.Window && svc.Window != "" {
+			name = svc.Component
+		}
+	}
+	if name == "" {
+		return proto.FocusResult{}, &proto.Error{Code: proto.ErrNotFound, Message: fmt.Sprintf("%s runs no service in window %s", ws.Name, p.Window)}
+	}
+	if out, err := s.local.Display(ctx, p.Window, "#{window_name}"); err == nil && out != "" {
+		name = out
+	}
+	return s.handOff(ctx, p, ws, model.Agent{Name: name, WindowID: p.Window, WorkspaceID: ws.ID})
+}
+
+// handOff moves the client to a window of a workspace: an agent's, or with
+// no agent id, a service's.
+func (s *Service) handOff(ctx context.Context, p proto.FocusParams, ws model.Workspace, agent model.Agent) (proto.FocusResult, *proto.Error) {
 	res := proto.FocusResult{Target: ws.Session + ":" + agent.Name}
 
 	if agent.Desk != "" && p.Client.TTY != "" {

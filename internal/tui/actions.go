@@ -79,6 +79,29 @@ func needsRows(m *Model) (bool, string) {
 
 // needsWorkspace: a running workspace for a new window, under the cursor
 // or the only one there is.
+// recipeWorkspace is a host workspace with a service in its recipe.
+func recipeWorkspace(m *Model) (bool, string) {
+	ws := m.selectedWorkspace()
+	switch {
+	case ws == nil:
+		return false, "no workspace selected"
+	case ws.Kind != "host" || ws.ID == "main":
+		return false, "services run in host workspaces with an egdir.json"
+	case !hasService(*ws):
+		return false, ws.Name + "'s recipe has no component with a run command"
+	}
+	return true, ""
+}
+
+func hasService(ws model.Workspace) bool {
+	for _, c := range ws.Components {
+		if c.IsService() {
+			return true
+		}
+	}
+	return false
+}
+
 func needsWorkspace(m *Model) (bool, string) {
 	e, id := m.promptWorkspace()
 	ws := m.workspace(e, id)
@@ -172,6 +195,39 @@ func (m *Model) actions() []Action {
 		}},
 		{"service.tunnel", "Tunnel: carry the service's port on its host to a port here with ssh -L, or close the tunnel it has", canTunnel, (*Model).toggleTunnel},
 		{"thread.pr", "Pull requests: push the thread's branch and open a draft per repository it changed, the agent's last message as the body", needsThread, (*Model).threadPR},
+		{"thread.serve", "Serve: run the thread's own copy of each service it has a worktree of, on its own port, with its databases cloned from the templates", func(m *Model) (bool, string) {
+			th := m.selectedThread()
+			if th == nil {
+				return false, "no thread selected"
+			}
+			if ws := m.selectedWorkspace(); ws == nil || ws.Kind != "host" || ws.ID == "main" {
+				return false, "threads serve in host workspaces with an egdir.json"
+			} else if !hasService(*ws) {
+				return false, ws.Name + "'s recipe has no component with a run command"
+			}
+			return true, ""
+		}, (*Model).serveThread},
+		{"workspace.up", "Up: run the workspace's services, each in a window of its own, with its Postgres", recipeWorkspace, func(m *Model) tea.Cmd {
+			ws := m.selectedWorkspace()
+			return m.call(m.env(), "workspace.up", proto.WorkspaceUpParams{WorkspaceRef: proto.WorkspaceRef{Workspace: ws.ID}, Wait: -1}, nil, ws.Name+" up")
+		}},
+		{"workspace.down", "Down: stop the workspace's services and its Postgres", recipeWorkspace, func(m *Model) tea.Cmd {
+			ws := m.selectedWorkspace()
+			return m.call(m.env(), "workspace.down", proto.WorkspaceDownParams{WorkspaceRef: proto.WorkspaceRef{Workspace: ws.ID}}, nil, ws.Name+" down")
+		}},
+		{"workspace.snapshot", "Snapshot: refresh the database templates threads clone from with the live data; the services stop for the copy", func(m *Model) (bool, string) {
+			ws := m.selectedWorkspace()
+			if ok, why := recipeWorkspace(m); !ok {
+				return ok, why
+			}
+			if len(ws.Databases) == 0 {
+				return false, ws.Name + "'s recipe has no databases"
+			}
+			return true, ""
+		}, func(m *Model) tea.Cmd {
+			ws := m.selectedWorkspace()
+			return m.call(m.env(), "workspace.snapshot", proto.WorkspaceSnapshotParams{WorkspaceRef: proto.WorkspaceRef{Workspace: ws.ID}}, nil, ws.Name+"'s templates are its live data now")
+		}},
 		{"thread.close", "Close the thread (asks first): its windows close, its worktrees go, its branch stays", needsThread, (*Model).closeThread},
 		{"open.dir", "Open the directory outside the terminal: Finder or the file manager here, VS Code over ssh on a box", func(m *Model) (bool, string) {
 			_, why := m.openTarget()

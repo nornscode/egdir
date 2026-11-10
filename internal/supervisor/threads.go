@@ -190,10 +190,20 @@ func (s *Service) undoThread(ctx context.Context, w *model.Workspace, id string,
 	s.hub.Publish(proto.Event{Type: "thread.removed", At: s.now(), Thread: ptr(s.threadView(t))})
 }
 
-// ThreadClose kills every window in the thread and removes its worktrees.
-// The branch and the transcript stay; the row says when it closed.
+// ThreadClose kills every window in the thread, stops the services it owns
+// and drops the databases it cloned, and removes its worktrees. The branch
+// and the transcript stay; the row says when it closed.
 func (s *Service) ThreadClose(ctx context.Context, p proto.ThreadCloseParams) (proto.ThreadView, *proto.Error) {
+	// Services first, outside s.mu: they take svcMu, which is taken before it.
 	s.mu.Lock()
+	if t, perr := s.resolveThread(p.Thread); perr == nil && t.Open() {
+		if w := s.workspaces[t.WorkspaceID]; w != nil {
+			ws, id := *w, t.ID
+			s.mu.Unlock()
+			s.closeThreadServices(ctx, ws, id)
+			s.mu.Lock()
+		}
+	}
 	defer s.mu.Unlock()
 	t, perr := s.resolveThread(p.Thread)
 	if perr != nil {
@@ -349,6 +359,23 @@ func (s *Service) threadView(t *model.Thread) proto.ThreadView {
 	if !t.Open() {
 		v.Activity, v.Attention = model.ActivityDone, model.AttentionNone
 		return v
+	}
+	// An owned service whose ready stopped answering fails the thread, below
+	// only an agent that waits on a person.
+	if w := s.workspaces[t.WorkspaceID]; w != nil {
+		for _, svc := range w.Services {
+			if svc.ThreadID == t.ID && svc.Failed {
+				v.FailedServices = append(v.FailedServices, svc.Component)
+			}
+		}
+	}
+	if len(v.FailedServices) > 0 {
+		if v.Activity != model.ActivityWaiting {
+			v.Activity = model.ActivityFailed
+		}
+		if v.Attention != model.AttentionWaiting {
+			v.Attention = model.AttentionFailed
+		}
 	}
 	if waiting != nil {
 		v.Waiting = waiting.Observation.Message

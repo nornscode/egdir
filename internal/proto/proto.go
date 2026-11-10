@@ -105,6 +105,9 @@ type ThreadView struct {
 	Agents    int             `json:"agents"`            // windows in the thread
 	Waiting   string          `json:"waiting,omitempty"` // the waiting agent's message, if one waits
 	Ask       *Ask            `json:"ask,omitempty"`     // the waiting agent's ask
+	// FailedServices are the thread's own services whose ready answered and
+	// no longer does; any makes the thread failed.
+	FailedServices []string `json:"failed_services,omitempty"`
 }
 
 // Entry is one line of an agent's conversation, normalized from its
@@ -213,9 +216,13 @@ type DeskClearParams struct {
 	Client ClientInfo `json:"client"`
 }
 
+// FocusParams hands the client to an agent's pane, or, with Agent empty, to
+// a service's window: Window (its id) in Workspace.
 type FocusParams struct {
 	AgentRef
-	Client ClientInfo `json:"client"`
+	Workspace string     `json:"workspace,omitempty"`
+	Window    string     `json:"window,omitempty"`
+	Client    ClientInfo `json:"client"`
 }
 
 // FocusResult is the handoff plan. Either the supervisor already switched the
@@ -334,6 +341,13 @@ type WorkspaceDownParams struct {
 	Components []string `json:"components,omitempty"`
 }
 
+// WorkspaceSnapshotParams refreshes each <db>_template of the workspace's
+// recipe from the live database. The workspace's own services stop for the
+// seconds the copy takes and come back on the same ports.
+type WorkspaceSnapshotParams struct {
+	WorkspaceRef
+}
+
 // Threads. See docs/threads.md.
 
 type ThreadRef struct {
@@ -353,6 +367,18 @@ type ThreadNewParams struct {
 
 type ThreadCloseParams struct {
 	ThreadRef
+}
+
+// ThreadServeParams gives a thread its own copy of services: the named
+// Components, or every service of the recipe whose repository the thread
+// has a worktree of. Each runs the component's run (not setup) in the
+// thread's worktree, in a window <thread>-<component>, on a port from the
+// counter, with each database its env names cloned from <db>_template as
+// <db>_<thread>. It returns the workspace with its Services.
+type ThreadServeParams struct {
+	ThreadRef
+	Components []string `json:"components,omitempty"`
+	Wait       int      `json:"wait,omitempty"` // seconds to wait for the ready checks; 0 is two minutes, negative not at all
 }
 
 // ThreadResumeParams resumes a thread's agent: the workspace is started if

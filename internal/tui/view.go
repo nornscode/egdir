@@ -444,8 +444,11 @@ func (m *Model) renderItem(it *item, w int, selected bool) string {
 			pad = "     "
 		}
 		mark := "○" // ready has not answered
-		if s.Ready {
+		switch {
+		case s.Ready:
 			mark = "●"
+		case s.Failed:
+			mark = "✗" // answered once, and stopped
 		}
 		name, right = s.Component, fmt.Sprintf(":%d %s", s.Port, mark)
 	case "server":
@@ -813,10 +816,16 @@ func (m *Model) viewItem(it *item, w, h int) string {
 			owner = "thread " + it.thread + "'s own"
 		}
 		lines = append(lines, bold.Render(fmt.Sprintf(" %s  service on :%d", itemLabel(it), s.Port)), " "+owner+" copy of "+s.Component, " window    "+s.Window)
-		if s.Ready {
+		switch {
+		case s.Ready:
 			lines = append(lines, " ready     answers")
-		} else {
+		case s.Failed:
+			lines = append(lines, " ready     stopped answering: the thread is failed")
+		default:
 			lines = append(lines, " ready     not answering")
+		}
+		if s.Window != "" && !it.managed {
+			lines = append(lines, dim.Render(" enter attaches to its window, which is its log"))
 		}
 	}
 	if ts := m.rowTunnel(it); ts != nil && ts.open != nil {

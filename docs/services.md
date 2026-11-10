@@ -1,6 +1,6 @@
 # Services, databases, tunnels, and the box's main: the plan
 
-Status: in progress, 2026-11-10; A, B, D, and E are on main; C is open as thread `svc-C` on the box, F follows it. Phase 3,
+Status: in progress, 2026-11-10; A, B, C, D, and E are on main; F follows. Phase 3,
 after [threads.md](threads.md) and
 [hosts-and-workspaces.md](hosts-and-workspaces.md). Every decision below
 was settled in a design review the same day. Terms are in
@@ -76,7 +76,11 @@ requests.
   right after the recipe's `setup` has run, with migrations and seed
   applied, and threads clone from that. `eg workspace snapshot` refreshes
   the template from the live database, stopping the services for the
-  seconds the copy takes. A thread starts from a known state, and
+  seconds the copy takes. As built: the workspace's own services stop (their
+  rows keep the ports), the copy is made as `<db>_template_new` and renamed
+  over the old template only once it succeeded, connections left on the
+  live database are ended first, and the services come back on the same
+  ports without setup. Threads' copies use their clones and keep running. A thread starts from a known state, and
   refreshing that state is deliberate.
 
 ### Thread-owned services
@@ -93,8 +97,20 @@ requests.
   fetch would make `serve` take minutes. The row appears under
   the thread. `eg thread close` stops owned services and drops the cloned
   databases. Nothing is owned that nobody asked for.
+- As built (slice C): with no components named, `serve` starts every
+  service whose repository the thread has a worktree of. A clone that
+  exists is kept, so serving again after a stop keeps the thread's data;
+  the clones a thread made are listed beside the env files
+  (`<thread id>.clones`), and close drops exactly those, starting a
+  stopped Postgres container for the drop and stopping it again.
+  `<db>_<thread>` must fit Postgres's 63 characters, or `serve` says so.
+  `workspace down` with nothing named keeps the Postgres while a thread's
+  copy still runs on it.
 - State: a thread's rollup includes its owned services: a service whose
   `ready` stopped answering is `failed` for the thread.
+  "Stopped answering" means answered once and not now: a copy still
+  starting is not failed. The row says it with `✗`, and the thread view
+  names it in `failed_services`.
 
 ### Tunnels
 

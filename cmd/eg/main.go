@@ -37,6 +37,8 @@
 //	eg thread log THREAD [N]
 //	eg thread close THREAD  close a thread; the branch stays
 //	eg thread pr THREAD     push its branch and open a draft pull request per repository it changed
+//	eg thread serve THREAD [COMPONENT...]
+//	                        run the thread's own copy of services, on its own port and cloned databases
 //	eg tunnel WORKSPACE/COMPONENT | THREAD
 //	                        carry a service's port on its host to this machine with ssh -L
 package main
@@ -950,6 +952,8 @@ func cmdWorkspace(ctx context.Context, cfg config.Config, c *client.Client, args
 		return cmdWorkspaceLs(ctx, c, rest)
 	case "up", "down":
 		return cmdWorkspaceUpDown(ctx, c, sub, rest)
+	case "snapshot":
+		return cmdWorkspaceSnapshot(ctx, c, rest)
 	case "start", "stop", "rm":
 		if len(rest) != 1 {
 			return fmt.Errorf("usage: eg workspace %s WORKSPACE", sub)
@@ -996,31 +1000,91 @@ func cmdWorkspaceUpDown(ctx context.Context, c *client.Client, sub string, args 
 	if err != nil {
 		return err
 	}
-	printServices(stdout, w)
+	printServices(stdout, w, nil)
 	return nil
 }
 
-// printServices is one line per running service: component, port, ready,
-// and the window that is its log.
-func printServices(out io.Writer, w model.Workspace) {
-	if len(w.Services) == 0 {
-		fmt.Fprintf(out, "%s runs no services\n", w.Name)
+// printServices is one line per running service of the workspace's own,
+// or with thread set, of that thread's: component, port, ready, and the
+// window that is its log.
+func printServices(out io.Writer, w model.Workspace, thread *proto.ThreadView) {
+	var rows []model.Service
+	for _, s := range w.Services {
+		if (thread == nil && s.ThreadID == "") || (thread != nil && s.ThreadID == thread.ID) {
+			rows = append(rows, s)
+		}
+	}
+	if len(rows) == 0 {
+		if thread != nil {
+			fmt.Fprintf(out, "%s runs no services of its own\n", thread.Name)
+		} else {
+			fmt.Fprintf(out, "%s runs no services\n", w.Name)
+		}
 		return
 	}
 	tw := tabwriter.NewWriter(out, 2, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "SERVICE\tPORT\tREADY\tWINDOW")
-	for _, s := range w.Services {
+	for _, s := range rows {
 		ready := "no"
-		if s.Ready {
+		switch {
+		case s.Ready:
 			ready = "yes"
+		case s.Failed:
+			ready = "failed"
 		}
 		win := "-"
 		if s.Window != "" {
 			win = w.Session + ":" + s.Component
+			if thread != nil {
+				win = w.Session + ":" + thread.Name + "-" + s.Component
+			}
 		}
 		fmt.Fprintf(tw, "%s\t%d\t%s\t%s\n", s.Component, s.Port, ready, win)
 	}
 	tw.Flush()
+}
+
+// cmdWorkspaceSnapshot runs workspace.snapshot.
+func cmdWorkspaceSnapshot(ctx context.Context, c *client.Client, args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: eg workspace snapshot NAME")
+	}
+	var w model.Workspace
+	if err := c.Call(ctx, "workspace.snapshot", proto.WorkspaceSnapshotParams{WorkspaceRef: proto.WorkspaceRef{Workspace: args[0]}}, &w); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "%s: each database's template is now its live state; threads serving from now clone that\n", w.Name)
+	printServices(stdout, w, nil)
+	return nil
+}
+
+// cmdThreadServe runs thread.serve and prints the thread's own services.
+func cmdThreadServe(ctx context.Context, c *client.Client, args []string) error {
+	fs := flag.NewFlagSet("thread serve", flag.ContinueOnError)
+	wait := fs.Int("wait", 0, "seconds to wait for the ready checks (default 120; -1 not at all)")
+	if err := fs.Parse(flagsFirst(args)); err != nil {
+		return err
+	}
+	rest := fs.Args()
+	if len(rest) < 1 {
+		return fmt.Errorf("usage: eg thread serve THREAD [COMPONENT...] [--wait SECONDS]")
+	}
+	var w model.Workspace
+	if err := c.Call(ctx, "thread.serve", proto.ThreadServeParams{ThreadRef: proto.ThreadRef{Thread: rest[0]}, Components: rest[1:], Wait: *wait}, &w); err != nil {
+		return err
+	}
+	var threads []proto.ThreadView
+	if err := c.Call(ctx, "thread.list", nil, &threads); err != nil {
+		return err
+	}
+	for _, t := range threads {
+		if t.WorkspaceID == w.ID && t.Open() && (t.ID == rest[0] || t.Name == rest[0] || w.Name+"/"+t.Name == rest[0] || w.Name+":"+t.Name == rest[0]) {
+			printServices(stdout, w, &t)
+			return nil
+		}
+	}
+	printServices(stdout, w, nil)
+	return nil
 }
 
 const workspaceNewUsage = "usage: eg workspace new NAME [--dir DIR] [URL|PATH...]"
@@ -1276,6 +1340,8 @@ func cmdThread(ctx context.Context, c *client.Client, args []string) error {
 		return cmdThreadClose(ctx, c, rest)
 	case "pr":
 		return cmdThreadPR(ctx, c, rest)
+	case "serve":
+		return cmdThreadServe(ctx, c, rest)
 	}
 	return fmt.Errorf("unknown thread command %q; eg thread", sub)
 }
@@ -1690,6 +1756,12 @@ const threadUsage = `eg thread: one piece of work inside a workspace, on its own
   eg thread pr THREAD       in each repository its branch changed, push the branch and open a draft
                             pull request with gh against the default branch, titled THREAD, the
                             agent's last message as the body; the URLs stay on the thread
+  eg thread serve THREAD [COMPONENT...] [--wait SECONDS]
+                            run the thread's own copy of each service of the recipe it has a
+                            worktree of (or the ones named): the component's run, not its setup, in
+                            the worktree, in a window THREAD-COMPONENT, on a port from the counter,
+                            with each database its env names cloned from <db>_template as
+                            <db>_THREAD. close stops them and drops the clones
 
 -r names a repository in the workspace folder; without it a thread takes every repository
 there, except on main, whose folder is all of ~/projects, where -r is required. In a managed
@@ -1720,6 +1792,10 @@ const workspaceUsage = `eg workspace: a folder of repositories with a tmux sessi
                             with its databases on the workspace's Postgres; waits for ready
   eg workspace down NAME [COMPONENT...]
                             stop them; with none named, every service and the Postgres container
+                            (kept while a thread's own copy still runs on it)
+  eg workspace snapshot NAME
+                            refresh each <db>_template from the live database, which threads clone
+                            from; the workspace's services stop for the seconds the copy takes
 
 eg new is eg workspace new. A workspace is remembered until rm, and listed stopped while its
 session is gone; eg never deletes the folder. Every tmux session on the host is a workspace.
@@ -1766,6 +1842,8 @@ const usage = `eg: egdir's agent harness
   eg thread log THREAD [N]
   eg thread close THREAD  close a thread; the branch stays (eg thread for more)
   eg thread pr THREAD     push its branch and open a draft pull request per repository it changed
+  eg thread serve THREAD [COMPONENT...]
+                          run the thread's own copy of services, on its own port and cloned databases
   eg tunnel WORKSPACE/COMPONENT | THREAD
                           ssh -L a service's port on its host to a port here, until ctrl-c
 

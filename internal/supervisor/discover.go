@@ -113,6 +113,31 @@ func (s *Service) putWorkspace(ctx context.Context, w *model.Workspace) {
 		s.log.Printf("store workspace %s: %v", w.ID, err)
 	}
 	s.hub.Publish(proto.Event{Type: "workspace.changed", At: s.now(), Workspace: w})
+	// A thread's rollup counts its own services, so a change in them is the
+	// thread's change too.
+	owners := map[string]bool{}
+	for _, list := range [][]model.Service{w.Services, oldServices(old)} {
+		for _, svc := range list {
+			if svc.ThreadID != "" {
+				owners[svc.ThreadID] = true
+			}
+		}
+	}
+	if old != nil && reflect.DeepEqual(old.Services, w.Services) {
+		return
+	}
+	for id := range owners {
+		if t := s.threads[id]; t != nil {
+			s.hub.Publish(proto.Event{Type: "thread.changed", At: s.now(), Thread: ptr(s.threadView(t))})
+		}
+	}
+}
+
+func oldServices(w *model.Workspace) []model.Service {
+	if w == nil {
+		return nil
+	}
+	return w.Services
 }
 
 // reconcileWorkspace matches the windows of one tmux session to agent

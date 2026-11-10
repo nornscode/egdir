@@ -715,6 +715,35 @@ func (m *Model) focusAgent() tea.Cmd {
 	}
 }
 
+// focusService hands this client to a service's window, which is its log,
+// the way focusAgent does to an agent's pane.
+func (m *Model) focusService(it *item) tea.Cmd {
+	e := m.env()
+	if e == nil || it.own.Window == "" {
+		return nil
+	}
+	if it.managed {
+		return func() tea.Msg {
+			return errMsg{fmt.Errorf("%s's services live inside its container; f on an agent there attaches", it.wsName)}
+		}
+	}
+	c := m.dial(e)
+	if c == nil {
+		return func() tea.Msg { return errMsg{fmt.Errorf("%s is unreachable", e.Name)} }
+	}
+	ws, win, ci, idx, ret := it.ws, it.own.Window, e.client, e.idx, m.cfg.Tmux.ReturnKey
+	return func() tea.Msg {
+		var res proto.FocusResult
+		if err := c("agent.focus", proto.FocusParams{Workspace: ws, Window: win, Client: ci}, &res); err != nil {
+			return errMsg{err}
+		}
+		if res.Switched {
+			return flashMsg("in " + res.Target + "; prefix+" + ret + " comes back")
+		}
+		return execMsg{idx, res}
+	}
+}
+
 // submitLine is Enter at the prompt. The line and the selection decide what
 // it means: a line starting with ":" is a command; a folder or a git URL
 // makes a workspace; text goes to the selected agent (or thread's agent);
@@ -919,6 +948,34 @@ func (m *Model) threadPR() tea.Cmd {
 	}
 }
 
+// serveThread gives the selected thread its own copy of every service its
+// worktrees hold; the rows appear under it as they start.
+func (m *Model) serveThread() tea.Cmd {
+	th := m.selectedThread()
+	if th == nil {
+		return nil
+	}
+	c := m.dial(m.env())
+	if c == nil {
+		return func() tea.Msg { return errMsg{fmt.Errorf("%s is unreachable", m.env().Name)} }
+	}
+	m.flash, m.flashAt = th.Name+": starting its own services", time.Now()
+	name, id := th.Name, th.ID
+	return func() tea.Msg {
+		var w model.Workspace
+		if err := c("thread.serve", proto.ThreadServeParams{ThreadRef: proto.ThreadRef{Thread: id}, Wait: -1}, &w); err != nil {
+			return errMsg{err}
+		}
+		var ports []string
+		for _, s := range w.Services {
+			if s.ThreadID == id {
+				ports = append(ports, fmt.Sprintf("%s :%d", s.Component, s.Port))
+			}
+		}
+		return flashMsg(name + " serves " + strings.Join(ports, ", "))
+	}
+}
+
 // resumeThread starts the selected thread's workspace if it is stopped and
 // continues its agent's conversation in a new window.
 func (m *Model) resumeThread() tea.Cmd {
@@ -1022,6 +1079,9 @@ func (m *Model) enter() tea.Cmd {
 			return m.startWorkspace()
 		}
 		return m.toggleEnv()
+	}
+	if r.item != nil && r.item.kind == "service" {
+		return m.focusService(r.item)
 	}
 	a := m.target()
 	if a == nil {

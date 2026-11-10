@@ -403,6 +403,12 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 			return nil, perr
 		}
 		return s.DownWorkspace(ctx, p)
+	case "workspace.snapshot":
+		p, perr := decode[proto.WorkspaceSnapshotParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.SnapshotWorkspace(ctx, p)
 	case "event.report":
 		p, perr := decode[proto.ReportParams](req.Params)
 		if perr != nil {
@@ -421,6 +427,12 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 			return nil, perr
 		}
 		return s.ThreadClose(ctx, p)
+	case "thread.serve":
+		p, perr := decode[proto.ThreadServeParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.ThreadServe(ctx, p)
 	case "thread.resume":
 		p, perr := decode[proto.ThreadResumeParams](req.Params)
 		if perr != nil {

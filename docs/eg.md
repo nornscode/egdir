@@ -238,7 +238,7 @@ by name with its keys, and an action that does not apply says why.
 | mouse wheel    | over the panel: scroll the conversation |
 | `o`            | open the row's directory outside the terminal: Finder or the file manager on this machine, VS Code over ssh on a box (`[defaults] open` and `open_remote` in eg.toml override; `{dir}` and `{host}` are replaced); nothing can open a directory inside a container |
 | `l`, `h` (or the arrow keys) | move the keys to the conversation panel, and back to the list; `esc` comes back too |
-| `enter`        | on a shell, or an agent with a question open, put the keys in its pane: on the desk when it can be pulled there, else attach; on any other agent or thread, type at the prompt; on a thread with no window, resume it; on a stopped workspace, start it; on any other heading, fold or unfold |
+| `enter`        | on a shell, or an agent with a question open, put the keys in its pane: on the desk when it can be pulled there, else attach; on any other agent or thread, type at the prompt; on a thread with no window, resume it; on a service row, attach to its window, which is its log; on a stopped workspace, start it; on any other heading, fold or unfold |
 | `f`            | attach: hand this whole terminal to the agent's pane (on a thread, its agent's); on the desk, zoom its pane |
 | `'`            | attach to the agent you were in last                      |
 | `n`            | next thread that needs you, then next window outside a thread; inside tmux its pane comes onto the desk |
@@ -255,7 +255,7 @@ by name with its keys, and an action that does not apply says why.
 | `A`            | show only threads and agents that need you                |
 | `/`            | filter by workspace, thread, agent, state, directory      |
 | `a`            | acknowledge: clear its attention until it reports again   |
-| `c` `R` `C`    | launch, resume, new workspace: `name [folder] [url\|checkout ...]`; `workspace.start`, `workspace.stop`, `workspace.rm`, and `thread.resume` have no key and live in the palette |
+| `c` `R` `C`    | launch, resume, new workspace: `name [folder] [url\|checkout ...]`; `workspace.start`, `workspace.stop`, `workspace.rm`, `workspace.up`, `workspace.down`, `workspace.snapshot`, `thread.resume`, and `thread.serve` have no key and live in the palette |
 | `r`            | refresh from tmux now                                     |
 | `q`            | quit; agents keep running                                 |
 
@@ -414,12 +414,14 @@ marker, never a stalled supervisor. Event types are `agent.changed`,
 `location` and `running`), `workspace.removed`, `thread.changed`,
 `thread.removed`, `transcript` (new entries of one agent's conversation),
 `extras`, and `resync`. Methods: `state`, `agent.get`, `agent.history`,
-`agent.launch`, `agent.focus`, `focus.release`, `client.back`,
+`agent.launch`, `agent.focus` (an agent, or `{workspace, window}` for a service's window), `focus.release`, `client.back`,
 `client.leave`, `agent.interrupt`, `agent.send`, `agent.peek`, `agent.ack`,
 `agent.reset`, `agent.forget`, `window.kill`, `window.rename`,
 `window.move`, `workspace.new {name, dir, repos}`, `workspace.start`,
-`workspace.stop`, `workspace.rm` (each `{workspace}`), `thread.new`,
-`thread.close`, `thread.resume`, `thread.list`, `transcript.read`,
+`workspace.stop`, `workspace.rm` (each `{workspace}`), `workspace.up`,
+`workspace.down`, `workspace.snapshot`, `thread.new`, `thread.close`,
+`thread.resume`, `thread.serve {thread, components, wait}`, `thread.pr`,
+`thread.list`, `transcript.read`,
 `event.report`, `reconcile`, `ping`, `daemon.stop`. `workspace.create` is
 gone and answers `bad_request` naming `workspace.new`.
 Agents are addressed by id, `workspace/name`, or a unique name. Nothing
