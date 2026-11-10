@@ -1035,6 +1035,13 @@ func (m *Model) viewPalette(h int) string {
 	var b strings.Builder
 	b.WriteString(" " + m.input.View() + "\n")
 	b.WriteString(dim.Render(" "+strings.Repeat("─", max(0, m.width-2))) + "\n")
+	// The description takes the width the keys and the id leave it; it is
+	// cut only when the terminal is too narrow for all three.
+	idW := 0
+	for _, a := range m.palette {
+		idW = max(idW, ansi.StringWidth(a.ID))
+	}
+	titleW := max(20, m.width-1-15-idW-1)
 	shown := 0
 	for i, a := range m.palette {
 		if shown >= h-2 {
@@ -1042,9 +1049,10 @@ func (m *Model) viewPalette(h int) string {
 		}
 		ok, why := a.Enabled(m)
 		keys := m.keysFor(a.ID)
-		line := fmt.Sprintf(" %-44s %-14s %s", ansi.Truncate(a.Title, 44, "…"), dim.Render(keys), dim.Render(a.ID))
+		title := ansi.Truncate(a.Title, titleW, "…")
+		line := fmt.Sprintf(" %-*s %-14s %s", titleW, title, dim.Render(keys), dim.Render(a.ID))
 		if !ok {
-			line = dim.Render(fmt.Sprintf(" %-44s %-14s %s", ansi.Truncate(a.Title, 44, "…"), keys, "("+why+")"))
+			line = dim.Render(fmt.Sprintf(" %-*s %-14s %s", titleW, title, keys, "("+why+")"))
 		}
 		if i == m.paletteIdx {
 			plain := ansi.Strip(line)
@@ -1067,10 +1075,15 @@ func (m *Model) viewHelp(h int) string {
 		titles[a.ID] = a.Title
 		ids = append(ids, a.ID)
 	}
+	idW := 0
+	for _, id := range ids {
+		idW = max(idW, ansi.StringWidth(id))
+	}
+	titleW := max(20, m.width-1-17-idW-1)
 	var b strings.Builder
 	b.WriteString(bold.Render(" keys") + dim.Render("  (edit [keys] in "+config.Path()+")") + "\n\n")
 	for _, id := range ids {
-		b.WriteString(fmt.Sprintf(" %-16s %-60s %s\n", m.keysFor(id), ansi.Truncate(titles[id], 60, "…"), dim.Render(id)))
+		b.WriteString(fmt.Sprintf(" %-16s %-*s %s\n", m.keysFor(id), titleW, ansi.Truncate(titles[id], titleW, "…"), dim.Render(id)))
 	}
 	b.WriteString("\n" + bold.Render(" the prompt") + "\n")
 	b.WriteString(" " + m.keysFor("prompt.focus") + " focuses it. What Enter does depends on the line and the selection:\n")

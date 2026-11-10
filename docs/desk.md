@@ -229,6 +229,28 @@ only what changes what you do next:
   one block. On the desk the list keeps two columns of air before the
   pane border.
 
+### Making things, in order
+
+Decided 2026-11-10. The three nouns are made in three steps, and each
+step asks for exactly what it needs:
+
+- `C` makes a workspace in two prompts: a name, then one or more
+  repositories, git URLs or local paths, space separated. A bare path
+  or URL typed at the main prompt is still the shortcut, naming the
+  workspace after its last element.
+- `t` on a workspace makes a thread from a name alone: the branch, the
+  worktrees across the repositories, one shell window, no agent. A
+  sentence typed on a workspace still does the whole thing at once,
+  thread and agent with the sentence as its brief, because that is the
+  common case.
+- `a` on a thread launches an agent in it, asking which profile only
+  when more than one is configured, so the profile is a choice and not
+  a name typed blind. A sentence typed on a thread with no agent
+  launches one with that sentence; on a thread with an agent it talks
+  to that agent. A thread may hold more than one agent; its state rolls
+  up over all of them, as it does over its windows. The glossary's
+  thread says "its agents".
+
 ## Slices
 
 ### A. The desk
@@ -298,11 +320,23 @@ without a daemon), `internal/supervisor/server.go` (exit logging),
 Tests on the private tmux server for pull of a local and a fake remote
 pane, `c`, the folded rows, and the header.
 
+### H. Making things, in order
+
+The section above: the two-prompt `C`, `t` for an empty thread, `a` for
+an agent in a thread with a profile picker, the prompt grammar on a
+thread with no agent, several agents per thread in the rollup and the
+rows. Files: `internal/tui` (prompts, actions, keys), `internal/proto`
+and `internal/supervisor/threads.go` (`thread.new` without an agent,
+`agent.launch` scoped to a thread), `cmd/eg` (`eg thread new` with no
+`-m` opens empty; `eg launch` takes a thread), `GLOSSARY.md`,
+`docs/eg.md`, `AGENTS.md`. After G, since it builds on the new `c` and
+the list.
+
 ## Merge order
 
 A first; everything else becomes a pane on it. Then B, since review is
 the bottleneck. G next, since it changes what every other slice draws
-into. D, E, and F in any order. Docs with each slice for what
+into, then H on top of it. D, E, and F in any order. Docs with each slice for what
 it changes, and a final pass on `docs/eg.md` and `AGENTS.md`.
 
 ## Rules for every slice
