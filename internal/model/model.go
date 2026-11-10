@@ -249,7 +249,13 @@ func Describe(a Agent, now time.Time, staleAfter time.Duration) Status {
 		}
 		return s
 	}
-	if s.Activity == ActivityWorking && staleAfter > 0 && s.Age > staleAfter {
+	// A heartbeat says the turn is still going, so it holds off "working?"
+	// the way an event would; the age column keeps counting from the event.
+	since := s.Age
+	if a.HeartbeatAt.After(a.Observation.At) {
+		since = now.Sub(a.HeartbeatAt)
+	}
+	if s.Activity == ActivityWorking && staleAfter > 0 && since > staleAfter {
 		s.Stale = true
 	}
 	switch s.Activity {

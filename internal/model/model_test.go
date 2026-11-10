@@ -118,3 +118,22 @@ func TestRollup(t *testing.T) {
 		}
 	}
 }
+
+// A heartbeat keeps a long turn from reading working? while tools are
+// still being called; without one the stale mark comes as before.
+func TestHeartbeatHoldsOffStale(t *testing.T) {
+	t0 := time.Now()
+	a := Agent{ID: "a", Lifecycle: LifecycleLive, Observation: Observation{Activity: ActivityWorking, Source: SourceHook, At: t0}}
+	if !Describe(a, t0.Add(30*time.Minute), 10*time.Minute).Stale {
+		t.Fatal("a silent half hour is not stale")
+	}
+	a.HeartbeatAt = t0.Add(25 * time.Minute)
+	if st := Describe(a, t0.Add(30*time.Minute), 10*time.Minute); st.Stale {
+		t.Fatal("stale five minutes after a heartbeat")
+	} else if st.Age < 29*time.Minute {
+		t.Fatalf("age follows the event, got %v", st.Age)
+	}
+	if !Describe(a, t0.Add(40*time.Minute), 10*time.Minute).Stale {
+		t.Fatal("not stale fifteen minutes after the last heartbeat")
+	}
+}
