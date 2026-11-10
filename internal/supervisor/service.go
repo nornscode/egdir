@@ -49,12 +49,13 @@ type Service struct {
 	Idle       time.Duration // exit after this long with no client; 0 never (a service)
 	stopCh     chan struct{}
 
-	procs    map[int]procRow
-	panePIDs map[string]int             // agent id -> pane pid
-	git      map[string]*proto.GitStats // agent id -> checkout state
-	extras   map[string]proto.Extras    // workspace id -> servers and tunnels
-	hooked   map[string]bool            // containers known to carry the hook
-	forward  *Forwarder                 // posts managed workspaces\' waiting events to Fulla; nil when not configured
+	procs     map[int]procRow
+	panePIDs  map[string]int             // agent id -> pane pid
+	git       map[string]*proto.GitStats // agent id -> checkout state
+	extras    map[string]proto.Extras    // workspace id -> servers and tunnels
+	hooked    map[string]bool            // containers known to carry the hook
+	deskState map[string]string          // pane id -> the label last written to its border
+	forward   *Forwarder                 // posts managed workspaces\' waiting events to Fulla; nil when not configured
 }
 
 // ClientOpened and ClientClosed keep the count that decides whether the
@@ -101,7 +102,7 @@ func New(cfg config.Config, st *store.Store, logger *log.Logger) *Service {
 		cfg: cfg, store: st, host: host, exe: exe, hub: NewHub(), log: logger,
 		local:      tmux.Server{SocketName: cfg.Tmux.SocketName},
 		workspaces: map[string]*model.Workspace{}, agents: map[string]*model.Agent{}, threads: map[string]*model.Thread{}, unreachable: map[string]bool{},
-		panePIDs: map[string]int{}, git: map[string]*proto.GitStats{}, hooked: map[string]bool{},
+		panePIDs: map[string]int{}, git: map[string]*proto.GitStats{}, hooked: map[string]bool{}, deskState: map[string]string{},
 		now: time.Now, skipCmd: filepath.Base(exe), stopCh: make(chan struct{}),
 	}
 	s.forward = NewForwarderFromEnv(logger.Printf)
@@ -436,6 +437,7 @@ func (s *Service) save(ctx context.Context, a *model.Agent) {
 	if err := s.store.PutAgent(ctx, *a); err != nil {
 		s.log.Printf("store agent %s: %v", a.ID, err)
 	}
+	s.markDesk(a)
 	s.publishAgent(a)
 }
 

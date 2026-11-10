@@ -270,6 +270,24 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 			return nil, perr
 		}
 		return s.Focus(ctx, p)
+	case "desk.pull":
+		p, perr := decode[proto.DeskParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.DeskPull(ctx, p)
+	case "desk.release":
+		p, perr := decode[proto.DeskParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.DeskRelease(ctx, p)
+	case "desk.clear":
+		p, perr := decode[proto.DeskClearParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return map[string]bool{"ok": true}, s.DeskClear(ctx, p)
 	case "focus.release":
 		p, perr := decode[proto.ReleaseParams](req.Params)
 		if perr != nil {

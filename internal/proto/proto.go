@@ -190,6 +190,27 @@ type SubscribeResult struct {
 type ClientInfo struct {
 	TTY      string `json:"tty,omitempty"`      // tmux client tty, when inside tmux
 	Overview string `json:"overview,omitempty"` // the TUI's own window id, when inside tmux
+	Pane     string `json:"pane,omitempty"`     // the TUI's own pane id: the desk's left pane
+}
+
+// DeskParams pulls an agent's pane onto the caller's desk, or releases it.
+// Select puts the keys in the pane once it is there. See docs/desk.md.
+type DeskParams struct {
+	AgentRef
+	Client ClientInfo `json:"client"`
+	Select bool       `json:"select,omitempty"`
+}
+
+// DeskResult says what happened: Pulled when the pane moved this time,
+// and the agent's target either way.
+type DeskResult struct {
+	Pulled bool   `json:"pulled"`
+	Target string `json:"target"`
+}
+
+// DeskClearParams releases every pane on the caller's desk.
+type DeskClearParams struct {
+	Client ClientInfo `json:"client"`
 }
 
 type FocusParams struct {
@@ -216,7 +237,7 @@ type BackParams struct {
 }
 
 type BackResult struct {
-	Action string `json:"action"` // switched, detached, last
+	Action string `json:"action"` // switched, detached, last, desk
 }
 
 type LaunchParams struct {

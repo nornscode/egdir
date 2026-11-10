@@ -59,9 +59,16 @@ skeleton `egdir.json` at the folder's root, the workspace's recipe in the
 same schema as `runtime/recipes/`: one component per repository, and a
 component gains `run` and `port` when it is a service (`docs/services.md`);
 a bad recipe is one error naming the key. `eg` alone is the TUI; `prefix g`
-returns from an agent to it. It starts its supervisor on demand; `egdir
+returns from an agent to it. Inside tmux the TUI's window is a desk: `n`
+pulls the next agent that needs a person onto it as a real pane beside
+`eg`, `p` and `P` pull and release by hand, and `eg desk pull|release AGENT`
+and `eg desk clear` do the same from a shell. A pulled pane keeps its id and
+its hooks and shows under its workspace in `eg ls` and `egdir status`; its
+own window comes back on release, so address it by name, never by window
+index, while it is away. It starts its supervisor on demand; `egdir
 status`, the hooks, and plain tmux keep working without it. See `docs/eg.md`
-and `GLOSSARY.md` for the words (host, workspace, thread, repository).
+and `docs/desk.md`, and `GLOSSARY.md` for the words (host, workspace,
+thread, repository).
 
 ## Workspace runtime
 

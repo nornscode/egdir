@@ -227,7 +227,9 @@ func Run(cfg config.Config, envs []Host) error {
 	_, err := tea.NewProgram(m).Run()
 	for _, e := range m.envs {
 		if e.client.TTY != "" && e.Client != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			// The desk's panes go back to their windows, then the client goes home.
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = e.Client.Call(ctx, "desk.clear", proto.DeskClearParams{Client: e.client}, nil)
 			_ = e.Client.Call(ctx, "client.leave", proto.BackParams{TTY: e.client.TTY}, nil)
 			cancel()
 		}
@@ -294,7 +296,8 @@ func tmuxClient(cfg config.Config) proto.ClientInfo {
 	if cfg.Tmux.SocketName != "" {
 		args = append(args, "-L", cfg.Tmux.SocketName)
 	}
-	out, err := exec.Command("tmux", append(args, "display-message", "-p", "-t", os.Getenv("TMUX_PANE"), "#{client_tty}|||#{window_id}")...).Output()
+	pane := os.Getenv("TMUX_PANE")
+	out, err := exec.Command("tmux", append(args, "display-message", "-p", "-t", pane, "#{client_tty}|||#{window_id}")...).Output()
 	if err != nil {
 		return proto.ClientInfo{}
 	}
@@ -302,7 +305,9 @@ func tmuxClient(cfg config.Config) proto.ClientInfo {
 	if len(f) != 2 {
 		return proto.ClientInfo{}
 	}
-	return proto.ClientInfo{TTY: f[0], Overview: f[1]}
+	// Our pane is the desk's: `eg back` finds it, and the sweep knows the desk is manned.
+	_ = exec.Command("tmux", append(args, "set-option", "-p", "-t", pane, "@eg_desk", "1")...).Run()
+	return proto.ClientInfo{TTY: f[0], Overview: f[1], Pane: pane}
 }
 
 func (m *Model) Init() tea.Cmd {
@@ -991,9 +996,61 @@ func (m *Model) enter() tea.Cmd {
 		return nil
 	}
 	if m.isShell(a) || (a.Ask != nil && a.Ask.Kind != "permission") {
+		if ok, _ := m.deskable(a); ok {
+			return m.pull(a, true)
+		}
 		return m.focusAgent()
 	}
 	return m.setFocus(focusPrompt)
+}
+
+// deskable says whether an agent can be pulled onto this desk: eg runs
+// inside tmux on this machine, the agent is in a host workspace here, and
+// it has a pane. The reason is for the palette when it cannot.
+func (m *Model) deskable(a *proto.AgentView) (bool, string) {
+	e := m.env()
+	if e == nil || a == nil {
+		return false, "no agent selected"
+	}
+	if e.Box != nil {
+		return false, "the desk holds this machine's agents; " + e.Name + " is over ssh"
+	}
+	if e.client.Overview == "" {
+		return false, "the desk is eg's own tmux window; run eg inside tmux"
+	}
+	if m.workspaceKind(e, a.WorkspaceID) == "managed" {
+		return false, a.Name + " lives inside a container; f attaches to it"
+	}
+	if a.PaneID == "" || a.Lifecycle == model.LifecycleGone || a.Lifecycle == model.LifecycleUnknown {
+		return false, a.Name + " has no pane"
+	}
+	return true, ""
+}
+
+// pull brings the agent's pane onto the desk; with keys, the keys go with it.
+func (m *Model) pull(a *proto.AgentView, keys bool) tea.Cmd {
+	e := m.env()
+	m.lastFocused = a.ID
+	flash := a.Name + " is on the desk"
+	if keys {
+		flash = "keys in " + a.Name + "; prefix+" + m.cfg.Tmux.ReturnKey + " comes back"
+	}
+	return m.call(e, "desk.pull", proto.DeskParams{AgentRef: proto.AgentRef{Agent: a.ID}, Client: e.client, Select: keys}, nil, flash)
+}
+
+// onDesk says whether any agent of the local host is on the desk.
+func (m *Model) onDesk() bool {
+	for _, e := range m.envs {
+		if e.Box != nil {
+			continue
+		}
+		for _, a := range e.state.Agents {
+			if a.Desk != "" && a.Lifecycle != model.LifecycleGone {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // closeThread asks before closing the selected thread.

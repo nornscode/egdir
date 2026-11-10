@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/nornscode/egdir/internal/model"
+	"github.com/nornscode/egdir/internal/proto"
 )
 
 // Action is one named thing the TUI can do. Keys and the palette both resolve
@@ -99,7 +100,7 @@ func (m *Model) actions() []Action {
 		{"nav.page_down", "Page down", always, func(m *Model) tea.Cmd { m.move(m.bodyHeight() / 2); return nil }},
 		{"nav.page_up", "Page up", always, func(m *Model) tea.Cmd { m.move(-m.bodyHeight() / 2); return nil }},
 		{"agent.enter", "Enter: attach to a shell, or to an agent whose question is answered in its pane; type to any other agent; fold a heading", needsRows, (*Model).enter},
-		{"agent.focus", "Attach: hand this whole terminal to the agent's pane", needsWindow, (*Model).focusAgent},
+		{"agent.focus", "Attach: hand this whole terminal to the agent's pane; on the desk, zoom its pane", needsWindow, (*Model).focusAgent},
 		{"prompt.focus", "Type at the prompt: Enter sends to the selected agent, or starts a thread", always, func(m *Model) tea.Cmd { return m.setFocus(focusPrompt) }},
 		{"panel.focus", "Read the conversation: the keys scroll the panel", func(m *Model) (bool, string) {
 			if m.panelWidth() <= 0 {
@@ -115,12 +116,49 @@ func (m *Model) actions() []Action {
 			}
 			return true, ""
 		}, func(m *Model) tea.Cmd { m.selectID(m.lastFocused); return m.focusAgent() }},
-		{"agent.next_attention", "Jump to the next thread, then window, that needs you", func(m *Model) (bool, string) {
+		{"agent.next_attention", "Jump to the next thread, then window, that needs you; inside tmux its pane comes onto the desk", func(m *Model) (bool, string) {
 			if m.attentionCount() == 0 {
 				return false, "nobody needs you"
 			}
 			return true, ""
-		}, func(m *Model) tea.Cmd { m.nextAttention(); return nil }},
+		}, func(m *Model) tea.Cmd {
+			m.nextAttention()
+			if a := m.target(); a != nil {
+				if ok, _ := m.deskable(a); ok {
+					return m.pull(a, false)
+				}
+			}
+			return nil
+		}},
+		{"desk.pull", "Pull the agent's real pane onto the desk, beside eg (tmux lays it out; the keys stay here)", func(m *Model) (bool, string) {
+			return m.deskable(m.target())
+		}, func(m *Model) tea.Cmd { return m.pull(m.target(), false) }},
+		{"desk.release", "Release the agent from the desk: its pane goes back to its own window", func(m *Model) (bool, string) {
+			a := m.target()
+			if a == nil {
+				return false, "no agent selected"
+			}
+			if a.Desk == "" {
+				return false, a.Name + " is not on the desk"
+			}
+			return true, ""
+		}, func(m *Model) tea.Cmd {
+			a := m.target()
+			return m.call(m.env(), "desk.release", proto.DeskParams{AgentRef: proto.AgentRef{Agent: a.ID}, Client: m.env().client}, nil, a.Name+" is back in its window")
+		}},
+		{"desk.clear", "Clear the desk: every pane on it goes back to its own window", func(m *Model) (bool, string) {
+			if !m.onDesk() {
+				return false, "nothing is on the desk"
+			}
+			return true, ""
+		}, func(m *Model) tea.Cmd {
+			for _, e := range m.envs {
+				if e.Box == nil {
+					return m.call(e, "desk.clear", proto.DeskClearParams{Client: e.client}, nil, "the desk is clear")
+				}
+			}
+			return nil
+		}},
 		{"agent.interrupt", "Interrupt the agent (its profile's interrupt key); on a thread's row, close the thread", func(m *Model) (bool, string) {
 			if m.selectedThread() != nil {
 				return true, ""
