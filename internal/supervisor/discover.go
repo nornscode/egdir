@@ -406,14 +406,15 @@ func (h hookFile) params(workspace string) (proto.ReportParams, bool) {
 // event is harmless: the dedupe key drops it. This is the fallback path when
 // the hook's socket push did not reach us (we were down, or it is a box that
 // predates the push). The file names its session as the workspace; a file
-// without one is main's, as every file was before the hook wrote it.
+// without one is main's, as every file was before the hook wrote it. A
+// heartbeat has only this path: <window>.beat, which sets a time and no more.
 func (s *Service) pollHookFiles(ctx context.Context) {
 	entries, err := os.ReadDir(s.cfg.Paths.Events)
 	if err != nil {
 		return
 	}
 	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".json") {
+		if !strings.HasSuffix(e.Name(), ".json") && !strings.HasSuffix(e.Name(), ".beat") {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(s.cfg.Paths.Events, e.Name()))
@@ -433,7 +434,7 @@ func (s *Service) pollHookFiles(ctx context.Context) {
 // pollContainerHookFiles reads the same files inside a managed workspace.
 func (s *Service) pollContainerHookFiles(ctx context.Context, w *model.Workspace) {
 	out, err := tmux.ExecRunner{}.Run(ctx, []string{"docker", "exec", "-u", "workspace", w.Container, "sh", "-c",
-		"cat /home/workspace/.local/state/egdir/events/*.json 2>/dev/null"})
+		"cat /home/workspace/.local/state/egdir/events/*.json /home/workspace/.local/state/egdir/events/*.beat 2>/dev/null; true"})
 	if err != nil {
 		return
 	}

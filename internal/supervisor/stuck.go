@@ -2,9 +2,9 @@ package supervisor
 
 // Stuck (docs/desk.md, "Process management"): an API error ends a Claude
 // Code turn with no Stop hook, so the agent's last word stays "working"
-// for as long as nobody looks. An agent working with no hook event for
-// [supervisor] stuck_after is failed, with the silence as its reason; its
-// next event, whatever it is, replaces that.
+// for as long as nobody looks. An agent working with no hook event or
+// heartbeat for [supervisor] stuck_after is failed, with the silence as
+// its reason; its next event, whatever it is, replaces that.
 
 import (
 	"context"
@@ -20,7 +20,7 @@ import (
 const stuckEvent = "stuck"
 
 // checkStuck fails every live agent whose last hook report is a working
-// one older than stuck_after.
+// one, with neither it nor a heartbeat newer than stuck_after.
 func (s *Service) checkStuck(ctx context.Context) {
 	after := s.cfg.Supervisor.StuckAfter.Duration
 	if after <= 0 {
@@ -31,10 +31,14 @@ func (s *Service) checkStuck(ctx context.Context) {
 	now := s.now()
 	for _, a := range s.agents {
 		o := a.Observation
-		if a.Lifecycle != model.LifecycleLive || o.Source != model.SourceHook || o.Activity != model.ActivityWorking || now.Sub(o.At) < after {
+		last := o.At
+		if a.HeartbeatAt.After(last) {
+			last = a.HeartbeatAt
+		}
+		if a.Lifecycle != model.LifecycleLive || o.Source != model.SourceHook || o.Activity != model.ActivityWorking || now.Sub(last) < after {
 			continue
 		}
-		reason := "no event for " + quiet(now.Sub(o.At))
+		reason := "no event for " + quiet(now.Sub(last))
 		a.Observation = model.Observation{Activity: model.ActivityFailed, Source: model.SourceEg, At: now, Event: stuckEvent, Message: reason}
 		s.record(ctx, store.EventRecord{AgentID: a.ID, WorkspaceID: a.WorkspaceID, Window: a.Name, Kind: stuckEvent, Activity: model.ActivityFailed,
 			Source: model.SourceEg, At: now, ReceivedAt: now, Message: reason})

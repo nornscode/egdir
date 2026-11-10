@@ -187,6 +187,7 @@ type Agent struct {
 	Lifecycle       Lifecycle   `json:"lifecycle"`
 	LastActivityAt  time.Time   `json:"last_activity_at"` // tmux window activity, for idle time
 	Observation     Observation `json:"observation"`
+	HeartbeatAt     time.Time   `json:"-"` // the agent's last heartbeat; the stuck rule reads it and nothing else, and it is reread from the hook's file after a restart, never stored
 	AckAt           time.Time   `json:"ack_at"`
 	CreatedAt       time.Time   `json:"created_at"`
 	UpdatedAt       time.Time   `json:"updated_at"`
@@ -313,6 +314,9 @@ func (a *Agent) Apply(o Observation) bool {
 	a.Observation = o
 	return true
 }
+
+// HeartbeatEvent is the hook event that says only that the agent is alive.
+const HeartbeatEvent = "PostToolUse"
 
 // HookActivity maps a Claude Code hook event to the activity it means. The
 // egdir-notify hook already carries the result in its "state" field; this is
