@@ -81,13 +81,12 @@ The shared ssh master is opened with a pty (so both ends send without
 delay) and kept open; keepalives drop it within a minute of the box going
 away, and `eg` checks it before use and replaces a stale one on its own. If
 one ever wedges, `ssh -O exit -o ControlPath=~/.ssh/egdir-%r@%h:%p HOST`
-clears it by hand. When the box moves to the
-cloud, only its `ssh` changes. Workspace ports still come back with
+clears it by hand. Workspace ports still come back with
 `bin/egdir-remote tunnel NAME`.
 
 ## Hosts
 
-A host is a machine: this one, a box, a cloud box. Each has its own
+A host is a machine: this one, or a box. Each has its own
 supervisor and its own row at the top of its group, folded or unfolded
 with Tab or `z`; a digit shows that host alone and the same digit again
 shows all. On a host, every tmux session is a workspace: a folder of
@@ -112,6 +111,14 @@ repository window under `main`; `eg thread new -p` is `-r`. For a blank
 start on a laptop, drop `session` from its `[hosts.local]` and kill the
 old `main` session on `tmux -L eg`; the threads under `~/threads` keep
 working, and new ones go under their workspace's folder.
+
+A workspace's folder may carry `egdir.json`, its recipe: the same schema
+as `runtime/recipes/*.json`, one component per repository, with `run`,
+`port`, `ready`, and `env` on the ones that are services and `databases`
+they share. `eg workspace new` writes a skeleton naming each repository
+with no `run`; a workspace without the file keeps working as it does; a
+bad one is a single error naming the key. What eg does with services is
+[services.md](services.md).
 
 ## The prompt, threads, and the conversation
 

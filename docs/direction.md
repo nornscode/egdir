@@ -19,9 +19,10 @@ on purpose. The difference is only that some of us would rather stay in
 the terminal than open an app.
 
 This page says what "best" means. The plans are [threads.md](threads.md)
-(phase 1, done) and [hosts-and-workspaces.md](hosts-and-workspaces.md)
-(phase 2, the next work). The managed-workspace runtime is in
-[workspaces.md](workspaces.md) and [remote-prototype.md](remote-prototype.md).
+(phase 1, done), [hosts-and-workspaces.md](hosts-and-workspaces.md)
+(phase 2, done), and [services.md](services.md) (phase 3, in progress).
+The managed-workspace runtime is in [workspaces.md](workspaces.md) and
+[remote-prototype.md](remote-prototype.md).
 
 ## The three references
 

@@ -62,8 +62,10 @@ const (
 // transcriptLimit is how much of a conversation is asked for on select.
 const transcriptLimit = 200
 
-// Host is one place agents live, with its own supervisor: this machine, a
-// box over ssh, a cloud box. The TUI shows them all, each under its name.
+// Host is one place agents live, with its own supervisor: this machine or a
+// box over ssh. The TUI shows them all, each under its name. A box arrives
+// with no Client and Err "connecting"; Init dials it and the screen does not
+// wait.
 type Host struct {
 	Name   string
 	Client *client.Client // nil while unreachable
@@ -185,6 +187,7 @@ type (
 		c   *client.Client
 		err error
 	}
+	redialNow struct{ env int } // dial a host that has no connection yet, quietly
 	transcriptMsg struct {
 		key string
 		res proto.TranscriptResult
@@ -310,6 +313,11 @@ func tmuxClient(cfg config.Config) proto.ClientInfo {
 func (m *Model) Init() tea.Cmd {
 	cmds := []tea.Cmd{tick()}
 	for _, e := range m.envs {
+		if e.Client == nil && e.Redial != nil {
+			idx := e.idx
+			cmds = append(cmds, func() tea.Msg { return redialNow{idx} })
+			continue
+		}
 		cmds = append(cmds, m.reloadEnv(e, false), m.listenEnv(e))
 	}
 	return tea.Batch(cmds...)
@@ -1383,8 +1391,22 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		e := m.envs[msg.env]
 		e.Err = "connection lost; reconnecting"
+		m.rebuild()
 		m.flash, m.flashAt = e.Name+": connection lost; reconnecting", time.Now()
 		if e.Redial == nil {
+			return m, nil
+		}
+		redial, idx := e.Redial, e.idx
+		return m, func() tea.Msg {
+			c, err := redial()
+			return redialed{idx, c, err}
+		}
+	case redialNow:
+		if msg.env >= len(m.envs) {
+			return m, nil
+		}
+		e := m.envs[msg.env]
+		if e.Client != nil || e.Redial == nil {
 			return m, nil
 		}
 		redial, idx := e.Redial, e.idx
@@ -1399,12 +1421,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		e := m.envs[msg.env]
 		if msg.err != nil {
 			e.Err = "unreachable: " + msg.err.Error()
+			m.rebuild() // the row carries the reason
 			idx := e.idx
-			return m, tea.Tick(5*time.Second, func(time.Time) tea.Msg { return disconnect{idx} })
+			return m, tea.Tick(5*time.Second, func(time.Time) tea.Msg { return redialNow{idx} })
+		}
+		word := "reconnected"
+		if e.Err == "connecting" {
+			word = "connected"
 		}
 		e.Client, e.Err = msg.c, ""
 		m.conv, m.peek = conversation{}, peekState{} // read again over the new connection
-		m.flash, m.flashAt = e.Name+": reconnected", time.Now()
+		m.flash, m.flashAt = e.Name+": "+word, time.Now()
 		return m, tea.Batch(m.reloadEnv(e, false), m.listenEnv(e))
 	case tea.MouseWheelMsg:
 		// The wheel over the panel scrolls the conversation, three lines a notch.
