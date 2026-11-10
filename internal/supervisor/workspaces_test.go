@@ -215,6 +215,7 @@ func TestWorkspaceLifecycle(t *testing.T) {
 	ctx := context.Background()
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
 	home := filepath.Join(dir, "home")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	oldHome := userHome
 	userHome = func() (string, error) { return home, nil }
 	t.Cleanup(func() { userHome = oldHome })
@@ -374,6 +375,13 @@ func TestWorkspaceLifecycle(t *testing.T) {
 		}
 		if st, err := os.Stat(want); err != nil || !st.IsDir() {
 			t.Fatalf("%s memory target missing: %v", name, err)
+		}
+	}
+	// Each worktree is trusted, so the agent does not stop at Claude Code's dialog.
+	cfg := readClaudeConfig(t, filepath.Join(home, ".claude.json"))
+	for _, name := range tv.Components {
+		if !trusted(cfg, realPath(filepath.Join(tv.Dir, name))) {
+			t.Fatalf("%s worktree not trusted: %v", name, cfg["projects"])
 		}
 	}
 	if data, err := os.ReadFile(filepath.Join(home, ".claude", "projects", transcript.Encode(filepath.Join(tv.Dir, "alpha")), "memory", "MEMORY.md")); err != nil || string(data) != "learned\n" {

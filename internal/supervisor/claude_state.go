@@ -8,12 +8,14 @@ package supervisor
 // ~/.claude/projects/<worktree>/memory points at the checkout's memory
 // directory (made when missing), and the checkout's .claude/settings.local.json
 // and CLAUDE.local.md, when they exist, are linked into the worktree.
-// Transcripts stay per thread; they are the thread's conversation. A link
+// Transcripts stay per thread; they are the thread's conversation. The
+// worktree is also marked trusted (claude_trust.go). A link
 // that is missing or points elsewhere is made again; a real file or
 // directory in the way is left alone.
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	pathpkg "path"
@@ -30,7 +32,9 @@ import (
 var localSettings = []string{".claude/settings.local.json", "CLAUDE.local.md"}
 
 // linkClaudeState gives a thread's worktree the checkout's memory and local
-// settings, on this machine or inside the workspace's container.
+// settings, on this machine or inside the workspace's container, and on this
+// machine marks it trusted so its agent does not stop at Claude Code's
+// trust dialog.
 func (s *Service) linkClaudeState(ctx context.Context, w *model.Workspace, checkout, worktree string) error {
 	if w.Kind == "managed" {
 		return linkClaudeStateIn(ctx, w.Container, checkout, worktree)
@@ -39,7 +43,11 @@ func (s *Service) linkClaudeState(ctx context.Context, w *model.Workspace, check
 	if err != nil {
 		return err
 	}
-	return linkClaudeState(home, checkout, worktree)
+	linkErr := linkClaudeState(home, checkout, worktree)
+	if err := trustClaudeFolder(claudeConfigPath(home), worktree); err != nil {
+		return errors.Join(linkErr, err)
+	}
+	return linkErr
 }
 
 // linkClaudeState makes the links on this machine. Both paths are resolved
