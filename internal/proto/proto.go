@@ -289,6 +289,10 @@ type LaunchParams struct {
 	Session   string            `json:"session,omitempty"` // with Resume: the session id to resume, when the caller knows it better than the window's record
 	Extra     []string          `json:"extra,omitempty"`   // appended to the profile's argv
 	Env       map[string]string `json:"env,omitempty"`
+	// Thread launches in that thread (id, workspace/name, or name): its
+	// workspace, its first worktree, and a name of its own unless one is
+	// given. An agent outside a thread is only for the box's main.
+	Thread string `json:"thread,omitempty"`
 }
 
 // Window operations: kill, rename, and move (swap with the window Delta

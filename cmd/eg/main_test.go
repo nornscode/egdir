@@ -718,6 +718,14 @@ func TestCommandsAgainstDaemon(t *testing.T) {
 	if !strings.Contains(got, "\nfix  ") || !strings.Contains(got, "\n  fix  ") {
 		t.Fatalf("ls with a thread:\n%s", got)
 	}
+	// A second agent comes into the thread by its name; one outside a thread is refused here.
+	got = out(func() error { return cmdLaunch(ctx, c, false, []string{"fix", "-p", "sleeper"}) })
+	if !strings.HasPrefix(got, "stack/fix-2 running in ") {
+		t.Fatalf("launch in a thread: %q", got)
+	}
+	if err := cmdLaunch(ctx, c, false, []string{"loose", "-w", "stack", "-p", "sleeper"}); err == nil || !strings.Contains(err.Error(), "starts in a thread") {
+		t.Fatalf("launch outside a thread off main: %v", err)
+	}
 
 	// stop keeps the folder and the record; ls says stopped.
 	got = out(func() error { return cmdWorkspace(ctx, cfg, c, []string{"stop", "stack"}) })

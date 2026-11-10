@@ -386,6 +386,12 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 		if perr != nil {
 			return nil, perr
 		}
+		if p.Thread != "" {
+			return s.launchInThread(ctx, p)
+		}
+		if perr := s.launchOutsideThread(p); perr != nil {
+			return nil, perr
+		}
 		return s.Launch(ctx, p)
 	case "workspace.new":
 		p, perr := decode[proto.WorkspaceNewParams](req.Params)

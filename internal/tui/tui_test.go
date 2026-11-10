@@ -472,7 +472,7 @@ func TestStoppedWorkspaceRowAndEnter(t *testing.T) {
 	}
 }
 
-// C opens the new-workspace prompt: a name, its folder, what goes in it.
+// C opens the new-workspace prompt: a name, then what goes in it.
 func TestNewWorkspacePrompt(t *testing.T) {
 	m, f := testModel(proto.State{})
 	press(m, "esc") // nothing listed: the prompt keeps the keys, so C is text
@@ -486,14 +486,22 @@ func TestNewWorkspacePrompt(t *testing.T) {
 	if m.mode != modePrompt || m.prompt != promptNew || !strings.Contains(m.input.Prompt, "this machine") {
 		t.Fatalf("mode %v prompt %q", m.mode, m.input.Prompt)
 	}
-	typeText(m, "demo /tmp/demo git@github.com:nornscode/norns.git /Users/u/projects/fulla")
+	typeText(m, "demo")
+	press(m, "enter")
+	if m.mode != modePrompt || m.prompt != promptNewRepos || !strings.Contains(m.input.Prompt, "repositories in demo") {
+		t.Fatalf("the second question: mode %v prompt %q", m.mode, m.input.Prompt)
+	}
+	if _, ok := f.last("workspace.new"); ok {
+		t.Fatal("a name alone made the workspace before its repositories were asked for")
+	}
+	typeText(m, "git@github.com:nornscode/norns.git /Users/u/projects/fulla")
 	press(m, "enter")
 	c, ok := f.last("workspace.new")
 	if !ok {
 		t.Fatalf("no workspace.new among %v", f.methods())
 	}
 	p := c.params.(proto.WorkspaceNewParams)
-	if p.Name != "demo" || p.Dir != "/tmp/demo" || len(p.Repos) != 2 || p.Repos[0] != "git@github.com:nornscode/norns.git" || p.Repos[1] != "/Users/u/projects/fulla" {
+	if p.Name != "demo" || p.Dir != "" || len(p.Repos) != 2 || p.Repos[0] != "git@github.com:nornscode/norns.git" || p.Repos[1] != "/Users/u/projects/fulla" {
 		t.Fatalf("params %+v", p)
 	}
 	// With rows, C is the key, through the old action's binding.
@@ -508,8 +516,9 @@ func TestNewWorkspacePrompt(t *testing.T) {
 	}
 	typeText(m2, "solo")
 	press(m2, "enter")
-	if c, ok := f2.last("workspace.new"); !ok || c.params.(proto.WorkspaceNewParams).Name != "solo" || c.params.(proto.WorkspaceNewParams).Dir != "" {
-		t.Fatalf("a name alone: %+v", c)
+	press(m2, "enter")
+	if c, ok := f2.last("workspace.new"); !ok || c.params.(proto.WorkspaceNewParams).Name != "solo" || len(c.params.(proto.WorkspaceNewParams).Repos) != 0 {
+		t.Fatalf("a name and no repositories: %+v", c)
 	}
 }
 
@@ -1806,5 +1815,145 @@ func TestHelpAndPaletteAreContextual(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("typing %q in the palette does not find it", off)
+	}
+}
+
+// makingState is a host workspace with a thread that has only its shell.
+func makingState() proto.State {
+	st := mixedState()
+	st.Workspaces = append(st.Workspaces, model.Workspace{ID: "host:norns", Name: "norns", Kind: "host", Location: "/home/u/work/norns", Running: true})
+	st.Threads = append(st.Threads, proto.ThreadView{Thread: model.Thread{ID: "th2", WorkspaceID: "host:norns", Name: "tidy", Branch: "tidy", Dir: "/home/u/work/norns/threads/tidy", Components: []string{"api"}},
+		Workspace: "norns", Activity: model.ActivityUnknown, Agents: 1})
+	st.Agents = append(st.Agents, proto.AgentView{Agent: model.Agent{ID: "a5", WorkspaceID: "host:norns", ThreadID: "th2", Name: "tidy-sh", Lifecycle: model.LifecycleShell, Command: "zsh"}, Workspace: "norns"})
+	return st
+}
+
+func selectRow(t *testing.T, m *Model, key string) {
+	t.Helper()
+	for i, r := range m.rows {
+		if rowKey(r) == key {
+			m.cursor = i
+			m.afterMove()
+			return
+		}
+	}
+	t.Fatalf("no row %s in %v", key, rowKeys(m))
+}
+
+func rowKeys(m *Model) []string {
+	var out []string
+	for _, r := range m.rows {
+		out = append(out, rowKey(r))
+	}
+	return out
+}
+
+// t makes a thread from a name; A makes an agent in it, from a list of
+// profiles when there are several; a line on a thread with no agent
+// launches one with it.
+func TestMakingThingsInOrder(t *testing.T) {
+	m, f := testModel(makingState())
+	press(m, "esc")
+	selectRow(t, m, "ws:box/host:norns")
+	press(m, "t")
+	if m.mode != modePrompt || m.prompt != promptThreadName || !strings.Contains(m.input.Prompt, "new thread in norns") {
+		t.Fatalf("t: mode %v prompt %q", m.mode, m.input.Prompt)
+	}
+	typeText(m, "fix-api")
+	press(m, "enter")
+	c, ok := f.last("thread.new")
+	if p, _ := c.params.(proto.ThreadNewParams); !ok || p.Workspace != "host:norns" || p.Name != "fix-api" || p.Message != "" || p.Profile != "" {
+		t.Fatalf("t's thread: %+v (%v)", c, f.methods())
+	}
+
+	// On main the thread asks which checkout first.
+	selectRow(t, m, "ws:box/main")
+	press(m, "t")
+	typeText(m, "chore")
+	press(m, "enter")
+	if m.prompt != promptThreadProject {
+		t.Fatalf("t on main asks for the project: %v", m.prompt)
+	}
+	m.input.SetValue("egdir")
+	press(m, "enter")
+	c, _ = f.last("thread.new")
+	if p := c.params.(proto.ThreadNewParams); p.Workspace != "main" || p.Name != "chore" || len(p.Projects) != 1 || p.Projects[0] != "egdir" || p.Message != "" {
+		t.Fatalf("t on main: %+v", p)
+	}
+
+	// The thread with only its shell: the prompt says a line makes an agent, and it does.
+	selectRow(t, m, "thread:box/th2")
+	if !strings.Contains(m.viewPrompt(), "new agent in tidy") {
+		t.Fatalf("prompt: %q", m.viewPrompt())
+	}
+	press(m, "enter")
+	if m.focus != focusPrompt {
+		t.Fatal("enter on a thread with a shell and no agent goes to the prompt")
+	}
+	typeText(m, "tidy the store")
+	press(m, "enter")
+	c, _ = f.last("agent.launch")
+	if p := c.params.(proto.LaunchParams); p.Thread != "th2" || p.Profile != "" || len(p.Extra) != 1 || p.Extra[0] != "tidy the store" {
+		t.Fatalf("a line on a thread with no agent: %+v", p)
+	}
+
+	// A with claude and codex configured asks which, in a list.
+	press(m, "esc")
+	press(m, "esc")
+	n := len(f.calls)
+	press(m, "A")
+	if m.mode != modePalette || len(m.palette) != 2 || m.palette[0].ID != "claude" || m.palette[1].ID != "codex" || len(f.calls) != n {
+		t.Fatalf("A: mode %v %+v", m.mode, m.palette)
+	}
+	typeText(m, "codex")
+	press(m, "enter")
+	c, _ = f.last("agent.launch")
+	if p := c.params.(proto.LaunchParams); p.Thread != "th2" || p.Profile != "codex" || len(p.Extra) != 0 || m.choices != nil {
+		t.Fatalf("A, codex: %+v", p)
+	}
+	// With one agent profile there is nothing to ask.
+	delete(m.cfg.Profiles, "codex")
+	press(m, "A")
+	if m.mode != modeNav {
+		t.Fatalf("one profile should not ask: %v", m.mode)
+	}
+	if c, _ = f.last("agent.launch"); c.params.(proto.LaunchParams).Profile != "" {
+		t.Fatalf("one profile: %+v", c.params)
+	}
+	// A off a thread says why.
+	selectRow(t, m, "ws:box/host:norns")
+	if ok, why := actionNamed(m, "thread.launch").Enabled(m); ok || why != "no thread selected" {
+		t.Fatalf("A on a workspace: %v %q", ok, why)
+	}
+}
+
+func actionNamed(m *Model, id string) Action {
+	for _, a := range m.actions() {
+		if a.ID == id {
+			return a
+		}
+	}
+	panic("no action " + id)
+}
+
+// t on a service row is the tunnel, on a workspace the thread: one key,
+// one thing per row.
+func TestTIsTheThreadOnAWorkspaceAndTheTunnelOnAService(t *testing.T) {
+	m, _, opened := serviceModel(t)
+	selectItem(t, m, func(it *item) bool { return it.kind == "service" && it.thread == "" })
+	press(m, "t")
+	if opened[4000] == nil || m.mode == modePrompt {
+		t.Fatalf("t on a service: opened %v mode %v", opened, m.mode)
+	}
+	for i, r := range m.rows {
+		if r.wsID != "" {
+			m.cursor = i
+			m.afterMove()
+			break
+		}
+	}
+	press(m, "t")
+	if m.mode != modePrompt || m.prompt != promptThreadName {
+		t.Fatalf("t on a workspace: mode %v prompt %v", m.mode, m.prompt)
 	}
 }

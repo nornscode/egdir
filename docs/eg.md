@@ -132,7 +132,11 @@ the prompt, together with what is selected, decides what happens:
   linked into a new folder of its name instead: a workspace is never
   itself a repository. The workspace's row appears with its session open;
 - text with an agent selected, or a thread, goes to that agent
-  (`agent.send`, the same as `eg send`);
+  (`agent.send`, the same as `eg send`); a thread with several agents
+  sends to its own-named one, else its first. On a thread with no agent
+  the line is a new agent's brief (`agent.launch` with the thread, the
+  same as `eg launch THREAD -- TEXT`), and the prompt says `new agent in
+  NAME >`;
 - text with a workspace selected, or one of its windows outside a thread,
   or with nothing selected and only one workspace, starts a thread there
   (`thread.new`, named from its first three words: "Fix the login,
@@ -152,9 +156,8 @@ name and rolled-up state and nothing else. A stopped workspace (its
 session gone, its record kept) is one dim folded row; unfolding it shows
 its threads dim with no state. Enter on the row starts it
 (`workspace.start`); Enter on one of its threads starts the workspace and
-resumes that thread's agent in one step (`thread.resume`). `C` opens the
-new-workspace prompt (a name, its folder, then the URLs or checkouts to put
-in it); `D` on a workspace's row stops it after a `y`; `workspace.rm`,
+resumes that thread's agents in one step (`thread.resume`). `D` on a
+workspace's row stops it after a `y`; `workspace.rm`,
 which also drops the record, is in the palette and the CLI only. Nothing
 eg does deletes a folder. Closed threads are not shown.
 
@@ -292,8 +295,9 @@ closes them: `c` (or `s`) opens a shell named `shell`, asking nothing, in
 the selected thread's worktree or else the selected workspace's folder
 (`shell2` when the name is taken), `e` renames, `[` and `]` swap the
 window with its neighbour, and `D` closes it after a `y`. Agents come only
-from threads, by typing at the prompt; `eg launch` stays in the CLI for
-the box's `main`. The list follows tmux's window order, so a moved window's row
+from threads: `A` on one, or a line typed at it (Making things, in
+order, below); `eg launch NAME -w main` is the one way to open an agent
+outside a thread, on the box's `main`. The list follows tmux's window order, so a moved window's row
 moves with it. The CLI has the same verbs: `eg launch`, `eg rename`, `eg
 move` and `eg kill`.
 
@@ -330,11 +334,12 @@ by name with its keys, and an action that does not apply says why.
 | `[` `]`        | move the window up or down in its session                 |
 | `D`            | close the window, after a y; a gone window's record is forgotten; on a thread, close the thread; on a workspace's row, stop it (its folder and threads stay) |
 | `x`            | interrupt: send the profile's interrupt key to that pane; on a thread's row, close the thread after a y that names it |
-| `A`            | show only threads and agents that need you                |
 | `/`            | filter by workspace, thread, agent, state, directory      |
 | `a`            | acknowledge: clear its attention until it reports again   |
-| `t`            | on a service or listener row on a box, tunnel its port here; again closes it |
-| `R` `C`        | resume, new workspace: `name [folder] [url\|checkout ...]`; `workspace.start`, `workspace.stop`, `workspace.rm`, `workspace.up`, `workspace.down`, `workspace.snapshot`, `thread.resume`, `thread.serve`, and `thread.pr` have no key and live in the palette |
+| `C`            | new workspace: its name, then its repositories (git URLs or checkouts) |
+| `t`            | on a workspace, a new thread from a name: worktrees and its shell, no agent; on a service or listener row on a box, tunnel its port here, and again closes it |
+| `A`            | on a thread, a new agent in it, from a list of profiles when several are configured |
+| `R`            | resume; `workspace.start`, `workspace.stop`, `workspace.rm`, `workspace.up`, `workspace.down`, `workspace.snapshot`, `thread.resume`, `thread.serve`, `thread.pr`, and `view.attention` (only what needs you) have no key and live in the palette |
 | `ctrl+r`       | refresh from tmux now                                     |
 | `q`            | quit; agents keep running                                 |
 
@@ -416,6 +421,29 @@ Enter on it (`thread.start`, or `eg thread start THREAD`) opens it as
 `thread new` would, with the repositories and profile it recorded. So
 five can be written in the morning and started at the pace you can
 review them. Closing a planned thread drops it.
+
+### Making things, in order
+
+The three nouns are made in three steps, each asking only what it needs.
+`C` makes a workspace in two questions: its name, then its repositories,
+git URLs to clone and paths of checkouts to link in, space separated
+(Enter alone leaves it empty); its folder is `<[paths] work>/<name>`, and
+`eg workspace new --dir` picks another. A bare path or URL at the prompt
+is still the shortcut. `t` on a workspace makes a thread from a name
+alone: the branch, a worktree of every repository (on `main` it asks
+which), and one shell window, `<thread>-sh`, in the first worktree, with
+no agent; `eg thread new NAME` does the same, and with `-m TEXT` (or
+`--profile`) opens the agent with that brief instead. `t` on a service
+row is still its tunnel: the key is for the row it is pressed on. `A` on
+a thread launches an agent in its first worktree, from a list of the
+profiles that run one when more than one is configured, else the
+default; `eg launch THREAD [-p PROFILE] [-- TEXT]` is the same. The
+first agent is named after the thread, the next `<thread>-2`, and so on.
+A thread with several agents lists each under it, its state is the worst
+of them, `thread.resume` brings back every agent that had a session (or,
+with none, its shell), and close ends them all. Off `main`,
+`agent.launch` refuses an agent outside a thread and says how to open
+one; a shell opens anywhere.
 
 ## How the handoff works
 

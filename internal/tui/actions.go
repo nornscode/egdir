@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/nornscode/egdir/internal/config"
 	"github.com/nornscode/egdir/internal/model"
 	"github.com/nornscode/egdir/internal/proto"
 )
@@ -274,7 +275,26 @@ func (m *Model) actions() []Action {
 			a := m.selected()
 			return m.call(m.env(), "agent.launch", map[string]any{"workspace": a.WorkspaceID, "name": a.Name, "resume": true, "profile": a.Profile}, nil, a.Name+" resumed")
 		}},
-		{"workspace.new", "New workspace: a name, its folder or a git URL, repositories to put in it", always, func(m *Model) tea.Cmd { return m.openPrompt(promptNew) }},
+		{"workspace.new", "New workspace: a name, then its repositories, git URLs or checkouts", always, func(m *Model) tea.Cmd { return m.openPrompt(promptNew) }},
+		{"thread.new", "New thread in this workspace from a name: its branch, a worktree of every repository, and a shell; no agent", needsWorkspace, func(m *Model) tea.Cmd {
+			return m.openPrompt(promptThreadName)
+		}},
+		{"thread.launch", "New agent in this thread, in its first worktree; picks the profile from a list when several are configured", func(m *Model) (bool, string) {
+			th := m.selectedThread()
+			switch {
+			case th == nil:
+				return false, "no thread selected"
+			case th.Planned:
+				return false, th.Name + " is planned; enter starts it"
+			}
+			if ws := m.selectedWorkspace(); ws != nil && stopped(*ws) {
+				return false, ws.Name + " is stopped"
+			}
+			if len(m.agentProfiles()) == 0 {
+				return false, "no profile runs an agent"
+			}
+			return true, ""
+		}, (*Model).launchAgent},
 		{"workspace.start", "Start the workspace: open its session at its folder again", func(m *Model) (bool, string) {
 			ws := m.selectedWorkspace()
 			if ws == nil {
@@ -377,19 +397,38 @@ func (m *Model) keysFor(id string) string {
 }
 
 // bindings inverts the keymap: key -> action id.
-func bindings(keys map[string][]string) map[string]string {
-	out := map[string]string{}
+// A key shared by actions for different rows (config.SharedKeys) lists
+// them in that order; the first that is for the selected row runs.
+func bindings(keys map[string][]string) map[string][]string {
+	out := map[string][]string{}
 	for action, ks := range keys {
 		for _, k := range ks {
-			out[k] = action
+			out[k] = append(out[k], action)
 		}
+	}
+	rank := map[string]int{}
+	for _, set := range config.SharedKeys {
+		for i, id := range set {
+			rank[id] = i
+		}
+	}
+	for _, ids := range out {
+		sort.Slice(ids, func(i, j int) bool {
+			if rank[ids[i]] != rank[ids[j]] {
+				return rank[ids[i]] < rank[ids[j]]
+			}
+			return ids[i] < ids[j]
+		})
 	}
 	return out
 }
 
-// paletteItems ranks actions for the palette query.
+// paletteItems ranks actions, or the choices on offer, for the palette query.
 func (m *Model) paletteItems(query string) []Action {
 	all := m.actions()
+	if m.choices != nil {
+		all = m.choices
+	}
 	if query == "" {
 		// Opened blank, the palette is what applies now; typing finds the rest.
 		var now []Action

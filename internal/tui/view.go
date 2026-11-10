@@ -157,6 +157,8 @@ func (m *Model) viewPrompt() string {
 		p = th.Name + " > "
 		if ws := m.selectedWorkspace(); ws != nil && stopped(*ws) {
 			p = th.Name + " (stopped) > "
+		} else if m.target() == nil && !th.Planned {
+			p = "new agent in " + th.Name + " > "
 		}
 	case m.selected() != nil:
 		p = m.selected().Name + " > "
@@ -578,7 +580,7 @@ func (m *Model) viewHelp(h int) string {
 	b.WriteString("\n" + bold.Render(" the prompt") + "\n")
 	b.WriteString(" " + m.keysFor("prompt.focus") + " focuses it. What Enter does depends on the line and the selection:\n")
 	b.WriteString("   a folder (/… or ~/…) or a git URL (git@…, https://…, or ending in .git) makes a workspace named after it, on the selected row's host, else this machine\n")
-	b.WriteString("   text with an agent or a thread selected goes to that agent; with a workspace or one of its windows selected it starts a thread there, named from its first three words\n")
+	b.WriteString("   text with an agent or a thread selected goes to that agent, or on a thread with no agent launches one with it; with a workspace or one of its windows selected it starts a thread there, named from its first three words\n")
 	b.WriteString("   a line starting with : runs a command, the same ones the palette lists\n")
 	b.WriteString(" esc clears the line, then returns to the list; up and down pick another target without leaving the line, and up past the first row selects nothing\n")
 	b.WriteString("\n" + bold.Render(" the desk") + "\n")
