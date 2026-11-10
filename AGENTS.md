@@ -50,7 +50,8 @@ workspaces, threads, and windows with their reported state, grouped with a
 heading only where a level has more than one member, `eg attention` the ones
 that need a person, `eg focus AGENT` hands the client to a pane, `eg launch`,
 `eg resume`, `eg interrupt`, `eg send`, `eg peek`, `eg event`, `eg log AGENT`
-(its conversation, from the transcript). `eg workspace new NAME [--dir DIR]
+(its conversation, from the transcript, a subagent's lines folded under its
+call; `-a` prints them). `eg workspace new NAME [--dir DIR]
 [URL|PATH...]` makes a workspace: a folder with each URL cloned and each path
 linked in, and a tmux session of its name with one shell (`eg new` is the
 same); `eg workspace adopt NAME REPO...` makes one from checkouts already
@@ -68,9 +69,13 @@ diff that moved since it was last reviewed is in review: `eg attention`
 lists it apart, `eg thread diff THREAD` prints the diff, and `eg thread
 comment THREAD [FILE:LINE] TEXT` and `eg thread hold THREAD [NOTE]` answer
 it. `eg` alone is the TUI; `prefix g`
-returns from an agent to it. Inside tmux the TUI's window is a desk: `n`
-pulls the next agent that needs a person onto it as a real pane beside
-`eg`, `p` and `P` pull and release by hand, and `eg desk pull|release AGENT`
+returns from an agent to it, with no supervisor needed. The TUI is the
+list, the prompt, and the footer; there is no conversation panel. Inside
+tmux its window is a desk: Enter on an agent or shell pulls its real pane
+beside `eg` with the keys (a box's, from a laptop, as a pane running the
+ssh attach), `n` pulls the next agent that needs a person, `p` and `P`
+pull and release by hand, `c` opens a shell named `shell` in the selected
+thread or workspace, and `eg desk pull|release AGENT`
 and `eg desk clear` do the same from a shell; `r` pulls the next thread in
 review with its diff in a pane beside it, and `eg desk diff THREAD` opens
 one. A pulled pane keeps its id and

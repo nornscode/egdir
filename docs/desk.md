@@ -1,7 +1,7 @@
 # The desk: the plan
 
 Status: in progress, 2026-11-10. Slices A, B, and C are on main; G is
-open as thread `desk-G` on the box. The
+done on branch `desk-G`. The
 reasoning is in [direction.md](direction.md) and in
 [landscape.md](landscape.md): "Do not build or compete with a
 multiplexer." This page is the implementation plan and the brief for
