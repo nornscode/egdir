@@ -280,12 +280,11 @@ func TestTextWithNoWorkspaceIsAnError(t *testing.T) {
 	if len(f.calls) != 0 {
 		t.Fatalf("nothing should be called: %v", f.methods())
 	}
-	if !strings.HasPrefix(m.flash, "error") || !strings.Contains(m.flash, "folder or git URL makes a workspace") {
-		t.Fatalf("flash %q", m.flash)
+	if m.flash != "" || !strings.Contains(m.errText, "folder or git URL makes a workspace") {
+		t.Fatalf("flash %q, error %q", m.flash, m.errText)
 	}
-	lines := view(m)
-	if !strings.Contains(lines[len(lines)-2], "folder or git URL") {
-		t.Fatalf("the footer carries the error: %q", lines[len(lines)-2])
+	if lines := view(m); !strings.Contains(lines[len(lines)-3], "folder or git URL") {
+		t.Fatalf("the error sits above the footer: %q", lines)
 	}
 }
 
@@ -421,8 +420,8 @@ func TestStoppedWorkspaceRowAndEnter(t *testing.T) {
 	press(m, "i")
 	typeText(m, "hello")
 	press(m, "enter")
-	if _, ok := f.last("thread.new"); ok || !strings.Contains(m.flash, "stopped") {
-		t.Fatalf("no thread in a stopped workspace: %q", m.flash)
+	if _, ok := f.last("thread.new"); ok || !strings.Contains(m.errText, "stopped") {
+		t.Fatalf("no thread in a stopped workspace: %q", m.errText)
 	}
 	press(m, "esc")
 	press(m, "z")
@@ -988,8 +987,8 @@ func TestUnavailableActionExplains(t *testing.T) {
 	m.rebuild()
 	m.selectID("a3")
 	press(m, "x") // interrupt an exited agent
-	if m.flash == "" || !strings.Contains(m.flash, "exited") {
-		t.Fatalf("flash %q", m.flash)
+	if !strings.Contains(m.errText, "exited") {
+		t.Fatalf("error %q", m.errText)
 	}
 }
 
@@ -1361,8 +1360,8 @@ func TestTOpensATunnelShowsItsPortAndClosesIt(t *testing.T) {
 	opened[4001].err = errors.New("tunnel to me@box:4001: Connection reset")
 	close(opened[4001].done)
 	m.Update(tickMsg(time.Now()))
-	if len(m.tunnels) != 1 || !strings.Contains(m.flash, "Connection reset") {
-		t.Fatalf("a dead tunnel should go: %v %q", m.tunnels, m.flash)
+	if len(m.tunnels) != 1 || !strings.Contains(m.errText, "Connection reset") {
+		t.Fatalf("a dead tunnel should go: %v %q", m.tunnels, m.errText)
 	}
 	// Quitting closes the rest.
 	m.quit()
@@ -1376,8 +1375,8 @@ func TestTOnThisMachineSaysThePortIsHere(t *testing.T) {
 	m.envs[0].Box = nil
 	selectItem(t, m, func(it *item) bool { return it.kind == "service" && it.thread == "" })
 	press(m, "t")
-	if len(opened) != 0 || !strings.Contains(m.flash, "on this machine already: localhost:4000") {
-		t.Fatalf("flash %q, opened %v", m.flash, opened)
+	if len(opened) != 0 || !strings.Contains(m.errText, "on this machine already: localhost:4000") {
+		t.Fatalf("error %q, opened %v", m.errText, opened)
 	}
 }
 
@@ -1987,8 +1986,8 @@ func TestSOpensTheThreadsShellOnTheDesk(t *testing.T) {
 	m.selectID("a3")
 	f.calls = nil
 	press(m, "s")
-	if len(f.calls) != 0 || !strings.Contains(m.flash, "no thread selected") {
-		t.Fatalf("s off a thread: %v %q", f.methods(), m.flash)
+	if len(f.calls) != 0 || !strings.Contains(m.errText, "no thread selected") {
+		t.Fatalf("s off a thread: %v %q", f.methods(), m.errText)
 	}
 	if m.keysFor("shell.new") != "c" || m.keysFor("thread.shell") != "s" {
 		t.Fatalf("keys: shell.new %q thread.shell %q", m.keysFor("shell.new"), m.keysFor("thread.shell"))

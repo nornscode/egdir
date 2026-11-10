@@ -39,10 +39,10 @@ var (
 )
 
 // Geometry. The prompt and the footer are the two lines that are always
-// there: the footer names ? and q and carries a fresh flash, and nothing
-// else; every other key is learned from ?. The header is what needs you,
-// and is not there when nothing does; an ask card sits above the prompt
-// while the selected agent has one open.
+// there: the footer names ? and q and carries a fresh flash. The header is
+// what needs you, and is not there when nothing does; an ask card sits above
+// the prompt while the selected agent has one open, and under it the error
+// block, until the next key.
 
 func (m *Model) flashing() bool { return m.flash != "" && time.Since(m.flashAt) < 6*time.Second }
 
@@ -59,7 +59,7 @@ func (m *Model) bodyTop() int {
 
 // bodyHeight is what the list and panel get once the lines that exist are taken.
 func (m *Model) bodyHeight() int {
-	h := m.height - 1 - m.bodyTop() - len(m.askLines(m.width))
+	h := m.height - 1 - m.bodyTop() - len(m.askLines(m.width)) - len(m.errLines(m.width))
 	if m.showFooter() {
 		h -= 2 // the footer and a blank line above it
 	}
@@ -93,6 +93,7 @@ func (m *Model) View() tea.View {
 		parts = append(parts, "")
 	}
 	parts = append(parts, m.askLines(m.width)...)
+	parts = append(parts, m.errLines(m.width)...)
 	if m.showFooter() {
 		parts = append(parts, m.viewFooter())
 	}
@@ -566,7 +567,11 @@ func (m *Model) viewPalette(h int) string {
 }
 
 func (m *Model) viewHelp(h int) string {
-	lines := m.helpLines(m.width)
+	paged := m.paged
+	if paged == nil {
+		paged = m.helpLines
+	}
+	lines := paged(m.width)
 	for len(lines) < h {
 		lines = append(lines, "")
 	}
@@ -607,6 +612,7 @@ func (m *Model) helpLines(width int) []string {
 	b.WriteString("   a folder (/… or ~/…) or a git URL (git@…, https://…, or ending in .git) makes a workspace named after it, on the selected row's host, else this machine\n")
 	b.WriteString("   text with an agent or a thread selected goes to that agent, or on a thread with no agent launches one with it; with a workspace or one of its windows selected it starts a thread there, named from its first three words\n")
 	b.WriteString("   a line starting with : runs a command, the same ones the palette lists\n")
+	b.WriteString(" an error stays above the prompt until the next key; :messages lists the last twenty errors and flashes\n")
 	b.WriteString(" esc clears the line, then returns to the list; up and down pick another target without leaving the line, and up past the first row selects nothing\n")
 	b.WriteString("\n" + bold.Render(" the desk") + "\n")
 	b.WriteString(" " + m.keysFor("agent.enter") + " on an agent or shell pulls its real pane beside eg, in place of what was there, and puts the keys in it; " + m.keysFor("desk.pull") + " adds a pane beside the others and " + m.keysFor("desk.release") + " gives one back to its window\n")
@@ -655,11 +661,7 @@ func (m *Model) viewFooter() string {
 		return keys
 	}
 	room := m.width - ansi.StringWidth(keys) - 3
-	flash := ansi.Truncate(m.flash, max(0, room), "…")
-	if strings.HasPrefix(m.flash, "error") {
-		flash = errSt.Render(flash)
-	}
-	return keys + "   " + flash
+	return keys + "   " + ansi.Truncate(m.flash, max(0, room), "…")
 }
 
 // viewPending is the footer while a key waits for its second: the prefix,
@@ -676,11 +678,7 @@ func (m *Model) viewPending() string {
 			if !ok {
 				continue
 			}
-			title := titles[id]
-			if i := strings.IndexAny(title, ":;("); i > 0 {
-				title = strings.TrimSpace(title[:i])
-			}
-			next = append(next, bold.Render(rest)+dim.Render(" "+strings.ToLower(title)))
+			next = append(next, bold.Render(rest)+dim.Render(" "+strings.ToLower(shortTitle(titles[id]))))
 		}
 	}
 	sort.Strings(next)

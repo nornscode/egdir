@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -98,7 +97,7 @@ func (m *Model) toggleColumn() tea.Cmd {
 		if m.column {
 			state = "a column"
 		}
-		m.flash, m.flashAt = "eg is "+state+" once a pane is beside it", time.Now()
+		m.setFlash("eg is " + state + " once a pane is beside it")
 		return nil
 	}
 	return m.applyColumn()

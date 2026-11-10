@@ -7,7 +7,6 @@ package tui
 import (
 	"context"
 	"fmt"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -119,7 +118,7 @@ func (m *Model) toggleTunnel() tea.Cmd {
 	}
 	m.tunnels[key] = &tunnelState{}
 	forward, box := m.forward, e.Box
-	m.flash, m.flashAt = label+": opening a tunnel to "+box.Host, time.Now()
+	m.setFlash(label + ": opening a tunnel to " + box.Host)
 	return func() tea.Msg {
 		t, err := forward(box, port)
 		return tunnelMsg{key: key, label: label, t: t, err: err}
@@ -138,7 +137,7 @@ func (m *Model) tunnelOpened(msg tunnelMsg) tea.Cmd {
 		return nil
 	}
 	ts.open = msg.t
-	m.flash, m.flashAt = fmt.Sprintf("%s on localhost:%d (%s closes it)", msg.label, msg.t.local, m.cfg.KeyFor("service.tunnel")), time.Now()
+	m.setFlash(fmt.Sprintf("%s on localhost:%d (%s closes it)", msg.label, msg.t.local, m.cfg.KeyFor("service.tunnel")))
 	return nil
 }
 
@@ -158,7 +157,7 @@ func (m *Model) reapTunnels() {
 		if err == nil {
 			err = fmt.Errorf("tunnel on localhost:%d ended", ts.open.local)
 		}
-		m.flash, m.flashAt = "error: "+err.Error(), time.Now()
+		m.fail(err.Error())
 	}
 }
 

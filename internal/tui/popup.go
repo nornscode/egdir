@@ -22,14 +22,17 @@ func popupWidth(window int) int { return max(40, min(window-8, 120)) }
 
 // openHelp shows help: in a popup over the window inside tmux, else in
 // eg's own pane, which is also where it falls back when the popup fails.
-func (m *Model) openHelp() tea.Cmd {
+func (m *Model) openHelp() tea.Cmd { return m.openPager(m.helpLines) }
+
+// openPager shows lines laid out for a width the way help is shown.
+func (m *Model) openPager(lines func(width int) []string) tea.Cmd {
+	m.paged = lines
 	d := m.deskEnv()
 	if d == nil || d.client.Pane == "" || m.popup == nil {
 		m.mode = modeHelp
 		return nil
 	}
 	client, popup := d.client, m.popup
-	lines := func(width int) []string { return m.helpLines(width) }
 	window := m.windowWidth
 	if window == nil {
 		window = func(proto.ClientInfo) int { return m.width }
@@ -75,7 +78,7 @@ func popupTmux(socket string) func(client proto.ClientInfo, lines []string) erro
 		_, _ = f.WriteString(strings.Join(lines, "\n") + "\n")
 		f.Close()
 		w, h := popupWidth(ww), max(10, min(wh-4, len(lines)+2))
-		args := []string{"display-popup", "-E", "-w", strconv.Itoa(w), "-h", strconv.Itoa(h), "-T", " eg keys "}
+		args := []string{"display-popup", "-E", "-w", strconv.Itoa(w), "-h", strconv.Itoa(h), "-T", " eg "}
 		if client.TTY != "" {
 			args = append(args, "-c", client.TTY)
 		}

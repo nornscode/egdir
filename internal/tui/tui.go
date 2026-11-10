@@ -146,6 +146,9 @@ type Model struct {
 	filter        string
 	flash         string
 	flashAt       time.Time
+	errText       string                   // the error above the prompt, until the next key
+	messages      []message                // the last errors and flashes, oldest first
+	paged         func(width int) []string // what the pane shows in modeHelp when no popup can
 	mode          mode
 	focus         focus
 	pendingKey    string
@@ -696,6 +699,9 @@ func (m *Model) submitLine() tea.Cmd {
 		rest = strings.TrimSpace(rest)
 		// Review's two commands take the rest of the line.
 		// :later plans a thread from the rest of the line.
+		if rest == "messages" {
+			return m.showMessages()
+		}
 		if verb, arg, _ := strings.Cut(rest, " "); verb == "later" {
 			if strings.TrimSpace(arg) == "" {
 				return func() tea.Msg { return errMsg{fmt.Errorf(":later needs the thread's prompt")} }
@@ -918,7 +924,7 @@ func (m *Model) threadPR() tea.Cmd {
 	if c == nil {
 		return func() tea.Msg { return errMsg{fmt.Errorf("%s is unreachable", m.env().Name)} }
 	}
-	m.flash, m.flashAt = th.Name+": pushing and opening pull requests", time.Now()
+	m.setFlash(th.Name + ": pushing and opening pull requests")
 	name, id := th.Name, th.ID
 	return func() tea.Msg {
 		var v proto.ThreadView
@@ -944,7 +950,7 @@ func (m *Model) serveThread() tea.Cmd {
 	if c == nil {
 		return func() tea.Msg { return errMsg{fmt.Errorf("%s is unreachable", m.env().Name)} }
 	}
-	m.flash, m.flashAt = th.Name+": starting its own services", time.Now()
+	m.setFlash(th.Name + ": starting its own services")
 	name, id := th.Name, th.ID
 	return func() tea.Msg {
 		var w model.Workspace
@@ -1648,7 +1654,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		e := m.envs[msg.env]
 		e.Err = "connection lost; reconnecting"
 		m.rebuild()
-		m.flash, m.flashAt = e.Name+": connection lost; reconnecting", time.Now()
+		m.setFlash(e.Name + ": connection lost; reconnecting")
 		if e.Redial == nil {
 			return m, nil
 		}
@@ -1686,7 +1692,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			word = "connected"
 		}
 		e.Client, e.Err = msg.c, ""
-		m.flash, m.flashAt = e.Name+": "+word, time.Now()
+		m.setFlash(e.Name + ": " + word)
 		return m, tea.Batch(m.reloadEnv(e, false), m.listenEnv(e))
 	case tea.MouseClickMsg:
 		return m.click(msg.Mouse())
@@ -1697,7 +1703,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case flashMsg:
-		m.flash, m.flashAt = string(msg), time.Now()
+		m.setFlash(string(msg))
 		return m, nil
 	case helpFallback:
 		m.mode = modeHelp
@@ -1707,7 +1713,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tunnelMsg:
 		return m, m.tunnelOpened(msg)
 	case errMsg:
-		m.flash, m.flashAt = "error: "+msg.err.Error(), time.Now()
+		m.fail(msg.err.Error())
 		return m, nil
 	case tickMsg:
 		m.reapTunnels()
@@ -1723,7 +1729,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.r.Session != "" {
 			m.remoteDesk[key] = msg.r
 		}
-		m.flash, m.flashAt = msg.flash, time.Now()
+		m.setFlash(msg.flash)
 		return m, nil
 	case deskListMsg:
 		return m, m.adoptRemoteDesk(msg.Remote)
@@ -1759,6 +1765,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyPressMsg:
+		m.errText = "" // held until a key, which still does what it does
 		return m.key(msg)
 	}
 	return m, nil
@@ -1830,11 +1837,7 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			if m.paletteIdx < len(m.palette) {
 				a := m.palette[m.paletteIdx]
 				m.mode, m.choices = modeNav, nil
-				if ok, why := a.Enabled(m); !ok {
-					m.flash, m.flashAt = a.Title+": "+why, time.Now()
-					return m, nil
-				}
-				return m, a.Run(m)
+				return m, m.runAction(a)
 			}
 			return m, nil
 		}
@@ -1887,24 +1890,33 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	// A shared key is the first of its actions that is for this row.
-	id := ids[len(ids)-1]
-	for _, cand := range ids {
-		if rows := actionRows[cand]; rows == nil || rows(m) {
-			id = cand
-			break
-		}
-	}
+	id := m.keyAction(ids)
 	for _, a := range m.actions() {
 		if a.ID == id {
-			if ok, why := a.Enabled(m); !ok {
-				m.flash, m.flashAt = a.Title+": "+why, time.Now()
-				return m, nil
-			}
-			return m, a.Run(m)
+			return m, m.runAction(a)
 		}
 	}
 	return m, nil
+}
+
+// keyAction is the action a key's bindings mean on the selected row: a
+// shared key is the first of its actions that is for this row.
+func (m *Model) keyAction(ids []string) string {
+	for _, cand := range ids {
+		if rows := actionRows[cand]; rows == nil || rows(m) {
+			return cand
+		}
+	}
+	return ids[len(ids)-1]
+}
+
+// runAction runs an action, or says in the error block why it does not apply.
+func (m *Model) runAction(a Action) tea.Cmd {
+	if ok, why := a.Enabled(m); !ok {
+		m.fail(shortTitle(a.Title) + ": " + why)
+		return nil
+	}
+	return a.Run(m)
 }
 
 // actionRows says which rows an action that shares its key is for; an
@@ -2842,7 +2854,7 @@ func (m *Model) review() tea.Cmd {
 		return nil
 	}
 	if ok, why := m.diffable(th); !ok {
-		m.flash, m.flashAt = th.Name+" is in review; "+why, time.Now()
+		m.setFlash(th.Name + " is in review; " + why)
 		return nil
 	}
 	var steps []tea.Cmd
