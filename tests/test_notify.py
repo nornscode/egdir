@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -36,6 +37,29 @@ class NotifyTests(unittest.TestCase):
         self.assertEqual(body["event"], "Stop")
         self.assertEqual(body["session_id"], "s1")
         self.assertEqual(self.hook(hook_event_name="SessionEnd")["state"], "done")
+
+    def test_a_heartbeat_touches_only_its_own_file(self):
+        events = Path(self.temp.name) / ".local/state/egdir/events"
+        self.hook(hook_event_name="UserPromptSubmit")
+        before = (events / "norns.json").read_text()
+        # Neither Fulla's URL nor the supervisor's socket hears of it; the listeners stay unconnected.
+        http = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(http.close)
+        self.env["EGDIR_NOTIFY_URL"] = f"http://127.0.0.1:{http.getsockname()[1]}/hook"
+        unix = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(unix.close)
+        unix.bind(str(events.parent / "eg.sock"))
+        unix.listen()
+        self.assertEqual(self.hook(hook_event_name="PostToolUse", tool_name="Bash")["event"], "UserPromptSubmit")
+        for listener in (http, unix):
+            listener.settimeout(0.05)
+            with self.assertRaises(TimeoutError):
+                listener.accept()
+        self.assertEqual((events / "norns.json").read_text(), before)
+        beat = json.loads((events / "norns.beat").read_text())
+        self.assertEqual(beat["event"], "PostToolUse")
+        self.assertEqual(beat["window"], "norns")
+        self.assertNotIn("state", beat)
 
     def test_records_the_tmux_server_it_runs_on(self):
         self.env["TMUX"] = "/tmp/tmux-1000/egtest,123,0"
