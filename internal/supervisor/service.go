@@ -48,6 +48,7 @@ type Service struct {
 	lastClient time.Time     // when the last one left
 	Idle       time.Duration // exit after this long with no client; 0 never (a service)
 	stopCh     chan struct{}
+	stopWhy    string // why Stop was called, for the exit line
 
 	procs     map[int]procRow
 	panePIDs  map[string]int             // agent id -> pane pid
@@ -83,7 +84,15 @@ func (s *Service) busy() bool {
 }
 
 // Stop asks the daemon to exit. Done is closed when it should.
-func (s *Service) Stop() {
+func (s *Service) Stop() { s.StopFor("stopped") }
+
+// StopFor is Stop with the reason the log gives as the daemon exits.
+func (s *Service) StopFor(why string) {
+	s.mu.Lock()
+	if s.stopWhy == "" {
+		s.stopWhy = why
+	}
+	s.mu.Unlock()
 	select {
 	case <-s.stopCh:
 	default:
@@ -92,6 +101,15 @@ func (s *Service) Stop() {
 }
 
 func (s *Service) Done() <-chan struct{} { return s.stopCh }
+
+func (s *Service) stopReason() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopWhy == "" {
+		return "stopped"
+	}
+	return s.stopWhy
+}
 
 func New(cfg config.Config, st *store.Store, logger *log.Logger) *Service {
 	host, _ := os.Hostname()
@@ -127,8 +145,7 @@ func (s *Service) maybeIdleExit() {
 	idle := s.Idle > 0 && s.clients == 0 && s.now().Sub(s.lastClient) > s.Idle
 	s.mu.Unlock()
 	if idle {
-		s.log.Printf("no client for %s; exiting (a client starts a new daemon)", s.Idle)
-		s.Stop()
+		s.StopFor(fmt.Sprintf("no client for %s (a client starts a new daemon)", s.Idle))
 	}
 }
 

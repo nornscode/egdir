@@ -303,6 +303,7 @@ func runDaemon(cfg config.Config) error {
 	logger := log.New(os.Stderr, "eg ", log.LstdFlags)
 	st, err := store.Open(cfg.Paths.Database)
 	if err != nil {
+		logger.Printf("exiting: open %s: %v", cfg.Paths.Database, err)
 		return err
 	}
 	defer st.Close()
@@ -310,12 +311,32 @@ func runDaemon(cfg config.Config) error {
 	if os.Getenv("INVOCATION_ID") == "" { // not under systemd: an on-demand daemon, which leaves when unused
 		svc.Idle = cfg.Supervisor.IdleExit.Duration
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Printf("exiting: panic: %v", r)
+			panic(r)
+		}
+	}()
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	// A signal ends the daemon with its name in the log. A hangup does not:
+	// the daemon has no terminal of its own, so it says so and stays.
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigs)
+	go func() {
+		for sig := range sigs {
+			if sig == syscall.SIGHUP {
+				logger.Print("hangup; a daemon has no terminal to lose, staying")
+				continue
+			}
+			cancel(fmt.Errorf("signal %s", sig))
+			return
+		}
+	}()
 	err = supervisor.NewDaemon(svc, cfg.Paths.Socket).Serve(ctx)
 	if err == supervisor.ErrAlreadyRunning {
-		logger.Print("another daemon holds the lock; exiting")
-		return nil
+		return nil // Serve said so in the log
 	}
 	return err
 }

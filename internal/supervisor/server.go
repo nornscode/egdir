@@ -53,7 +53,21 @@ func NewDaemon(svc *Service, socket string) *Daemon {
 }
 
 // Serve takes the lock, listens, starts the service, and blocks until ctx ends.
-func (d *Daemon) Serve(ctx context.Context) error {
+// Every way out leaves a line in the log saying why: an on-demand daemon
+// that vanished with nothing in its log once cost an afternoon.
+func (d *Daemon) Serve(ctx context.Context) (err error) {
+	defer func() {
+		switch {
+		case err == ErrAlreadyRunning:
+			d.svc.log.Print("another daemon holds the lock; exiting")
+		case err != nil:
+			d.svc.log.Printf("exiting: %v", err)
+		case ctx.Err() != nil:
+			d.svc.log.Printf("exiting: %v", context.Cause(ctx))
+		default:
+			d.svc.log.Printf("exiting: %s", d.svc.stopReason())
+		}
+	}()
 	if len(d.socket) > 100 {
 		return fmt.Errorf("socket path %q is longer than Unix sockets allow; set [paths] socket to a shorter path", d.socket)
 	}
@@ -85,12 +99,12 @@ func (d *Daemon) Serve(ctx context.Context) error {
 	ln, err := net.Listen("unix", d.socket)
 	syscall.Umask(old)
 	if err != nil {
-		return err
+		return fmt.Errorf("listen: %w", err)
 	}
 	_ = os.Chmod(d.socket, 0o600)
 	defer ln.Close()
 	if err := d.svc.Start(ctx); err != nil {
-		return err
+		return fmt.Errorf("start: %w", err)
 	}
 	d.svc.log.Printf("listening on %s", d.socket)
 	go func() {
@@ -110,7 +124,7 @@ func (d *Daemon) Serve(ctx context.Context) error {
 				time.Sleep(300 * time.Millisecond)
 				return nil
 			}
-			return err
+			return fmt.Errorf("accept: %w", err)
 		}
 		go d.serveConn(ctx, conn)
 	}
@@ -239,7 +253,7 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 		if os.Getenv("INVOCATION_ID") != "" {
 			return nil, &proto.Error{Code: proto.ErrBadRequest, Message: "this supervisor is a systemd service; systemctl --user stop eg-daemon"}
 		}
-		s.Stop()
+		s.StopFor("a client asked (daemon.stop)")
 		return map[string]bool{"ok": true}, nil
 	case "ping":
 		return map[string]any{"pid": os.Getpid(), "host": s.host, "seq": s.hub.Seq(), "build": Build(), "service": os.Getenv("INVOCATION_ID") != ""}, nil
