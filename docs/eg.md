@@ -516,11 +516,16 @@ agent reported it is waiting for input of some kind: a question, a
 permission ask, or a dialog such as the first-run theme picker. eg presents
 it as needing attention and leaves what kind to the agent's own screen.
 Each observation records its source and time. `eg ls` marks
-`working?` when a working report is older than `stale_after` (an API error
-ends a turn without a Stop hook) and `state~` when the state is inferred from
-tmux rather than reported. Attention means `waiting` (a question or
-permission is open), `failed` (the process left mid-turn), `completed` (a
-Stop since you last acknowledged), or `exited`. Focusing or `a` acknowledges
+`working?` when a working report is older than `stale_after`, and
+`state~` when the state is inferred from tmux rather than reported. An API
+error ends a Claude Code turn without a Stop hook, so the agent's last word
+stays "working": a live agent working with no hook event for
+`[supervisor] stuck_after` (20 minutes; `0s` turns it off) becomes
+`failed`, with "no event for 20m" as its message and a `stuck` event in its
+history, and its next event, whatever it is, replaces that. Attention
+means `waiting` (a question or permission is open), `failed` (the process
+left mid-turn, or the agent is stuck), `completed` (a Stop since you last
+acknowledged), or `exited`. Focusing or `a` acknowledges
 it; a new report raises it again.
 
 ## Interrupting
