@@ -88,9 +88,12 @@ func (s *Service) DeskPull(ctx context.Context, p proto.DeskParams) (proto.DeskR
 		s.mu.Unlock()
 		return proto.DeskResult{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("%s has no pane to pull (%s)", a.Name, a.Lifecycle)}
 	}
-	// Looking at an agent acknowledges what it was asking.
-	a.AckAt = s.now()
-	s.save(ctx, a)
+	// Looking at an agent acknowledges what it was asking; the desk
+	// following the cursor past it does not, or n would lose it.
+	if !p.Follow {
+		a.AckAt = s.now()
+		s.save(ctx, a)
+	}
 	agent, session := *a, w.Session
 	s.mu.Unlock()
 	res := proto.DeskResult{Target: session + ":" + agent.Name}
@@ -262,9 +265,34 @@ func (s *Service) DeskRelease(ctx context.Context, p proto.DeskParams) (proto.De
 			s.save(ctx, a)
 		}
 		s.mu.Unlock()
+		if p.Follow {
+			s.spreadDesk(ctx, agent.Desk)
+		}
 		return proto.DeskResult{Target: pane.Home + ":" + pane.Name}, nil
 	}
 	return proto.DeskResult{}, &proto.Error{Code: proto.ErrUnavailable, Message: agent.Name + "'s pane is no longer on the desk"}
+}
+
+// spreadDesk evens out the panes left beside eg after a following pane
+// went, as a pull does. With one pane there is no column: select-layout -E
+// would spread that pane against eg itself and undo desk_width.
+func (s *Service) spreadDesk(ctx context.Context, desk string) {
+	panes, err := s.local.WindowPanes(ctx, desk)
+	if err != nil {
+		return
+	}
+	n := 0
+	for _, p := range panes {
+		if p.Home != "" || p.Remote != "" || p.Diff != "" {
+			n++
+		}
+	}
+	if n < 2 {
+		return
+	}
+	if low := s.local.LowestPane(ctx, desk); low != "" {
+		_ = s.local.SpreadPanes(ctx, low)
+	}
 }
 
 // DeskClear releases every pane on the caller's desk: what the TUI does
@@ -490,6 +518,9 @@ func (s *Service) releaseRemote(ctx context.Context, p proto.DeskParams) (proto.
 		if have.Host == p.Remote.Host && have.Agent == p.Remote.Agent {
 			if err := s.local.KillPane(ctx, have.Pane); err != nil {
 				return proto.DeskResult{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+			}
+			if p.Follow {
+				s.spreadDesk(ctx, desk)
 			}
 			return proto.DeskResult{Target: have.Host + ":" + have.Name, Session: have.Session}, nil
 		}

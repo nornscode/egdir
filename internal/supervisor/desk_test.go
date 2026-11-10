@@ -278,3 +278,44 @@ func TestDeskPullsABoxAgentAsAPane(t *testing.T) {
 		t.Fatalf("desk after clear: %+v", panes)
 	}
 }
+
+// The desk following the cursor: the new pane comes first and the old one
+// leaves after, so eg keeps desk_width; nothing is acknowledged by passing.
+func TestDeskFollowKeepsEgsWidthAndAcknowledgesNothing(t *testing.T) {
+	srv, svc, client, _ := deskFixture(t)
+	ctx := context.Background()
+	norns, fulla := agentNamed(t, svc, "main/norns"), agentNamed(t, svc, "other/fulla")
+	width := func() string {
+		w, _ := srv.Display(ctx, client.Pane, "#{pane_width}")
+		return w
+	}
+	follow := func(id string) proto.DeskParams {
+		return proto.DeskParams{AgentRef: proto.AgentRef{Agent: id}, Client: client, Follow: true}
+	}
+	if _, perr := svc.DeskPull(ctx, follow(norns.ID)); perr != nil {
+		t.Fatal(perr)
+	}
+	want := width()
+	if a := agentNamed(t, svc, "main/norns"); !a.AckAt.IsZero() {
+		t.Fatalf("a follow acknowledged norns: %v", a.AckAt)
+	}
+	if _, perr := svc.DeskPull(ctx, follow(fulla.ID)); perr != nil {
+		t.Fatal(perr)
+	}
+	if _, perr := svc.DeskRelease(ctx, follow(norns.ID)); perr != nil {
+		t.Fatal(perr)
+	}
+	if got := width(); got != want {
+		t.Fatalf("replacing the following pane moved eg: %s, was %s", got, want)
+	}
+	panes, err := srv.WindowPanes(ctx, client.Overview)
+	if err != nil || len(panes) != 2 {
+		t.Fatalf("desk after the swap: %v %+v", err, panes)
+	}
+	if active, _ := srv.Display(ctx, client.Overview, "#{pane_id}"); active != client.Pane {
+		t.Fatalf("the keys left eg: %s", active)
+	}
+	if name, _ := srv.Display(ctx, norns.PaneID, "#{session_name}:#{window_name}"); name != "main:norns" {
+		t.Fatalf("norns released to %s", name)
+	}
+}

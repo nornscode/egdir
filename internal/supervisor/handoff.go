@@ -46,9 +46,12 @@ func (s *Service) Focus(ctx context.Context, p proto.FocusParams) (proto.FocusRe
 		s.mu.Unlock()
 		return proto.FocusResult{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("%s has no window to show (%s)", a.Name, a.Lifecycle)}
 	}
-	// Looking at an agent acknowledges what it was asking.
-	a.AckAt = s.now()
-	s.save(ctx, a)
+	// Looking at an agent acknowledges what it was asking; passing it with
+	// the cursor does not.
+	if !p.Follow {
+		a.AckAt = s.now()
+		s.save(ctx, a)
+	}
 	agent := *a
 	ws := *w
 	s.mu.Unlock()

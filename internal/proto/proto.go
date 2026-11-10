@@ -217,6 +217,9 @@ type DeskParams struct {
 	Client ClientInfo  `json:"client"`
 	Select bool        `json:"select,omitempty"`
 	Remote *DeskRemote `json:"remote,omitempty"`
+	// Follow says the selection moved this pane, not a person's key on it:
+	// a pull acknowledges nothing, and a release spreads what stays.
+	Follow bool `json:"follow,omitempty"`
 }
 
 // DeskRemote is a box agent on this machine's desk: the host, the agent's
@@ -256,6 +259,7 @@ type FocusParams struct {
 	Workspace string     `json:"workspace,omitempty"`
 	Window    string     `json:"window,omitempty"`
 	Client    ClientInfo `json:"client"`
+	Follow    bool       `json:"follow,omitempty"` // for a desk that follows the selection: acknowledges nothing
 }
 
 // FocusResult is the handoff plan. Either the supervisor already switched the
