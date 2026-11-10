@@ -58,8 +58,10 @@ const (
 	promptThreadProject // a thread on main needs a project before it can open
 	promptStopWorkspace
 	promptRmWorkspace
-	promptComment // a review comment for the thread's agent
-	promptHold    // a note to hold the thread in review with
+	promptComment    // a review comment for the thread's agent
+	promptHold       // a note to hold the thread in review with
+	promptNewRepos   // C's second question: the repositories of the workspace pendingName
+	promptThreadName // t: a thread from a name alone
 )
 
 // Host is one place agents live, with its own supervisor: this machine or a
@@ -131,7 +133,7 @@ type caller func(method string, params, out any) error
 type Model struct {
 	cfg  config.Config
 	envs []*env
-	keys map[string]string
+	keys map[string][]string
 
 	width, height int
 	rows          []row
@@ -150,12 +152,14 @@ type Model struct {
 	pendingThread string // a thread just asked for; its row is selected when it appears
 	pendingText   string // the first prompt of a thread that still needs its project
 	pendingLater  bool   // and that thread is to be planned, not started
+	pendingName   string // the workspace C is making, or the thread t is, while a second question is open
 
 	line       textinput.Model // the prompt: the one permanent element
 	input      textinput.Model // the footer line for the filter, the palette, and named prompts
 	prompt     promptKind
 	paletteIdx int
 	palette    []Action
+	choices    []Action // when set, the palette is a list to pick one of (a profile), not the actions
 
 	dial func(e *env) caller // how a method reaches a host's supervisor; tests swap it
 
@@ -711,12 +715,14 @@ func (m *Model) submitLine() tea.Cmd {
 		return m.call(e, "agent.send", proto.SendParams{AgentRef: proto.AgentRef{Agent: a.ID}, Text: text}, nil, "")
 	}
 	if th := m.selectedThread(); th != nil {
-		return func() tea.Msg {
-			if th.Planned {
-				return errMsg{fmt.Errorf("%s is planned; enter starts it", th.Name)}
-			}
-			return errMsg{fmt.Errorf("%s has no agent window; enter resumes it", th.Name)}
+		if th.Planned {
+			return func() tea.Msg { return errMsg{fmt.Errorf("%s is planned; enter starts it", th.Name)} }
 		}
+		if ws := m.selectedWorkspace(); ws != nil && stopped(*ws) {
+			return func() tea.Msg { return errMsg{fmt.Errorf("%s is stopped; enter on %s resumes it", ws.Name, th.Name)} }
+		}
+		// A thread with no agent takes the line as a new agent's brief.
+		return m.launchIn(th, "", text)
 	}
 	return m.startThread(text, false)
 }
@@ -1059,6 +1065,9 @@ func (m *Model) enter() tea.Cmd {
 	a := m.target()
 	if a == nil {
 		if r.thread != nil {
+			if !r.thread.Planned && m.threadHasWindows(r.env, r.thread) {
+				return m.setFocus(focusPrompt) // its shell is up and no agent: a line launches one
+			}
 			return m.resumeThread() // no window speaks for it: start its workspace if need be and continue its conversation
 		}
 		return nil
@@ -1732,7 +1741,7 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case modePalette:
 		switch k {
 		case "esc":
-			m.mode = modeNav
+			m.mode, m.choices = modeNav, nil
 			return m, nil
 		case "down", "ctrl+n", "tab":
 			if m.paletteIdx < len(m.palette)-1 {
@@ -1747,7 +1756,7 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case "enter":
 			if m.paletteIdx < len(m.palette) {
 				a := m.palette[m.paletteIdx]
-				m.mode = modeNav
+				m.mode, m.choices = modeNav, nil
 				if ok, why := a.Enabled(m); !ok {
 					m.flash, m.flashAt = a.Title+": "+why, time.Now()
 					return m, nil
@@ -1797,13 +1806,21 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	}
-	id, ok := m.keys[k]
+	ids, ok := m.keys[k]
 	if !ok {
 		if strings.HasPrefix(k, "alt+") {
 			// Escape then a key, faster than the terminal distinguishes: treat as the key.
 			return m.key(tea.KeyPressMsg{Code: msg.Code, Text: strings.TrimPrefix(k, "alt+")})
 		}
 		return m, nil
+	}
+	// A shared key is the first of its actions that is for this row.
+	id := ids[len(ids)-1]
+	for _, cand := range ids {
+		if rows := actionRows[cand]; rows == nil || rows(m) {
+			id = cand
+			break
+		}
 	}
 	for _, a := range m.actions() {
 		if a.ID == id {
@@ -1815,6 +1832,12 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// actionRows says which rows an action that shares its key is for; an
+// action not listed is for any row.
+var actionRows = map[string]func(m *Model) bool{
+	"service.tunnel": func(m *Model) bool { return m.selectedItem() != nil },
 }
 
 // promptKey is a key while the prompt has focus: text, with a few keys
@@ -1886,12 +1909,24 @@ func (m *Model) openFilter() tea.Cmd {
 
 // openPalette shows every action, narrowed by query when one is given.
 func (m *Model) openPalette(query string) tea.Cmd {
-	m.mode = modePalette
+	m.mode, m.choices = modePalette, nil
 	m.input.Prompt = "> "
 	m.input.Placeholder = "action"
 	m.input.SetValue(query)
 	m.input.CursorEnd()
 	m.palette = m.paletteItems(query)
+	m.paletteIdx = 0
+	return m.input.Focus()
+}
+
+// openChoice shows choices in the palette's place, to pick one with the
+// same keys: type to narrow, up and down, enter, esc.
+func (m *Model) openChoice(prompt string, choices []Action) tea.Cmd {
+	m.mode, m.choices = modePalette, choices
+	m.input.Prompt = prompt
+	m.input.Placeholder = ""
+	m.input.SetValue("")
+	m.palette = m.paletteItems("")
 	m.paletteIdx = 0
 	return m.input.Focus()
 }
@@ -1905,8 +1940,14 @@ func (m *Model) openPrompt(kind promptKind) tea.Cmd {
 		if e := m.env(); e != nil && e.Box != nil {
 			host = e.Name
 		}
-		m.input.Prompt = "new workspace on " + host + ": "
-		m.input.Placeholder = "name [folder] [git-url|checkout ...]    e.g. norns ~/work/norns git@github.com:nornscode/norns.git"
+		m.input.Prompt = "new workspace on " + host + ", its name: "
+		m.input.Placeholder = "one word, e.g. norns"
+	case promptNewRepos:
+		m.input.Prompt = "repositories in " + m.pendingName + ": "
+		m.input.Placeholder = "git URLs or checkouts, space separated; enter alone makes it empty"
+	case promptThreadName:
+		m.input.Prompt = "new thread in " + m.promptWorkspaceName() + ", its name: "
+		m.input.Placeholder = "the branch, e.g. fix-login; it opens with a shell, A opens an agent in it"
 	case promptStopWorkspace:
 		ws := m.selectedWorkspace()
 		m.input.Prompt = "stop workspace " + ws.Name + "? its session closes; the folder and its threads stay. "
@@ -1941,7 +1982,11 @@ func (m *Model) openPrompt(kind promptKind) tea.Cmd {
 
 func (m *Model) submitPrompt(text string) tea.Cmd {
 	text = strings.TrimSpace(text)
+	if m.prompt == promptNewRepos {
+		return m.newWorkspaceRepos(text)
+	}
 	if text == "" {
+		m.pendingName = ""
 		return nil
 	}
 	f := strings.Fields(text)
@@ -1962,17 +2007,24 @@ func (m *Model) submitPrompt(text string) tea.Cmd {
 		}
 		return m.call(e, "thread.close", proto.ThreadCloseParams{ThreadRef: proto.ThreadRef{Thread: th.ID}}, nil, th.Name+" closed")
 	case promptNew:
-		// name, then its folder (the first path), then what goes in it:
-		// git URLs to clone, or paths to checkouts to link in.
-		p := proto.WorkspaceNewParams{Name: f[0]}
-		for _, arg := range f[1:] {
-			if p.Dir == "" && isPath(arg) && !isGitURL(arg) {
-				p.Dir = expandHome(e, arg)
-				continue
+		// The name, then a second question for what goes in it.
+		if len(f) > 1 {
+			return func() tea.Msg {
+				return errMsg{fmt.Errorf("a workspace name is one word; its repositories are the next question")}
 			}
-			p.Repos = append(p.Repos, expandHome(e, arg))
 		}
-		return m.call(e, "workspace.new", p, nil, "workspace "+p.Name+" open")
+		m.pendingName = f[0]
+		return m.openPrompt(promptNewRepos)
+	case promptThreadName:
+		pe, ws := m.promptWorkspace()
+		if ws == "main" {
+			// main's thread needs to know which checkouts it is about.
+			m.pendingName = f[0]
+			return m.openPrompt(promptThreadProject)
+		}
+		p := proto.ThreadNewParams{Workspace: ws, Name: f[0]}
+		m.pendingThread = p.Name
+		return m.call(pe, "thread.new", p, nil, "opened "+p.Name+"; A launches an agent in it")
 	case promptStopWorkspace:
 		ws := m.selectedWorkspace()
 		if !yes || ws == nil {
@@ -1996,17 +2048,101 @@ func (m *Model) submitPrompt(text string) tea.Cmd {
 		}
 		return nil
 	case promptThreadProject:
-		text, later := m.pendingText, m.pendingLater
-		m.pendingText, m.pendingLater = "", false
+		text, later, name := m.pendingText, m.pendingLater, m.pendingName
+		m.pendingText, m.pendingLater, m.pendingName = "", false, ""
+		pe, ws := m.promptWorkspace()
+		if name != "" {
+			p := proto.ThreadNewParams{Workspace: ws, Name: name, Projects: f}
+			m.pendingThread = p.Name
+			return m.call(pe, "thread.new", p, nil, "opened "+p.Name+"; A launches an agent in it")
+		}
 		if text == "" {
 			return nil
 		}
-		pe, ws := m.promptWorkspace()
 		p := proto.ThreadNewParams{Workspace: ws, Name: m.threadName(pe, text), Message: text, Projects: f, Later: later}
 		m.pendingThread = p.Name
 		return m.call(pe, "thread.new", p, nil, threadFlash(p))
 	}
 	return nil
+}
+
+// newWorkspaceRepos is C's second answer: git URLs to clone and paths of
+// checkouts to link in, into the workspace named by the first.
+func (m *Model) newWorkspaceRepos(text string) tea.Cmd {
+	name := m.pendingName
+	m.pendingName = ""
+	if name == "" {
+		return nil
+	}
+	e := m.env()
+	p := proto.WorkspaceNewParams{Name: name}
+	for _, arg := range strings.Fields(text) {
+		p.Repos = append(p.Repos, expandHome(e, arg))
+	}
+	return m.call(e, "workspace.new", p, nil, "workspace "+p.Name+" open")
+}
+
+// agentProfiles are the configured profiles that run an agent, the
+// default first.
+func (m *Model) agentProfiles() []string {
+	var out []string
+	for _, n := range m.cfg.ProfileNames() {
+		if len(m.cfg.Profiles[n].Command) > 0 && n != m.cfg.Defaults.Profile {
+			out = append(out, n)
+		}
+	}
+	if p, ok := m.cfg.Profiles[m.cfg.Defaults.Profile]; ok && len(p.Command) > 0 {
+		out = append([]string{m.cfg.Defaults.Profile}, out...)
+	}
+	return out
+}
+
+// launchAgent is A: an agent in the selected thread, its profile picked
+// from a list when more than one is configured.
+func (m *Model) launchAgent() tea.Cmd {
+	th := m.selectedThread()
+	if th == nil {
+		return nil
+	}
+	profiles := m.agentProfiles()
+	if len(profiles) <= 1 {
+		return m.launchIn(th, "", "")
+	}
+	choices := make([]Action, len(profiles))
+	for i, name := range profiles {
+		name := name
+		title := strings.Join(m.cfg.Profiles[name].Command, " ")
+		if name == m.cfg.Defaults.Profile {
+			title += "  (the default)"
+		}
+		choices[i] = Action{ID: name, Title: title, Enabled: always, Run: func(m *Model) tea.Cmd { return m.launchIn(th, name, "") }}
+	}
+	return m.openChoice("agent in "+th.Name+": ", choices)
+}
+
+// launchIn launches an agent in a thread: the profile, or the host's
+// default, with text as its first prompt when there is one.
+func (m *Model) launchIn(th *proto.ThreadView, profile, text string) tea.Cmd {
+	p := proto.LaunchParams{Thread: th.ID, Profile: profile}
+	if text != "" {
+		p.Extra = []string{text}
+	}
+	flash := "an agent in " + th.Name
+	if profile != "" {
+		flash = profile + " in " + th.Name
+	}
+	return m.call(m.env(), "agent.launch", p, nil, flash)
+}
+
+// threadHasWindows says whether a thread has any window open: a shell, a
+// service, or an agent.
+func (m *Model) threadHasWindows(e *env, th *proto.ThreadView) bool {
+	for _, a := range e.state.Agents {
+		if a.ThreadID == th.ID && a.Lifecycle != model.LifecycleGone && a.Lifecycle != model.LifecycleUnknown {
+			return true
+		}
+	}
+	return false
 }
 
 func extrasEqual(a, b map[string]proto.Extras) bool {

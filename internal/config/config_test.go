@@ -184,3 +184,19 @@ func TestPortsAndPostgres(t *testing.T) {
 		}
 	}
 }
+
+// t is the thread on a workspace and the tunnel on a service: a key two
+// actions may share because they are for different rows.
+func TestSharedKeysValidate(t *testing.T) {
+	cfg := Default()
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Keys["thread.new"]; len(got) != 1 || got[0] != "t" || cfg.Keys["service.tunnel"][0] != "t" {
+		t.Fatalf("t: %v %v", got, cfg.Keys["service.tunnel"])
+	}
+	cfg.Keys["thread.launch"] = []string{"t"}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("a key shared by actions for the same row should be refused")
+	}
+}

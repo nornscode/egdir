@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -124,7 +125,7 @@ var Actions = []string{
 	"nav.down", "nav.up", "nav.top", "nav.bottom", "nav.page_down", "nav.page_up",
 	"agent.enter", "agent.focus", "agent.last", "agent.next_attention", "agent.interrupt", "agent.ack",
 	"desk.pull", "desk.release", "desk.clear",
-	"shell.new", "agent.resume", "workspace.new", "workspace.start", "workspace.stop", "workspace.rm", "thread.resume", "thread.close", "thread.pr",
+	"shell.new", "agent.resume", "workspace.new", "workspace.start", "workspace.stop", "workspace.rm", "thread.new", "thread.launch", "thread.resume", "thread.close", "thread.pr",
 	"service.tunnel",
 	"thread.review", "thread.diff", "thread.comment", "thread.hold",
 	"window.close", "window.rename", "window.move_up", "window.move_down",
@@ -140,13 +141,27 @@ func DefaultKeys() map[string][]string {
 		"agent.enter": {"enter"}, "agent.focus": {"f"}, "agent.last": {"'"}, "agent.next_attention": {"n"},
 		"agent.interrupt": {"x"}, "agent.ack": {"a"}, "desk.pull": {"p"}, "desk.release": {"P"},
 		"thread.review": {"r"}, "thread.diff": {"d"}, "thread.comment": {}, "thread.hold": {},
-		"shell.new": {"c", "s"}, "agent.resume": {"R"}, "workspace.new": {"C"},
+		"shell.new": {"c", "s"}, "agent.resume": {"R"}, "workspace.new": {"C"}, "thread.new": {"t"}, "thread.launch": {"A"},
 		"window.close": {"D"}, "window.rename": {"e"}, "window.move_up": {"["}, "window.move_down": {"]"},
 		"prompt.focus": {"i", "m"},
-		"view.filter":  {"/"}, "view.attention": {"A"}, "view.refresh": {"ctrl+r"},
+		"view.filter":  {"/"}, "view.attention": {}, "view.refresh": {"ctrl+r"},
 		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "host.toggle": {"tab", "z"}, "open.dir": {"o"},
 		"service.tunnel": {"t"},
 	}
+}
+
+// SharedKeys are actions that may share a key because they apply to
+// different rows: t is the thread on a workspace and the tunnel on a
+// service. The key runs the first of them that is for the selected row.
+var SharedKeys = [][]string{{"service.tunnel", "thread.new"}}
+
+func shareable(a, b string) bool {
+	for _, set := range SharedKeys {
+		if slices.Contains(set, a) && slices.Contains(set, b) {
+			return true
+		}
+	}
+	return false
 }
 
 func Default() Config {
@@ -404,7 +419,7 @@ func (c Config) Validate() error {
 			if k == "" {
 				return fmt.Errorf("[keys] %s: empty key", action)
 			}
-			if other, dup := seen[k]; dup && other != action {
+			if other, dup := seen[k]; dup && other != action && !shareable(other, action) {
 				return fmt.Errorf("[keys] %q is bound to both %s and %s; give one of them another key", k, other, action)
 			}
 			seen[k] = action
