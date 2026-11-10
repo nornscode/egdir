@@ -102,12 +102,17 @@ type row struct {
 	dim       bool           // a stopped workspace, or a thread of one
 }
 
-// item is a selectable non-window entry: a listening server or a tunnel.
+// item is a selectable non-window entry: a service the recipe runs, a
+// listening server nobody declared, or a tunnel.
 type item struct {
-	kind    string // "server" or "tunnel"
+	kind    string // "service", "server", or "tunnel"
+	host    string // the host's name
 	ws      string // workspace id
 	wsName  string
-	service proto.Service
+	managed bool          // the workspace is a container: its own ports are not the host's
+	thread  string        // a thread's own service: the thread's name
+	own     model.Service // kind service
+	service proto.Service // kind server
 	tunnel  proto.Tunnel
 }
 
@@ -170,6 +175,9 @@ type Model struct {
 	listW    int  // width of the list column at last render
 
 	dial func(e *env) caller // how a method reaches a host's supervisor; tests swap it
+
+	tunnels map[string]*tunnelState                                 // "host/ws/port" -> the ssh -L t opened, while eg runs
+	forward func(box *remote.Target, port int) (*liveTunnel, error) // how t opens one; tests swap it
 }
 
 // Messages.
@@ -187,7 +195,7 @@ type (
 		c   *client.Client
 		err error
 	}
-	redialNow struct{ env int } // dial a host that has no connection yet, quietly
+	redialNow     struct{ env int } // dial a host that has no connection yet, quietly
 	transcriptMsg struct {
 		key string
 		res proto.TranscriptResult
@@ -225,6 +233,7 @@ func Run(cfg config.Config, envs []Host) error {
 		m.envs = append(m.envs, ev)
 	}
 	_, err := tea.NewProgram(m).Run()
+	m.closeTunnels()
 	for _, e := range m.envs {
 		if e.client.TTY != "" && e.Client != nil {
 			// The desk's panes go back to their windows, then the client goes home.
@@ -247,7 +256,7 @@ func newModel(cfg config.Config) *Model {
 	input.Prompt = "> "
 	input.SetStyles(textinput.DefaultDarkStyles())
 	input.SetVirtualCursor(false)
-	m := &Model{cfg: cfg, keys: bindings(cfg.Keys), line: line, input: input, focus: focusPrompt, dial: dialEnv}
+	m := &Model{cfg: cfg, keys: bindings(cfg.Keys), line: line, input: input, focus: focusPrompt, dial: dialEnv, forward: forwardSSH}
 	m.line.Focus()
 	return m
 }
@@ -884,6 +893,32 @@ func (m *Model) startWorkspace() tea.Cmd {
 	return m.call(m.env(), "workspace.start", proto.WorkspaceRef{Workspace: ws.ID}, nil, ws.Name+" started")
 }
 
+// threadPR pushes the selected thread's branch and opens its draft pull
+// requests; the row shows ↗ once the thread changes.
+func (m *Model) threadPR() tea.Cmd {
+	th := m.selectedThread()
+	if th == nil {
+		return nil
+	}
+	c := m.dial(m.env())
+	if c == nil {
+		return func() tea.Msg { return errMsg{fmt.Errorf("%s is unreachable", m.env().Name)} }
+	}
+	m.flash, m.flashAt = th.Name+": pushing and opening pull requests", time.Now()
+	name, id := th.Name, th.ID
+	return func() tea.Msg {
+		var v proto.ThreadView
+		if err := c("thread.pr", proto.ThreadPRParams{ThreadRef: proto.ThreadRef{Thread: id}}, &v); err != nil {
+			return errMsg{err}
+		}
+		var urls []string
+		for _, pr := range v.PRs {
+			urls = append(urls, pr.URL)
+		}
+		return flashMsg(name + " ↗ " + strings.Join(urls, "  "))
+	}
+}
+
 // resumeThread starts the selected thread's workspace if it is stopped and
 // continues its agent's conversation in a new window.
 func (m *Model) resumeThread() tea.Cmd {
@@ -1311,7 +1346,7 @@ func (m *Model) toggleEnv() tea.Cmd {
 	return nil
 }
 
-func (m *Model) quit() tea.Cmd { return tea.Quit }
+func (m *Model) quit() tea.Cmd { m.closeTunnels(); return tea.Quit }
 
 // Update.
 
@@ -1473,10 +1508,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case flashMsg:
 		m.flash, m.flashAt = string(msg), time.Now()
 		return m, nil
+	case tunnelMsg:
+		return m, m.tunnelOpened(msg)
 	case errMsg:
 		m.flash, m.flashAt = "error: "+msg.err.Error(), time.Now()
 		return m, nil
 	case tickMsg:
+		m.reapTunnels()
 		return m, tea.Batch(tick(), m.peekIfShell())
 	case execMsg:
 		res := msg.res
@@ -2078,6 +2116,8 @@ func rowKey(r row) string {
 		return "env:" + name
 	case r.wsID != "":
 		return "ws:" + name + "/" + r.wsID
+	case r.item != nil && r.item.kind == "service":
+		return fmt.Sprintf("service:%s/%s/%s/%s", name, r.item.ws, r.item.own.ThreadID, r.item.own.Component)
 	case r.item != nil && r.item.kind == "server":
 		return fmt.Sprintf("server:%s/%s/%d", name, r.item.ws, r.item.service.Port)
 	case r.item != nil:
@@ -2255,6 +2295,11 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 		for _, a := range wins {
 			body = append(body, row{env: e, agent: a, indent: true})
 		}
+		for _, s := range w.Services {
+			if s.ThreadID == th.ID {
+				body = append(body, row{env: e, indent: true, item: &item{kind: "service", host: e.Name, managed: w.Kind == "managed", ws: w.ID, wsName: w.Name, thread: th.Name, own: s}})
+			}
+		}
 	}
 	for _, a := range loose {
 		if a.Lifecycle == model.LifecycleLive {
@@ -2264,9 +2309,19 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 	}
 	extras := e.state.Extras[w.ID]
 	if q == "" && !m.attentionOnly {
+		declared := map[int]bool{}
+		for _, s := range w.Services {
+			declared[s.Port] = true
+			if s.ThreadID == "" {
+				body = append(body, row{env: e, item: &item{kind: "service", host: e.Name, managed: w.Kind == "managed", ws: w.ID, wsName: w.Name, own: s}})
+			}
+		}
 		for _, svc := range extras.Services {
 			svc := svc
-			body = append(body, row{env: e, item: &item{kind: "server", ws: w.ID, wsName: w.Name, service: svc}})
+			if declared[svc.Port] && svc.HostPort == 0 {
+				continue // the recipe's service row says it
+			}
+			body = append(body, row{env: e, item: &item{kind: "server", host: e.Name, managed: w.Kind == "managed", ws: w.ID, wsName: w.Name, service: svc}})
 		}
 		for _, tn := range extras.Tunnels {
 			tn := tn

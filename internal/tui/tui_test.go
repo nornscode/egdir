@@ -15,6 +15,7 @@ import (
 	"github.com/nornscode/egdir/internal/config"
 	"github.com/nornscode/egdir/internal/model"
 	"github.com/nornscode/egdir/internal/proto"
+	"github.com/nornscode/egdir/internal/remote"
 )
 
 // call is one method the fake supervisor saw.
@@ -1308,5 +1309,149 @@ func TestBoxDialsAfterOpen(t *testing.T) {
 	}
 	if m.envs[1].Err != "" {
 		t.Fatalf("Err after connect = %q", m.envs[1].Err)
+	}
+}
+
+// serviceModel is mixedState on a box, with main running app and the
+// fix-login thread its own app, and an undeclared listener beside them.
+func serviceModel(t *testing.T) (*Model, *fake, map[int]*fakeTunnel) {
+	t.Helper()
+	st := mixedState()
+	st.Workspaces[0].Services = []model.Service{
+		{Component: "app", Port: 4000, Window: "app", Ready: true},
+		{Component: "app", ThreadID: "th1", Port: 4001, Window: "fix-login-app"},
+	}
+	st.Extras = map[string]proto.Extras{"main": {Services: []proto.Service{{Port: 4000, Proc: "node"}, {Port: 8080, Proc: "python3"}}}}
+	m, f := testModel(st)
+	m.envs[0].Box = &remote.Target{Host: "me@box"}
+	opened := map[int]*fakeTunnel{}
+	m.forward = func(box *remote.Target, port int) (*liveTunnel, error) {
+		if box.Host != "me@box" {
+			t.Fatalf("tunnel to %s", box.Host)
+		}
+		ft := &fakeTunnel{done: make(chan struct{})}
+		opened[port] = ft
+		return &liveTunnel{local: 50000 + port, done: ft.done, err: func() error { return ft.err }, close: func() { ft.closed++ }}, nil
+	}
+	press(m, "esc")
+	m.rebuild()
+	return m, f, opened
+}
+
+type fakeTunnel struct {
+	done   chan struct{}
+	err    error
+	closed int
+}
+
+func selectItem(t *testing.T, m *Model, want func(*item) bool) {
+	t.Helper()
+	for i, r := range m.rows {
+		if r.item != nil && want(r.item) {
+			m.cursor = i
+			m.afterMove()
+			return
+		}
+	}
+	t.Fatalf("no such item in %d rows", len(m.rows))
+}
+
+func TestServiceRowsUnderTheirWorkspaceAndThread(t *testing.T) {
+	m, _, _ := serviceModel(t)
+	var order []string
+	for _, r := range m.rows {
+		switch {
+		case r.thread != nil:
+			order = append(order, "thread:"+r.thread.Name)
+		case r.item != nil && r.item.kind == "service":
+			order = append(order, "service:"+itemLabel(r.item))
+		case r.item != nil:
+			order = append(order, r.item.kind+":"+itemLabel(r.item))
+		}
+	}
+	got := strings.Join(order, " ")
+	if !strings.Contains(got, "thread:fix-login service:fix-login/app") || !strings.Contains(got, "service:main/app server:main/8080") || strings.Contains(got, "server:main/4000") {
+		t.Fatalf("rows: %s", got)
+	}
+}
+
+func TestTOpensATunnelShowsItsPortAndClosesIt(t *testing.T) {
+	m, _, opened := serviceModel(t)
+	selectItem(t, m, func(it *item) bool { return it.kind == "service" && it.thread == "" })
+	press(m, "t")
+	ft := opened[4000]
+	if ft == nil {
+		t.Fatalf("t should open a tunnel to 4000; flash %q", m.flash)
+	}
+	if !strings.Contains(m.flash, "main/app on localhost:54000") {
+		t.Fatalf("flash: %q", m.flash)
+	}
+	view := ansi.Strip(m.View().Content)
+	if !strings.Contains(view, ":4000 ● ⇢:54000") {
+		t.Fatalf("the row should show the local port:\n%s", view)
+	}
+	// The thread's own copy and an undeclared listener tunnel too, each on its own port.
+	selectItem(t, m, func(it *item) bool { return it.kind == "service" && it.thread == "fix-login" })
+	press(m, "t")
+	selectItem(t, m, func(it *item) bool { return it.kind == "server" && it.service.Port == 8080 })
+	press(m, "t")
+	if opened[4001] == nil || opened[8080] == nil || len(m.tunnels) != 3 {
+		t.Fatalf("tunnels: %v", m.tunnels)
+	}
+	// t again closes the one under the cursor.
+	press(m, "t")
+	if opened[8080].closed != 1 || len(m.tunnels) != 2 {
+		t.Fatalf("t again should close it: closed %d, %d open", opened[8080].closed, len(m.tunnels))
+	}
+	// One whose ssh dies leaves on the next tick, saying why.
+	opened[4001].err = errors.New("tunnel to me@box:4001: Connection reset")
+	close(opened[4001].done)
+	m.Update(tickMsg(time.Now()))
+	if len(m.tunnels) != 1 || !strings.Contains(m.flash, "Connection reset") {
+		t.Fatalf("a dead tunnel should go: %v %q", m.tunnels, m.flash)
+	}
+	// Quitting closes the rest.
+	m.quit()
+	if ft.closed != 1 || len(m.tunnels) != 0 {
+		t.Fatalf("quit should close every tunnel: %d %v", ft.closed, m.tunnels)
+	}
+}
+
+func TestTOnThisMachineSaysThePortIsHere(t *testing.T) {
+	m, _, opened := serviceModel(t)
+	m.envs[0].Box = nil
+	selectItem(t, m, func(it *item) bool { return it.kind == "service" && it.thread == "" })
+	press(m, "t")
+	if len(opened) != 0 || !strings.Contains(m.flash, "on this machine already: localhost:4000") {
+		t.Fatalf("flash %q, opened %v", m.flash, opened)
+	}
+}
+
+func TestThreadPRActionAndTheArrow(t *testing.T) {
+	m, f, _ := serviceModel(t)
+	f.replies["thread.pr"] = func(params, out any) error {
+		v := out.(*proto.ThreadView)
+		v.PRs = []model.PR{{Component: "egdir", URL: "https://github.com/x/egdir/pull/1"}}
+		return nil
+	}
+	for i, r := range m.rows {
+		if r.thread != nil {
+			m.cursor = i
+			m.afterMove()
+		}
+	}
+	for _, a := range m.actions() {
+		if a.ID == "thread.pr" {
+			run(m, a.Run(m))
+		}
+	}
+	c, ok := f.last("thread.pr")
+	if !ok || c.params.(proto.ThreadPRParams).Thread != "th1" || !strings.Contains(m.flash, "fix-login ↗ https://github.com/x/egdir/pull/1") {
+		t.Fatalf("thread.pr: %v %+v %q", ok, c, m.flash)
+	}
+	m.envs[0].state.Threads[0].PRs = []model.PR{{Component: "egdir", URL: "https://github.com/x/egdir/pull/1"}}
+	m.rebuild()
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "fix-login ↗") {
+		t.Fatalf("the thread's row should carry ↗:\n%s", view)
 	}
 }

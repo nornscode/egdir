@@ -69,6 +69,7 @@ func Open(path string) (*Store, error) {
 	_, _ = db.Exec(`ALTER TABLE agents ADD COLUMN tool TEXT`)
 	_, _ = db.Exec(`ALTER TABLE agents ADD COLUMN tool_input TEXT`)
 	_, _ = db.Exec(`ALTER TABLE threads ADD COLUMN session TEXT`)
+	_, _ = db.Exec(`ALTER TABLE threads ADD COLUMN prs TEXT`)
 	_ = os.Chmod(path, 0o600)
 	return &Store{db: db}, nil
 }
@@ -232,15 +233,20 @@ func (s *Store) PutAgent(ctx context.Context, a model.Agent) error {
 
 func (s *Store) PutThread(ctx context.Context, t model.Thread) error {
 	comps, _ := json.Marshal(t.Components)
-	_, err := s.db.ExecContext(ctx, `INSERT INTO threads(id,workspace_id,name,branch,dir,components,created_at,closed_at,session)
-		VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET workspace_id=excluded.workspace_id, name=excluded.name,
-		branch=excluded.branch, dir=excluded.dir, components=excluded.components, closed_at=excluded.closed_at, session=excluded.session`,
-		t.ID, t.WorkspaceID, t.Name, t.Branch, t.Dir, string(comps), t.CreatedAt.Unix(), unix(t.ClosedAt), t.Session)
+	prs := ""
+	if len(t.PRs) > 0 {
+		b, _ := json.Marshal(t.PRs)
+		prs = string(b)
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO threads(id,workspace_id,name,branch,dir,components,created_at,closed_at,session,prs)
+		VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET workspace_id=excluded.workspace_id, name=excluded.name,
+		branch=excluded.branch, dir=excluded.dir, components=excluded.components, closed_at=excluded.closed_at, session=excluded.session, prs=excluded.prs`,
+		t.ID, t.WorkspaceID, t.Name, t.Branch, t.Dir, string(comps), t.CreatedAt.Unix(), unix(t.ClosedAt), t.Session, prs)
 	return err
 }
 
 func (s *Store) Threads(ctx context.Context) ([]model.Thread, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,workspace_id,name,branch,dir,components,created_at,closed_at,session FROM threads ORDER BY workspace_id, name`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,workspace_id,name,branch,dir,components,created_at,closed_at,session,prs FROM threads ORDER BY workspace_id, name`)
 	if err != nil {
 		return nil, err
 	}
@@ -248,14 +254,17 @@ func (s *Store) Threads(ctx context.Context) ([]model.Thread, error) {
 	var out []model.Thread
 	for rows.Next() {
 		var t model.Thread
-		var comps, session sql.NullString
+		var comps, session, prs sql.NullString
 		var created int64
 		var closed sql.NullInt64
-		if err := rows.Scan(&t.ID, &t.WorkspaceID, &t.Name, &t.Branch, &t.Dir, &comps, &created, &closed, &session); err != nil {
+		if err := rows.Scan(&t.ID, &t.WorkspaceID, &t.Name, &t.Branch, &t.Dir, &comps, &created, &closed, &session, &prs); err != nil {
 			return nil, err
 		}
 		if comps.String != "" {
 			_ = json.Unmarshal([]byte(comps.String), &t.Components)
+		}
+		if prs.String != "" {
+			_ = json.Unmarshal([]byte(prs.String), &t.PRs)
 		}
 		t.Session = session.String
 		t.CreatedAt, t.ClosedAt = time.Unix(created, 0), fromUnix(closed)

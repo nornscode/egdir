@@ -36,6 +36,9 @@
 //	eg thread show THREAD   one thread in detail, with its windows
 //	eg thread log THREAD [N]
 //	eg thread close THREAD  close a thread; the branch stays
+//	eg thread pr THREAD     push its branch and open a draft pull request per repository it changed
+//	eg tunnel WORKSPACE/COMPONENT | THREAD
+//	                        carry a service's port on its host to this machine with ssh -L
 package main
 
 import (
@@ -197,6 +200,8 @@ func run(args []string) error {
 		return c.Call(ctx, "agent.send", proto.SendParams{AgentRef: proto.AgentRef{Agent: args[0]}, Text: strings.Join(args[1:], " ")}, nil)
 	case "peek":
 		return cmdPeek(ctx, c, args)
+	case "tunnel":
+		return cmdTunnel(ctx, cfg, c, args)
 	case "event":
 		return cmdEvent(ctx, c, args)
 	case "reconcile":
@@ -624,7 +629,7 @@ func printRows(w io.Writer, rows []lsRow) (windows, running int) {
 			fmt.Fprintf(tw, "%s\t%s\t\t\tworkspace\t%s\n", r.name(), workspaceState(*r.workspace), workspaceWhere(*r.workspace))
 		case r.thread != nil:
 			t := r.thread
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\tthread\t%s\n", r.name(), threadState(*t), age(t.CreatedAt), t.Attention, t.Dir)
+			fmt.Fprintf(tw, "%s%s\t%s\t%s\t%s\tthread\t%s\n", r.name(), prMark(*t), threadState(*t), age(t.CreatedAt), t.Attention, t.Dir)
 		default:
 			a := r.agent
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.name(), agentState(*a), since(*a), a.Attention, a.Lifecycle, a.Dir)
@@ -1269,6 +1274,8 @@ func cmdThread(ctx context.Context, c *client.Client, args []string) error {
 		return cmdThreadLog(ctx, c, rest)
 	case "close":
 		return cmdThreadClose(ctx, c, rest)
+	case "pr":
+		return cmdThreadPR(ctx, c, rest)
 	}
 	return fmt.Errorf("unknown thread command %q; eg thread", sub)
 }
@@ -1393,7 +1400,7 @@ func printThreads(w io.Writer, threads []proto.ThreadView, all bool) {
 	tw := tabwriter.NewWriter(w, 2, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "WORKSPACE\tTHREAD\tSTATE\tATTENTION\tAGENTS\tWAITING ON\tAGE")
 	for _, t := range shown {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n", threadWorkspace(t), t.Name, threadState(t), t.Attention, t.Agents, cut(oneLine(t.Waiting), 50), age(t.CreatedAt))
+		fmt.Fprintf(tw, "%s\t%s%s\t%s\t%s\t%d\t%s\t%s\n", threadWorkspace(t), t.Name, prMark(t), threadState(t), t.Attention, t.Agents, cut(oneLine(t.Waiting), 50), age(t.CreatedAt))
 	}
 	tw.Flush()
 }
@@ -1514,6 +1521,13 @@ func printThread(w io.Writer, st proto.State, t proto.ThreadView) {
 	}
 	if t.Ask != nil {
 		fmt.Fprintf(w, "  ask        %s\n", askLine(*t.Ask))
+	}
+	for i, l := range prLines(t) {
+		label := ""
+		if i == 0 {
+			label = "pulls"
+		}
+		fmt.Fprintf(w, "  %-11s↗ %s\n", label, l)
 	}
 	windows := threadWindows(st, t)
 	if len(windows) == 0 {
@@ -1673,6 +1687,9 @@ const threadUsage = `eg thread: one piece of work inside a workspace, on its own
   eg thread show THREAD     one thread in detail, with its windows
   eg thread log THREAD [N]  the last N entries of its agent's conversation (default 40)
   eg thread close THREAD    close it: its windows and worktrees go, the branch and transcript stay
+  eg thread pr THREAD       in each repository its branch changed, push the branch and open a draft
+                            pull request with gh against the default branch, titled THREAD, the
+                            agent's last message as the body; the URLs stay on the thread
 
 -r names a repository in the workspace folder; without it a thread takes every repository
 there, except on main, whose folder is all of ~/projects, where -r is required. In a managed
@@ -1748,6 +1765,9 @@ const usage = `eg: egdir's agent harness
   eg thread show THREAD   one thread in detail, with its windows
   eg thread log THREAD [N]
   eg thread close THREAD  close a thread; the branch stays (eg thread for more)
+  eg thread pr THREAD     push its branch and open a draft pull request per repository it changed
+  eg tunnel WORKSPACE/COMPONENT | THREAD
+                          ssh -L a service's port on its host to a port here, until ctrl-c
 
 AGENT is an id, workspace/name, or a window name; THREAD is a thread id, workspace/name, or name. Config: ~/.config/egdir/eg.toml ($EG_CONFIG).
 Hosts are [hosts.NAME] tables: this machine (no ssh =) and boxes (ssh = "user@host"). Each runs

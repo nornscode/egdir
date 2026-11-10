@@ -170,6 +170,8 @@ func (m *Model) actions() []Action {
 			}
 			return m.call(m.env(), "agent.interrupt", m.selectedRef(), nil, "interrupt sent to "+m.target().Name)
 		}},
+		{"service.tunnel", "Tunnel: carry the service's port on its host to a port here with ssh -L, or close the tunnel it has", canTunnel, (*Model).toggleTunnel},
+		{"thread.pr", "Pull requests: push the thread's branch and open a draft per repository it changed, the agent's last message as the body", needsThread, (*Model).threadPR},
 		{"thread.close", "Close the thread (asks first): its windows close, its worktrees go, its branch stays", needsThread, (*Model).closeThread},
 		{"open.dir", "Open the directory outside the terminal: Finder or the file manager here, VS Code over ssh on a box", func(m *Model) (bool, string) {
 			_, why := m.openTarget()

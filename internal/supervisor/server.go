@@ -427,6 +427,12 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 			return nil, perr
 		}
 		return s.ThreadResume(ctx, p)
+	case "thread.pr":
+		p, perr := decode[proto.ThreadPRParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.ThreadPR(ctx, p)
 	case "thread.list":
 		return s.Threads(ctx)
 	case "transcript.read":
