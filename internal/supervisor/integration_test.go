@@ -35,6 +35,42 @@ func testServer(t *testing.T) tmux.Server {
 	return srv
 }
 
+// waitCommand waits until tmux reports cmd as the command of target's
+// pane: for the moment after a window opens or respawns, tmux names the
+// shell or tmux itself, and a reconcile then reads a shell. Under load
+// (go test ./... runs packages at once) that moment is long.
+func waitCommand(t *testing.T, srv tmux.Server, target, cmd string) {
+	t.Helper()
+	ctx := context.Background()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		got, err := srv.Display(ctx, target, "#{pane_current_command}")
+		if err == nil && got == cmd {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pane %s runs %q (%v), want %q", target, got, err, cmd)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// waitDead waits until target's pane has exited (remain-on-exit keeps it).
+func waitDead(t *testing.T, srv tmux.Server, target string) {
+	t.Helper()
+	ctx := context.Background()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if got, _ := srv.Display(ctx, target, "#{pane_dead}"); got == "1" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pane %s still alive", target)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func testService(t *testing.T, srv tmux.Server, dir string) (*Service, *store.Store) {
 	t.Helper()
 	cfg := config.Default()
@@ -44,6 +80,11 @@ func testService(t *testing.T, srv tmux.Server, dir string) (*Service, *store.St
 	cfg.Paths.Projects = filepath.Join(dir, "projects")
 	cfg.Paths.Threads = filepath.Join(dir, "threads")
 	cfg.Paths.Work = filepath.Join(dir, "work")
+	// Nothing a test does reaches ~/.local/state/egdir, which the live
+	// daemon and a parallel run in another worktree share.
+	cfg.Paths.Database = filepath.Join(dir, "eg.db")
+	cfg.Paths.Socket = filepath.Join(dir, "eg.sock")
+	cfg.Paths.Log = filepath.Join(dir, "eg.log")
 	cfg.Profiles["sleeper"] = config.Profile{Command: []string{"sleep", "300"}, Interrupt: []string{"C-c"}}
 	st, err := store.Open(filepath.Join(dir, "eg.db"))
 	if err != nil {
@@ -64,6 +105,7 @@ func TestLifecycleEndToEnd(t *testing.T) {
 	if _, err := srv.NewSession(ctx, "main", "claude", proj, "sleep 300"); err != nil {
 		t.Fatal(err)
 	}
+	waitCommand(t, srv, "main:claude", "sleep")
 	svc, st := testService(t, srv, dir)
 	defer st.Close()
 	svc.Reconcile(ctx)
@@ -117,7 +159,7 @@ func TestLifecycleEndToEnd(t *testing.T) {
 	if perr != nil {
 		t.Fatal(perr)
 	}
-	time.Sleep(300 * time.Millisecond)
+	waitCommand(t, srv, launched.WindowID, "sleep")
 	svc.Reconcile(ctx)
 	if l, _ := svc.Agent(launched.ID); l.Command != "sleep" || l.Lifecycle != model.LifecycleLive {
 		t.Fatalf("launched agent: %+v", l)
@@ -133,7 +175,7 @@ func TestLifecycleEndToEnd(t *testing.T) {
 	if l, _ := svc.Agent(launched.ID); l.Observation.Activity != model.ActivityInterrupted || l.Observation.Source != model.SourceEg {
 		t.Fatalf("interrupt should be recorded as eg's own observation: %+v", l.Observation)
 	}
-	time.Sleep(400 * time.Millisecond)
+	waitDead(t, srv, launched.WindowID)
 	svc.Reconcile(ctx)
 	l, _ := svc.Agent(launched.ID)
 	if l.Lifecycle != model.LifecycleExited || !l.Dead {
@@ -150,6 +192,7 @@ func TestLifecycleEndToEnd(t *testing.T) {
 	if again.ID != launched.ID || again.WindowID != launched.WindowID {
 		t.Fatalf("resume made a new agent/window: %+v vs %+v", again, launched)
 	}
+	waitCommand(t, srv, again.WindowID, "sleep")
 
 	// A supervisor restart over the same database rediscovers the same agents without relaunching.
 	st.Close()
@@ -162,22 +205,7 @@ func TestLifecycleEndToEnd(t *testing.T) {
 	if err := svc2.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// A pane resumed just before may still show its shell for a moment.
 	state2 := svc2.State()
-	for i := 0; i < 30; i++ {
-		live := 0
-		for _, a := range state2.Agents {
-			if a.Lifecycle == model.LifecycleLive {
-				live++
-			}
-		}
-		if live == len(state2.Agents) {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-		svc2.Reconcile(ctx)
-		state2 = svc2.State()
-	}
 	if len(state2.Agents) != 2 {
 		t.Fatalf("after restart: %d agents", len(state2.Agents))
 	}
@@ -464,7 +492,8 @@ func TestWindowOperations(t *testing.T) {
 	if _, err := srv.NewWindow(ctx, "main", "two", dir, "sleep 300", nil); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(300 * time.Millisecond)
+	waitCommand(t, srv, "main:one", "sleep")
+	waitCommand(t, srv, "main:two", "sleep")
 	svc, st := testService(t, srv, dir)
 	defer st.Close()
 	svc.Reconcile(ctx)
@@ -516,6 +545,7 @@ func TestLaunchRecordsFreshPaneAndRefusesTakenNames(t *testing.T) {
 	if _, err := srv.NewSession(ctx, "main", "hidden", proj, "sleep 300"); err != nil {
 		t.Fatal(err)
 	}
+	waitCommand(t, srv, "main:hidden", "sleep")
 	svc, st := testService(t, srv, dir)
 	defer st.Close()
 	svc.skipCmd = "sleep" // pretend that pane is this program
@@ -529,6 +559,7 @@ func TestLaunchRecordsFreshPaneAndRefusesTakenNames(t *testing.T) {
 	if perr != nil {
 		t.Fatal(perr)
 	}
+	waitCommand(t, srv, first.WindowID, "sleep")
 	svc.Reconcile(ctx)
 	if err := srv.KillWindow(ctx, first.WindowID); err != nil {
 		t.Fatal(err)
