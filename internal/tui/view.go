@@ -609,7 +609,7 @@ func (m *Model) helpLines(width int) []string {
 	b.WriteString("   a line starting with : runs a command, the same ones the palette lists\n")
 	b.WriteString(" esc clears the line, then returns to the list; up and down pick another target without leaving the line, and up past the first row selects nothing\n")
 	b.WriteString("\n" + bold.Render(" the desk") + "\n")
-	b.WriteString(" " + m.keysFor("agent.enter") + " on an agent or shell pulls its real pane beside eg and puts the keys in it; " + m.keysFor("desk.release") + " gives it back to its window\n")
+	b.WriteString(" " + m.keysFor("agent.enter") + " on an agent or shell pulls its real pane beside eg, in place of what was there, and puts the keys in it; " + m.keysFor("desk.pull") + " adds a pane beside the others and " + m.keysFor("desk.release") + " gives one back to its window\n")
 	b.WriteString(" a permission ask is answered here with 1 2 3 or y n; any other ask in the agent's pane\n")
 	b.WriteString(" eg log AGENT and eg thread log THREAD print a conversation in a shell\n")
 	b.WriteString("\n" + bold.Render(" inside an agent's pane") + "\n")

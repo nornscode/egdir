@@ -1090,9 +1090,13 @@ func (m *Model) enter() tea.Cmd {
 		return nil
 	}
 	// The desk is the only way to look at an agent: its real pane comes
-	// beside eg with the keys. Where it cannot come (outside tmux, inside
-	// this machine's container), attach is the handoff.
+	// beside eg with the keys, in place of whatever was there; p is the
+	// key that adds a pane beside the others. Where it cannot come (outside
+	// tmux, inside this machine's container), attach is the handoff.
 	if ok, _ := m.deskable(a); ok {
+		if m.onDesk() && !m.atDesk(a) {
+			return tea.Sequence(append(m.clearDeskCmds(""), m.pull(a, true))...)
+		}
 		return m.pull(a, true)
 	}
 	return m.focusAgent()

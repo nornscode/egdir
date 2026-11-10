@@ -332,13 +332,13 @@ follow it and what each does.
 | `j` `k`        | move (headers are skipped); `g g` `G` top and bottom |
 | `i`, `m`       | type at the prompt: a folder or git URL makes a workspace; text goes to the selected agent or thread, or starts a thread in the selected workspace (on `main` it asks which project first, offering the last focused window's); `:` runs a command; `esc` clears, then returns to the list; up past the first row selects nothing |
 | `o`            | open the row's directory outside the terminal: Finder or the file manager on this machine, VS Code over ssh on a box (`[defaults] open` and `open_remote` in eg.toml override; `{dir}` and `{host}` are replaced); nothing can open a directory inside a container |
-| `enter`        | on an agent, a shell, or a thread with an agent, put the keys in its real pane, pulled onto the desk beside eg (attach where it cannot be pulled: outside tmux, or inside this machine's container); on a thread with no window, resume it; on a planned thread, start it; on a service row, attach to its window, which is its log; on a stopped workspace, start it; on any other heading, fold or unfold |
+| `enter`        | on an agent, a shell, or a thread with an agent, put the keys in its real pane, pulled onto the desk beside eg in place of whatever was there (attach where it cannot be pulled: outside tmux, or inside this machine's container); on a thread with no window, resume it; on a planned thread, start it; on a service row, attach to its window, which is its log; on a stopped workspace, start it; on any other heading, fold or unfold |
 | `f`            | attach: hand this whole terminal to the agent's pane (on a thread, its agent's); on the desk, zoom its pane |
 | `'`            | attach to the agent you were in last                      |
 | `n`            | next thread that needs you, then next window outside a thread; inside tmux its pane comes onto the desk; threads in review are `r`'s |
 | `r`            | next thread in review: inside tmux its agent comes onto the desk and its diff opens beside it |
 | `d`            | the thread's diff in a pane on the desk, since you last reviewed it; `thread.comment` and `thread.hold` are in the palette |
-| `p`, `P`       | pull the agent's pane onto the desk beside eg; release it to its own window (`desk.clear` in the palette releases them all) |
+| `p`, `P`       | pull the agent's pane onto the desk beside the panes already there, where Enter would replace them; release it to its own window (`desk.clear` in the palette releases them all) |
 | `1` `2` `3`, `y` `n` | answer an open permission ask (shown above the prompt); a digit on an empty prompt line answers too |
 | `tab`, `z`     | fold or unfold this level: the host, workspace, or thread under the cursor (on a window, what holds it) |
 | `c`            | new shell named `shell` in the selected thread's worktree, else the workspace's folder; asks nothing (`shell.new`) |

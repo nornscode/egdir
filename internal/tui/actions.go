@@ -123,7 +123,7 @@ func (m *Model) actions() []Action {
 		{"nav.bottom", "Go to bottom", always, func(m *Model) tea.Cmd { m.moveTo(len(m.rows) - 1); return nil }},
 		{"nav.page_down", "Page down", always, func(m *Model) tea.Cmd { m.move(m.bodyHeight() / 2); return nil }},
 		{"nav.page_up", "Page up", always, func(m *Model) tea.Cmd { m.move(-m.bodyHeight() / 2); return nil }},
-		{"agent.enter", "Enter: put the keys in the agent's real pane, pulled onto the desk beside eg (attach where it cannot be pulled); start or resume a thread with no agent; fold a heading", needsRows, (*Model).enter},
+		{"agent.enter", "Enter: put the keys in the agent's real pane, pulled onto the desk in place of what was there (p adds beside; attach where it cannot be pulled); start or resume a thread with no agent; fold a heading", needsRows, (*Model).enter},
 		{"agent.focus", "Attach: hand this whole terminal to the agent's pane; on the desk, zoom its pane", needsWindow, (*Model).focusAgent},
 		{"prompt.focus", "Type at the prompt: Enter sends to the selected agent, or starts a thread", always, func(m *Model) tea.Cmd { return m.setFocus(focusPrompt) }},
 		{"host.toggle", "Fold or unfold this level: the host, workspace, or thread under the cursor (on a window, what holds it)", needsRows, (*Model).toggleEnv},
@@ -147,7 +147,7 @@ func (m *Model) actions() []Action {
 			}
 			return nil
 		}},
-		{"desk.pull", "Pull the agent's real pane onto the desk, beside eg (tmux lays it out; the keys stay here)", func(m *Model) (bool, string) {
+		{"desk.pull", "Pull the agent's real pane onto the desk beside what is there (Enter replaces it instead; the keys stay here)", func(m *Model) (bool, string) {
 			return m.deskable(m.target())
 		}, func(m *Model) tea.Cmd { return m.pull(m.target(), false) }},
 		{"desk.release", "Release the agent from the desk: its pane goes back to its own window", func(m *Model) (bool, string) {
@@ -172,20 +172,11 @@ func (m *Model) actions() []Action {
 			}
 			return true, ""
 		}, func(m *Model) tea.Cmd {
-			e := m.deskEnv()
-			if e == nil {
+			cmds := m.clearDeskCmds("the desk is clear")
+			if cmds == nil {
 				return nil
 			}
-			var cmds []tea.Cmd
-			for key, r := range m.remoteDesk {
-				delete(m.remoteDesk, key)
-				for _, b := range m.envs {
-					if b.Name == r.Host {
-						cmds = append(cmds, m.call(b, "focus.release", proto.ReleaseParams{Session: r.Session}, nil, ""))
-					}
-				}
-			}
-			return tea.Batch(append(cmds, m.call(e, "desk.clear", proto.DeskClearParams{Client: e.client}, nil, "the desk is clear"))...)
+			return tea.Batch(cmds...)
 		}},
 		{"agent.interrupt", "Interrupt the agent (its profile's interrupt key); on a thread's row, close the thread", func(m *Model) (bool, string) {
 			if m.selectedThread() != nil {
@@ -486,4 +477,23 @@ func (m *Model) paletteItems(query string) []Action {
 		items[i] = s.a
 	}
 	return items
+}
+
+// clearDeskCmds releases every pane on the desk, box attaches included,
+// and flashes okf when it is given. nil when eg is not on a desk.
+func (m *Model) clearDeskCmds(okf string) []tea.Cmd {
+	e := m.deskEnv()
+	if e == nil {
+		return nil
+	}
+	var cmds []tea.Cmd
+	for key, r := range m.remoteDesk {
+		delete(m.remoteDesk, key)
+		for _, b := range m.envs {
+			if b.Name == r.Host {
+				cmds = append(cmds, m.call(b, "focus.release", proto.ReleaseParams{Session: r.Session}, nil, ""))
+			}
+		}
+	}
+	return append(cmds, m.call(e, "desk.clear", proto.DeskClearParams{Client: e.client}, nil, okf))
 }

@@ -2111,3 +2111,51 @@ func TestPagerScrollsAndCloses(t *testing.T) {
 		t.Fatalf("g then q: top %d, quit %v", p.top, cmd != nil)
 	}
 }
+
+// Enter puts one pane on the right: with another agent already on the desk
+// it clears the desk before pulling. p adds beside what is there.
+func TestEnterReplacesTheDeskAndPAddsBesideIt(t *testing.T) {
+	m, f := testModel(mixedState())
+	m.envs[0].client.Overview = "@1" // eg is on a desk
+	press(m, "esc")
+	other := m.envs[0].state.Agents[0]
+	other.Desk = "@2"
+	mm, cmd := m.Update(eventMsg{0, proto.Event{Type: "agent.changed", Agent: &other}})
+	run(mm.(*Model), cmd)
+	var target string
+	for _, a := range m.envs[0].state.Agents {
+		if a.ID != other.ID && a.Lifecycle == model.LifecycleLive && a.PaneID != "" {
+			target = a.Name
+			break
+		}
+	}
+	if target == "" {
+		t.Skip("no second live agent in the fixture")
+	}
+	selectAgent(t, m, target)
+	f.calls = nil
+	press(m, "enter")
+	methods := f.methods()
+	clear, pull := -1, -1
+	for i, mth := range methods {
+		if mth == "desk.clear" && clear < 0 {
+			clear = i
+		}
+		if mth == "desk.pull" {
+			pull = i
+		}
+	}
+	if clear < 0 || pull < 0 || clear > pull {
+		t.Fatalf("enter with a pane on the desk: want desk.clear then desk.pull, got %v", methods)
+	}
+	f.calls = nil
+	press(m, "p")
+	for _, mth := range f.methods() {
+		if mth == "desk.clear" {
+			t.Fatalf("p cleared the desk: %v", f.methods())
+		}
+	}
+	if _, ok := f.last("desk.pull"); !ok {
+		t.Fatalf("p did not pull: %v", f.methods())
+	}
+}
