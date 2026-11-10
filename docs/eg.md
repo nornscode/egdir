@@ -120,9 +120,8 @@ working, and new ones go under their workspace's folder.
 ## The prompt and threads
 
 `eg` opens as two lines: a footer that says `?` and `q`, and the prompt.
-Nothing is listed because nothing exists yet; the footer never names
-another key, and every other key is learned from `?`. The line typed at
-the prompt, together with what is selected, decides what happens:
+Nothing is listed because nothing exists yet. The line typed at the
+prompt, together with what is selected, decides what happens:
 
 - a folder (`/…` or `~/…`) or a git URL (`git@…`, `https://…`, or
   anything ending in `.git`) makes a workspace named after its last
@@ -197,7 +196,16 @@ nothing is selected. `esc` clears the line, then returns the keys to the
 list; `:` on an empty line opens the palette, `?` opens help; up and down
 pick another target without leaving the line, and up past the first row
 selects nothing, so a thread can be started in the only workspace when
-every row is a thread.
+every row is a thread. The prompt stays one line. A line that outgrows
+eg's pane, typed or pasted, moves into a popup over the whole window where
+it wraps, keeping the keys you are still typing: Enter there acts on it as
+Enter here does, `esc` hands it back to the prompt unsent.
+
+An error is a red block above the footer, wrapped to the pane and as many
+lines as it needs, and it stays until the next key, which still does what
+it does: it can land while you type. An action that does not apply says
+why the same way. The footer's flash is for successes. `:messages` lists
+the last twenty errors and flashes, newest first, with their times.
 
 While the selected agent has an ask open, a card sits above the prompt. A
 permission ask shows the tool, its argument, and the answers: `1` allow,
@@ -318,13 +326,19 @@ no state, and Enter pulls its pane like an agent's.
 
 ## The keyboard
 
-Navigate mode is the overview. The footer names `?` and `q` and nothing
-else, plus a fresh flash; `?` shows the keys that apply, in a tmux popup
-centred over eg's window as wide as the terminal allows (eg's own pager:
-`j` `k` and space scroll, `q` or `esc` close; drawn in eg's pane under
-`EG_TMUX=no` or where the popup cannot open); `:` or `ctrl+p` opens the palette, where every action is listed
-by name with its keys, and an action that does not apply says why. A key
-that waits for a second one (`g`, for `g g`) shows in the footer what may
+Navigate mode is the overview. The footer names `?` and `q`, and up to
+three keys that matter for the selected row, chosen as help chooses:
+the action applies now and that key reaches it here, on one line at 48
+columns; a fresh flash takes their room, and at the prompt, where those
+keys are text, they are not named. `?` shows the keys that apply, in a
+tmux popup centred over eg's window as wide as the terminal allows (eg's
+own pager: `j` `k` and space scroll, `q` or `esc` close; drawn in eg's
+pane under `EG_TMUX=no` or where the popup cannot open). `:` or `ctrl+p`
+opens the palette in the same popup, with the same fallback: the filter
+line on top, the matches below, up and down to move, Enter runs, `esc`
+closes. Blank it lists what applies, as help does; typing finds every
+action by name or id, and one that does not apply says why. A key that
+waits for a second one (`g`, for `g g`) shows in the footer what may
 follow it and what each does.
 
 | key            | action                                                   |
