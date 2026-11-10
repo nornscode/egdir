@@ -150,8 +150,15 @@ func (m *Model) viewHeader() string {
 
 // viewPrompt is the prompt line. Its prompt says what Enter does when that
 // matters: the selected agent or thread the line goes to, the workspace a
-// thread starts in, or a bare > when nothing is selected.
+// thread starts in, or a bare > when nothing is selected. A line too long
+// for the pane opens in the editor popup.
 func (m *Model) viewPrompt() string {
+	m.line.Prompt = m.promptText()
+	return ansi.Truncate(m.line.View(), m.width, "")
+}
+
+// promptText says what the line goes to.
+func (m *Model) promptText() string {
 	p := "> "
 	switch {
 	case m.selectedThread() != nil:
@@ -172,8 +179,7 @@ func (m *Model) viewPrompt() string {
 			}
 		}
 	}
-	m.line.Prompt = p
-	return ansi.Truncate(m.line.View(), m.width, "")
+	return p
 }
 
 // viewMain is the list: eg's pane holds nothing else. What an agent is
