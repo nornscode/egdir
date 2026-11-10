@@ -48,6 +48,7 @@ type Paths struct {
 type Supervisor struct {
 	Poll            Duration `toml:"poll"`              // how often tmux is read
 	StaleAfter      Duration `toml:"stale_after"`       // a working claim older than this is shown as stale
+	StuckAfter      Duration `toml:"stuck_after"`       // working with no hook event this long is failed ("no event for 20m"); 0 never
 	Containers      Duration `toml:"containers"`        // how often managed containers are read (slower: docker exec)
 	ForgetGoneAfter Duration `toml:"forget_gone_after"` // drop the record of a window gone this long; 0 keeps forever
 	IdleExit        Duration `toml:"idle_exit"`         // an on-demand daemon exits after this long with no client; 0 never
@@ -173,7 +174,7 @@ func Default() Config {
 			Events: filepath.Join(state, "events"), Workspaces: filepath.Join(state, "workspaces"),
 			Projects: filepath.Join(home, "projects"), Work: filepath.Join(home, "work"), Threads: filepath.Join(home, "threads"), Log: filepath.Join(state, "eg.log"),
 		},
-		Supervisor: Supervisor{Poll: Duration{2 * time.Second}, StaleAfter: Duration{10 * time.Minute}, Containers: Duration{6 * time.Second}, ForgetGoneAfter: Duration{7 * 24 * time.Hour}, IdleExit: Duration{15 * time.Minute}},
+		Supervisor: Supervisor{Poll: Duration{2 * time.Second}, StaleAfter: Duration{10 * time.Minute}, StuckAfter: Duration{20 * time.Minute}, Containers: Duration{6 * time.Second}, ForgetGoneAfter: Duration{7 * 24 * time.Hour}, IdleExit: Duration{15 * time.Minute}},
 		Tmux:       Tmux{MainSession: "main", ReturnKey: "g", DeskWidth: 48},
 		Keys:       DefaultKeys(),
 		Hosts:      map[string]Host{},
@@ -323,6 +324,9 @@ func merge(cfg *Config, f Config, meta toml.MetaData) {
 	}
 	if set("supervisor", "stale_after") {
 		cfg.Supervisor.StaleAfter = f.Supervisor.StaleAfter
+	}
+	if set("supervisor", "stuck_after") {
+		cfg.Supervisor.StuckAfter = f.Supervisor.StuckAfter
 	}
 	if set("supervisor", "containers") {
 		cfg.Supervisor.Containers = f.Supervisor.Containers

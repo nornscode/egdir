@@ -208,6 +208,7 @@ func (s *Service) loop(ctx context.Context) {
 		case <-fast.C:
 			s.reconcileLocal(ctx)
 			s.pollHookFiles(ctx)
+			s.checkStuck(ctx)
 			s.pollTranscripts(ctx)
 			s.sweep(ctx)
 			if s.busy() {
