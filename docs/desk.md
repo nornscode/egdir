@@ -225,7 +225,9 @@ only what changes what you do next:
   asking nothing. Agents come only from threads, by typing at the
   prompt. `agent.launch` leaves the TUI and the palette; `eg launch`
   stays in the CLI for the box's `main`.
-- On the desk the list keeps two columns of air before the pane border.
+- No blank line between the workspaces of one host; a host's group is
+  one block. On the desk the list keeps two columns of air before the
+  pane border.
 
 ## Slices
 
