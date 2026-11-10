@@ -2675,10 +2675,14 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 			loose = append(loose, a)
 		}
 	}
+	// Rows keep the order their windows were made in. tmux's own index moves
+	// when a pane is joined to the desk and given back, and a list that
+	// reshuffles under the cursor is worse than one that ignores eg move.
 	order := func(agents []*proto.AgentView) {
 		sort.SliceStable(agents, func(i, j int) bool {
-			if agents[i].Index != agents[j].Index {
-				return agents[i].Index < agents[j].Index // tmux's own order, so moving a window moves its row
+			ci, cj := windowSeq(agents[i]), windowSeq(agents[j])
+			if ci != cj {
+				return ci < cj
 			}
 			return agents[i].Name < agents[j].Name
 		})
@@ -3034,4 +3038,13 @@ func debugf(format string, args ...any) {
 	}
 	defer f.Close()
 	fmt.Fprintf(f, time.Now().Format("15:04:05.000 ")+format+"\n", args...)
+}
+
+// windowSeq is the window's place in creation order: tmux window ids count
+// up as windows are made. An agent with no window sorts by its tmux index.
+func windowSeq(a *proto.AgentView) int {
+	if n, err := strconv.Atoi(strings.TrimPrefix(a.WindowID, "@")); err == nil && a.WindowID != "" {
+		return n
+	}
+	return 1_000_000 + a.Index
 }
