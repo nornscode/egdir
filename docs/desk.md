@@ -1,6 +1,7 @@
 # The desk: the plan
 
-Status: in progress, 2026-11-10. Slices A, B, and C are on main. The
+Status: in progress, 2026-11-10. Slices A, B, and C are on main; G is
+open as thread `desk-G` on the box. The
 reasoning is in [direction.md](direction.md) and in
 [landscape.md](landscape.md): "Do not build or compete with a
 multiplexer." This page is the implementation plan and the brief for
@@ -192,6 +193,40 @@ Not a multiplexer: no terminal emulation in Go, no pane mirror, no
 screen stream. Not a runtime: it runs no model loop. No per-tool
 adapters. The decisions in [landscape.md](landscape.md) stand.
 
+### The desk is the only mode
+
+Decided 2026-11-10, after a day on the desk. There is no second way to
+look at an agent. Enter on an agent pulls its real pane beside eg; the
+conversation panel that eg drew from the transcript leaves the TUI, and
+eg's pane is only the list, the prompt, and the footer. `f` keeps zooming
+and attaching. A box agent or shell pulls the same way, as a local pane
+running the ssh attach `f` already uses, so entering something on the
+box no longer takes the whole screen. The transcript renderer stays
+behind `eg log` and `eg thread log`, folding included. `eg back` ends an
+ssh attach and returns the keys without needing a supervisor: the ssh is
+the TUI's own child.
+
+### The list column
+
+Less is more. The column is read a hundred times a day, so it carries
+only what changes what you do next:
+
+- The header is what needs you, "1 needs you · 1 to review", and
+  nothing when nothing does. No agent and window counts, no clock.
+- A host is one word, shown only when there are two hosts. No hostname,
+  no count.
+- The glyph carries working and idle; a word appears only for waiting,
+  review, and failed. The age column stays, right-aligned.
+- Listeners nobody declared fold into one dim line, "6 listening";
+  Enter unfolds. Gone agents are not listed at all (`eg ls -a` and
+  `eg forget` still know them). Two or more shells in one workspace
+  fold into "2 shells"; one shell is a row.
+- `c` opens a shell in the selected workspace or thread, named `shell`,
+  asking nothing. Agents come only from threads, by typing at the
+  prompt. `agent.launch` leaves the TUI and the palette; `eg launch`
+  stays in the CLI for the box's `main`.
+- On the desk the list keeps two columns of air before the pane border.
+
 ## Slices
 
 ### A. The desk
@@ -241,10 +276,31 @@ the one grammar (`j`/`k`, Tab, Enter, `:`, a prefix that shows what
 comes next). The prompt stays as the minibuffer. This is the editor's
 half of the frame; the desk's real panes sit beside it.
 
+### G. The desk is the only mode, and the list column
+
+The two sections above. Enter pulls; the panel code leaves `internal/tui`
+(the transcript package and `eg log` stay); a box agent pulls as a pane
+running the ssh attach, released the way a local pane is; `eg back`
+works with no supervisor; `c` is `shell.new`; the header, host rows,
+state words, folded listeners and shells, no gone rows. Two defects seen
+the same day: the Mac's on-demand supervisor stopped once without a
+line in its log, so every exit path logs why; and `eg back` from the
+tmux key did nothing while it waited for a new supervisor.
+
+Files: `internal/tui` (view, actions, keys, the panel's removal),
+`internal/supervisor/handoff.go` and `desk.go` (remote pull, back
+without a daemon), `internal/supervisor/server.go` (exit logging),
+`cmd/eg/main.go`, `internal/config` (`shell.new` replaces
+`agent.launch` in the TUI's actions and `DefaultKeys`), `docs/eg.md`
+(the panel paragraphs go, the key table), `AGENTS.md` if a verb changes.
+Tests on the private tmux server for pull of a local and a fake remote
+pane, `c`, the folded rows, and the header.
+
 ## Merge order
 
 A first; everything else becomes a pane on it. Then B, since review is
-the bottleneck. C, D, E, and F in any order. Docs with each slice for what
+the bottleneck. G next, since it changes what every other slice draws
+into. D, E, and F in any order. Docs with each slice for what
 it changes, and a final pass on `docs/eg.md` and `AGENTS.md`.
 
 ## Rules for every slice
