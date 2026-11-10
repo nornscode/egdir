@@ -398,13 +398,12 @@ func (m *Model) actions() []Action {
 			return true, ""
 		}, (*Model).toggleColumn},
 		{"palette.open", "Command palette", always, func(m *Model) tea.Cmd { return m.openPalette("") }},
-		{"help.toggle", "Help", always, func(m *Model) tea.Cmd {
+		{"help.toggle", "Help: inside tmux a popup over the whole window, else in eg's pane", always, func(m *Model) tea.Cmd {
 			if m.mode == modeHelp {
 				m.mode = modeNav
-			} else {
-				m.mode = modeHelp
+				return nil
 			}
-			return nil
+			return m.openHelp()
 		}},
 		{"app.quit", "Quit (agents keep running)", always, func(m *Model) tea.Cmd { return m.quit() }},
 	}

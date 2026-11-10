@@ -131,6 +131,16 @@ func run(args []string) error {
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil
+	case "pager":
+		// What the TUI's help popup runs: eg pager [--rm] FILE.
+		rm := len(args) > 0 && args[0] == "--rm"
+		if rm {
+			args = args[1:]
+		}
+		if len(args) != 1 {
+			return fmt.Errorf("usage: eg pager [--rm] FILE")
+		}
+		return tui.Pager(args[0], rm)
 	case "stop":
 		return cmdStop(cfg)
 	case "thread":

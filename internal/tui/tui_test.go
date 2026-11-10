@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -2047,5 +2048,66 @@ func TestWFoldsEgToAColumn(t *testing.T) {
 	press(m, "w")
 	if m.column || len(widths) != 2 || widths[1] != 120 {
 		t.Fatalf("w back: column %v widths %v", m.column, widths)
+	}
+}
+
+// Inside tmux, ? opens help in a popup over the whole window, laid out for
+// the popup's width; where the popup fails, and outside tmux, help is drawn
+// in eg's pane.
+func TestHelpIsAPopupInsideTmux(t *testing.T) {
+	m, _ := testModel(mixedState())
+	m.envs[0].client = proto.ClientInfo{TTY: "/dev/pts/1", Overview: "@1", Pane: "%1"}
+	m.windowWidth = func(proto.ClientInfo) int { return 200 }
+	m.width = 48 // eg's pane on the desk
+	var got []string
+	m.popup = func(c proto.ClientInfo, lines []string) error {
+		if c.Pane != "%1" {
+			t.Fatalf("popup on %+v", c)
+		}
+		got = lines
+		return nil
+	}
+	press(m, "esc")
+	press(m, "?")
+	if m.mode != modeNav || len(got) == 0 {
+		t.Fatalf("? inside tmux: mode %v, %d lines", m.mode, len(got))
+	}
+	wide := 0
+	for _, l := range got {
+		wide = max(wide, ansi.StringWidth(l))
+	}
+	if wide <= 60 || wide > popupWidth(200)-2 {
+		t.Fatalf("help laid out %d wide for a %d-column popup", wide, popupWidth(200))
+	}
+	m.popup = func(proto.ClientInfo, []string) error { return errors.New("no popups here") }
+	press(m, "?")
+	if m.mode != modeHelp {
+		t.Fatalf("a failed popup draws help in eg's pane: %v", m.mode)
+	}
+	press(m, "esc")
+	m.envs[0].client = proto.ClientInfo{}
+	press(m, "?")
+	if m.mode != modeHelp {
+		t.Fatalf("outside tmux help is in eg's pane: %v", m.mode)
+	}
+}
+
+func TestPagerScrollsAndCloses(t *testing.T) {
+	lines := make([]string, 30)
+	for i := range lines {
+		lines[i] = "line " + strconv.Itoa(i)
+	}
+	p := &pager{lines: lines}
+	p.Update(tea.WindowSizeMsg{Width: 40, Height: 10})
+	p.Update(keyMsg("G"))
+	if p.top != 30-9 {
+		t.Fatalf("G: top %d", p.top)
+	}
+	if v := ansi.Strip(p.View().Content); !strings.Contains(v, "line 29") || !strings.Contains(v, "22–30 of 30") {
+		t.Fatalf("view at the end:\n%s", v)
+	}
+	p.Update(keyMsg("g"))
+	if _, cmd := p.Update(keyMsg("q")); p.top != 0 || cmd == nil {
+		t.Fatalf("g then q: top %d, quit %v", p.top, cmd != nil)
 	}
 }
