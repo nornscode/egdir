@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -183,6 +184,35 @@ type Model struct {
 
 	tunnels map[string]*tunnelState                                 // "host/ws/port" -> the ssh -L t opened, while eg runs
 	forward func(box *remote.Target, port int) (*liveTunnel, error) // how t opens one; tests swap it
+}
+
+// attachCmd is a handoff's command run in this terminal, recorded by pid
+// while it runs so `eg back` can end it with no supervisor to ask.
+type attachCmd struct {
+	*exec.Cmd
+	key string
+}
+
+func (c *attachCmd) SetStdin(r io.Reader)  { c.Stdin = r }
+func (c *attachCmd) SetStdout(w io.Writer) { c.Stdout = w }
+func (c *attachCmd) SetStderr(w io.Writer) { c.Stderr = w }
+
+func (c *attachCmd) Run() error {
+	if err := c.Start(); err != nil {
+		return err
+	}
+	remote.RecordAttach(c.key, c.Process.Pid)
+	defer remote.ClearAttach(c.key)
+	return c.Wait()
+}
+
+// attachKey names this terminal's attach record: the tmux client eg runs
+// in, as eg back is told it by '#{client_tty}'.
+func (m *Model) attachKey() string {
+	if e := m.localEnv(); e != nil && e.Box == nil {
+		return remote.AttachKey(e.client.TTY)
+	}
+	return remote.AttachKey(tmuxClient(m.cfg).TTY)
 }
 
 // Messages.
@@ -1641,8 +1671,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			argv = e.Box.Wrap(argv)
 			e.Box.SetLastFocus(res.Session)
 		}
-		cmd := exec.Command(argv[0], argv[1:]...)
-		return m, tea.ExecProcess(cmd, func(err error) tea.Msg { return execDone{msg.env, res.Session} })
+		cmd := &attachCmd{Cmd: exec.Command(argv[0], argv[1:]...), key: m.attachKey()}
+		return m, tea.Exec(cmd, func(err error) tea.Msg { return execDone{msg.env, res.Session} })
 	case execDone:
 		if msg.env >= len(m.envs) {
 			return m, nil

@@ -75,8 +75,12 @@ so bind it there:
 bind-key g run-shell "~/.local/bin/eg back"   # ~/.tmux.conf on the laptop
 ```
 
-On the laptop `eg back` releases the viewer session it last handed out,
-which ends the ssh and returns you to the TUI.
+`eg back` needs no supervisor for this. The ssh is the TUI's own child,
+recorded by pid under the tmux client it runs for
+(`~/.local/state/egdir/attach/`), so `eg back` ends it with a signal and
+the terminal is the TUI's again; the TUI then releases the box's viewer
+session. On a desk, `eg back` selects eg's pane with plain tmux. Only
+when neither applies does it ask the supervisor.
 
 The shared ssh master is opened with a pty (so both ends send without
 delay) and kept open; keepalives drop it within a minute of the box going

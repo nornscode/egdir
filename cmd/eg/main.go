@@ -148,6 +148,9 @@ func run(args []string) error {
 	if cmd == "ls" && slices.Contains(args, "-a") {
 		return cmdLsAll(ctx, cfg, args)
 	}
+	if cmd == "back" && backLocally(ctx, cfg, args) {
+		return nil
+	}
 	c, err := connect(cfg)
 	if err != nil {
 		return err
@@ -946,6 +949,47 @@ func cmdFocus(ctx context.Context, c *client.Client, args []string) error {
 		_ = c.Call(ctx, "focus.release", proto.ReleaseParams{Session: res.Session}, nil)
 	}
 	return err
+}
+
+// backLocally is eg back when no supervisor is needed, which is the
+// common case and must not wait for an on-demand one to start: an ssh
+// attach the TUI runs for this client is its own child and ends with a
+// signal, and on a desk the keys go back to eg's pane with plain tmux.
+// It reports whether it did either.
+func backLocally(ctx context.Context, cfg config.Config, args []string) bool {
+	tty := ""
+	if len(args) > 0 {
+		tty = args[0]
+	}
+	if tty == "" {
+		tty = clientInfo(cfg).TTY
+	}
+	if remote.EndAttach(remote.AttachKey(tty)) || (len(args) == 0 && remote.EndAttach("")) {
+		return true
+	}
+	if tty == "" {
+		return false
+	}
+	return backToDesk(ctx, tmux.Server{SocketName: cfg.Tmux.SocketName}, tty)
+}
+
+// backToDesk selects eg's pane, unzoomed, when the client at tty is on a desk.
+func backToDesk(ctx context.Context, srv tmux.Server, tty string) bool {
+	window, err := srv.DisplayClient(ctx, tty, "#{window_id}")
+	if err != nil || window == "" {
+		return false
+	}
+	panes, err := srv.WindowPanes(ctx, window)
+	if err != nil {
+		return false
+	}
+	for _, p := range panes {
+		if p.IsDesk {
+			_ = srv.Unzoom(ctx, window)
+			return srv.SelectPane(ctx, p.PaneID) == nil
+		}
+	}
+	return false
 }
 
 func cmdBack(ctx context.Context, c *client.Client, args []string) error {
