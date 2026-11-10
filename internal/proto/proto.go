@@ -435,6 +435,12 @@ type ThreadServeParams struct {
 	Wait       int      `json:"wait,omitempty"` // seconds to wait for the ready checks; 0 is two minutes, negative not at all
 }
 
+// ThreadShellParams opens the thread's shell, <thread>-sh, in its first
+// worktree with the env of the services it owns, or finds the one open.
+type ThreadShellParams struct {
+	ThreadRef
+}
+
 // ThreadResumeParams resumes a thread's agent: the workspace is started if
 // it is stopped, and the profile's resume_session argv runs in the thread's
 // agent window with the session the thread remembers (its plain resume argv

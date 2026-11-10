@@ -363,6 +363,19 @@ func (m *Model) actions() []Action {
 			}
 			return needsWorkspace(m)
 		}, (*Model).newShell},
+		{"thread.shell", "The thread's shell, <thread>-sh in its first worktree, onto the desk with the keys in it; opened first if it has none, with the ports and database URLs of the services the thread owns", func(m *Model) (bool, string) {
+			th := m.selectedThread()
+			switch {
+			case th == nil:
+				return false, "no thread selected"
+			case th.Planned:
+				return false, th.Name + " is planned; enter starts it"
+			}
+			if ws := m.selectedWorkspace(); ws != nil && stopped(*ws) {
+				return false, ws.Name + " is stopped"
+			}
+			return true, ""
+		}, (*Model).threadShell},
 		{"window.rename", "Rename the window", func(m *Model) (bool, string) {
 			if m.selected() == nil {
 				return false, "no window selected"

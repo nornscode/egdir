@@ -464,13 +464,27 @@ func (s *Service) shellProfile() (string, *proto.Error) {
 	return "", &proto.Error{Code: proto.ErrBadRequest, Message: "no shell profile: add [profiles.shell] with command = [] to eg.toml"}
 }
 
-// openThreadShell opens a thread's shell, <thread>-sh, in dir.
+// openThreadShell opens a thread's shell, <thread>-sh, in dir, with the
+// env of the services the thread owns (threadShellEnv).
 func (s *Service) openThreadShell(ctx context.Context, wsID, thread, threadID, dir string) (proto.AgentView, *proto.Error) {
 	profile, perr := s.shellProfile()
 	if perr != nil {
 		return proto.AgentView{}, perr
 	}
-	return s.Launch(ctx, proto.LaunchParams{Workspace: wsID, Name: threadShellName(thread), Profile: profile, Dir: dir, Env: map[string]string{"EGDIR_THREAD": threadID}})
+	env := map[string]string{}
+	s.mu.Lock()
+	w, t := s.workspaces[wsID], s.threads[threadID]
+	var ws model.Workspace
+	var th model.Thread
+	if w != nil && t != nil {
+		ws, th = *w, *t
+	}
+	s.mu.Unlock()
+	if th.ID != "" {
+		env = s.threadShellEnv(ws, th)
+	}
+	env["EGDIR_THREAD"] = threadID
+	return s.Launch(ctx, proto.LaunchParams{Workspace: wsID, Name: threadShellName(thread), Profile: profile, Dir: dir, Env: env})
 }
 
 // launchInThread starts an agent in an open thread (agent.launch with a

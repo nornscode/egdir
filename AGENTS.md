@@ -67,7 +67,9 @@ instead; a thread may hold several agents, and its state is the worst of
 theirs.
 `eg thread new NAME -m TEXT --later` plans a thread, a name and a prompt
 with no worktrees or agent yet, and `eg thread start THREAD` opens it.
-`eg thread resume THREAD` starts a stopped workspace and resumes the thread's
+`eg thread shell THREAD` opens the thread's shell, `THREAD-sh`, in its
+first worktree with the ports and database URLs of the services it owns,
+or names the one open. `eg thread resume THREAD` starts a stopped workspace and resumes the thread's
 agents; `ls|show|close|log` as before. A thread whose agent stopped with a
 diff that moved since it was last reviewed is in review: `eg attention`
 lists it apart, `eg thread diff THREAD` prints the diff, and `eg thread
