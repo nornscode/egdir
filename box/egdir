@@ -21,6 +21,8 @@ Commands:
                                 shell when no agent runs in the pane
                                 thread is the one whose directory holds the window's cwd
                                 a window outside '$SESSION' shows as <session>:<window>
+                                a running service of a workspace follows its windows as
+                                <workspace>/<component>: running or ready, its checkout, its port
   threads                       threads: name, workspace, branch, open or closed, dir
   tail <window> [lines]         what a window shows now (default 40 lines)
   send <window> <text...>       type into a window and press Enter
@@ -63,7 +65,8 @@ cmd_status() {
   printf '%-18s %-8s %-14s %-28s %-8s %-4s %s\n' WINDOW STATE THREAD DIR IDLE BELL LAST
   # One row per window: main's by name, every other tmux session's and every running managed
   # workspace's as workspace:window. State is the window's hook event file under $STATE/events;
-  # thread is the one whose directory holds the pane's cwd.
+  # thread is the one whose directory holds the pane's cwd. A session whose folder has egdir.json
+  # adds a row per running service, workspace/component, found by a listening port in its panes.
   runtime status | while IFS=$'\t' read -r w state thread dir age bell last; do
     printf '%-18s %-8s %-14s %-28s %-8s %-4s %s\n' "$w" "$state" "$thread" "$dir" "$age" "$bell" "$last"
   done

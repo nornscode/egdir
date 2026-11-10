@@ -33,6 +33,7 @@ OUTGOING = ROOT / "outgoing"
 RECIPES = ROOT / "runtime/recipes"
 LABEL = "dev.egdir.workspace"
 MAIN = "main"  # the host workspace at ~/projects; every other tmux session is a host workspace too
+RECIPE = "egdir.json"  # a host workspace's recipe, at the root of its folder, in the schema of runtime/recipes
 NAME = r"[a-z][a-z0-9-]{0,39}"
 DBNAME = r"[a-z][a-z0-9_]{0,62}"
 HOME = "/home/workspace"
@@ -155,6 +156,17 @@ def host_sessions():
     return found
 
 
+def work_folders():
+    """Workspace folders under ~/work ($EGDIR_WORK) as name -> folder: the workspaces eg made or
+    adopted on this box, whether or not their session is open. A running one is in host_sessions()
+    too, and that entry wins, so a stopped workspace's threads still list under its name."""
+    root = Path(os.environ.get("EGDIR_WORK") or Path.home() / "work")
+    try:
+        return {p.name: p.as_posix() for p in sorted(root.iterdir()) if p.is_dir() and not p.name.startswith(".")}
+    except OSError:
+        return {}
+
+
 def folder_threads(sessions, found):
     """Threads a workspace folder holds under threads/ that no record describes yet: one open
     thread per directory, named after it, belonging to the folder's session."""
@@ -195,7 +207,7 @@ def thread_rows(found=None, workspaces=None, sessions=None):
     A managed workspace shows by name, a host workspace by its session; any other id as itself.
     Threads are the supervisor's records plus the threads/ directories of each session's folder."""
     names = {w.get("id"): w["name"] for w in (records() if workspaces is None else workspaces)}
-    sessions = host_sessions() if sessions is None else sessions
+    sessions = {**work_folders(), **host_sessions()} if sessions is None else sessions
     found = threads() if found is None else found
     rows = []
     for record in [*found, *folder_threads(sessions, found)]:
@@ -778,23 +790,162 @@ def window_rows(record):
     return rows
 
 
+# Services of a host workspace: the components of its egdir.json that have a run command.
+# A service is running when a process in one of the session's panes listens on a port: in
+# the window named after the component (where `eg workspace up` runs it), else any pane of
+# the session on the component's declared port. Observed from tmux, ss, and ps; nothing
+# here starts or stops anything, and a workspace with no egdir.json has no service rows.
+
+def host_services(folder):
+    """The components of folder/egdir.json with a run command, in file order: name -> path, port, ready.
+    Read leniently: a file eg would reject, or none, gives no services, and never breaks status."""
+    try:
+        components = json.loads((Path(folder) / RECIPE).read_text()).get("components")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    found = {}
+    for cname, component in components.items() if isinstance(components, dict) else []:
+        if not isinstance(component, dict) or not isinstance(component.get("run"), str) or not component["run"]:
+            continue
+        port, ready, path = component.get("port"), component.get("ready"), component.get("path")
+        found[cname] = {"path": path if isinstance(path, str) and path else cname,
+                        "port": port if isinstance(port, int) and not isinstance(port, bool) else None,
+                        "ready": ready if isinstance(ready, str) and ready else None}
+    return found
+
+
+def session_panes(sname):
+    """Every pane of host session sname as (pane pid, window name, window activity); [] when it is gone."""
+    result = subprocess.run(["tmux", "list-panes", "-s", "-t", sname, "-F", "#{pane_pid}|#{window_name}|#{window_activity}"],
+                            capture_output=True, text=True)
+    panes = []
+    for line in result.stdout.splitlines() if result.returncode == 0 else []:
+        pid, wname, activity = line.split("|", 2)
+        if pid.isdigit():
+            panes.append((int(pid), wname, int(activity) if activity.isdigit() else 0))
+    return panes
+
+
+def parse_ss(text):
+    """(port, pid) for each listening socket in `ss -ltnpH` output; a socket whose process ss
+    cannot name has pid 0, and a port bound on v4 and v6 is one server."""
+    found, seen = [], set()
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) < 4 or fields[0] != "LISTEN":
+            continue
+        _, _, port = fields[3].rpartition(":")
+        pid = re.search(r"pid=(\d+)", line)
+        if not port.isdigit() or int(port) in seen:
+            continue
+        seen.add(int(port))
+        found.append((int(port), int(pid.group(1)) if pid else 0))
+    return found
+
+
+def listening_ports():
+    """Listening TCP ports on this host with the pid that holds each, from ss; [] where ss is missing."""
+    try:
+        result = subprocess.run(["ss", "-ltnpH"], capture_output=True, text=True)
+    except OSError:
+        return []
+    return parse_ss(result.stdout) if result.returncode == 0 else []
+
+
+def parent_pids():
+    """pid -> parent pid for every process, from ps; {} when ps fails."""
+    try:
+        result = subprocess.run(["ps", "-eo", "pid=,ppid="], capture_output=True, text=True)
+    except OSError:
+        return {}
+    parents = {}
+    for line in result.stdout.splitlines() if result.returncode == 0 else []:
+        fields = line.split()
+        if len(fields) == 2 and fields[0].isdigit() and fields[1].isdigit():
+            parents[int(fields[0])] = int(fields[1])
+    return parents
+
+
+def owner_pane(pid, parents, pane_pids):
+    """The pane pid that pid runs under (itself included), or None when no pane holds it."""
+    seen = set()
+    while pid and pid not in seen:
+        if pid in pane_pids:
+            return pid
+        seen.add(pid)
+        pid = parents.get(pid)
+    return None
+
+
+def service_ready(port, path):
+    """Whether the service's ready path answers on 127.0.0.1:port, with a second to do it."""
+    try:
+        with urlopen(f"http://127.0.0.1:{port}{path}", timeout=1) as response:
+            return response.status < 500
+    except urllib.error.HTTPError as error:
+        return error.code < 500
+    except (OSError, ValueError):
+        return False
+
+
+def service_rows(sname, folder):
+    """The running services of host session sname, whose folder holds the recipe: one row per
+    component in recipe order, in status_rows' row shape, with the port in `message`. A service
+    with no listener has no row; a window's activity is the row's when the service has one."""
+    services = host_services(folder)
+    panes = session_panes(sname) if services else []
+    listeners = listening_ports() if panes else []
+    if not listeners:
+        return []
+    parents, pane_pids = parent_pids(), {pid for pid, _, _ in panes}
+    by_pane = {}
+    for port, pid in listeners:
+        owner = owner_pane(pid, parents, pane_pids)
+        if owner is not None:
+            by_pane.setdefault(owner, set()).add(port)
+    rows = []
+    for cname, spec in services.items():
+        held = [(pid, wname, activity) for pid, wname, activity in panes if wname == cname and by_pane.get(pid)]
+        if held:
+            pid, wname, activity = held[0]
+            port = min(by_pane[pid])
+        else:
+            held = [(pid, wname, activity) for pid, wname, activity in panes if spec["port"] in by_pane.get(pid, ())]
+            if not held:
+                continue
+            _, wname, activity = held[0]
+            port = spec["port"]
+        state = "ready" if spec["ready"] and service_ready(port, spec["ready"]) else "running"
+        rows.append({"name": cname, "window": wname, "port": port, "path": (PurePosixPath(folder) / spec["path"]).as_posix(),
+                     "activity": activity, "bell": False, "command": None, "state": state,
+                     "event": None, "message": None, "thread": ""})
+    return rows
+
+
 def status_line(label, row, fallback):
     """One tab-separated line for `egdir status`: label, state, thread or -, path, idle age, bell, last event."""
-    idle = int(time.time()) - row["activity"]
-    age = f"{idle}s" if idle < 60 else f"{idle // 60}m" if idle < 3600 else f"{idle // 3600}h"
+    idle = int(time.time()) - row["activity"] if row.get("activity") is not None else None
+    age = "-" if idle is None else f"{idle}s" if idle < 60 else f"{idle // 60}m" if idle < 3600 else f"{idle // 3600}h"
     last = f"{row['event']} {(row['message'] or '')[:60]}".strip() if row["event"] else fallback
     return f"{label}\t{row['state']}\t{row['thread'] or '-'}\t{row['path']}\t{age}\t{'yes' if row['bell'] else '-'}\t{last}"
 
 
 def status_rows():
     """Every window on the box for `egdir status`, one tab-separated line each: main's windows by
-    name, every other host session's as session:window, then each running managed workspace's as
-    workspace:window. Columns: label, state, thread or -, path, idle age, bell, last event."""
+    name, every other host session's as session:window, each followed by the session's running
+    services as session/component, then each running managed workspace's as workspace:window.
+    Columns: label, state, thread or -, path, idle age, bell, last event; a service row's state
+    is running, or ready when its ready path answers, and its last column names the port."""
     home = str(Path.home())
-    for sname, path in sorted(host_sessions().items(), key=lambda item: (item[0] != MAIN, item[0])):
+
+    def shown(path):
+        return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
+
+    for sname, folder in sorted(host_sessions().items(), key=lambda item: (item[0] != MAIN, item[0])):
         for row in main_windows(sname):
-            shown = "~" + row["path"][len(home):] if row["path"] == home or row["path"].startswith(home + "/") else row["path"]
-            print(status_line(row["name"] if sname == MAIN else f"{sname}:{row['name']}", {**row, "path": shown}, "-"))
+            print(status_line(row["name"] if sname == MAIN else f"{sname}:{row['name']}", {**row, "path": shown(row["path"])}, "-"))
+        for row in service_rows(sname, folder):
+            print(status_line(f"{sname}/{row['name']}", {**row, "path": shown(row["path"])}, f"port {row['port']}"))
     for record in records():
         if record.get("state") not in ("ready", "failed"):
             continue

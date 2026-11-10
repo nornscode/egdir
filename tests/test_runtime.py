@@ -260,10 +260,11 @@ class ThreadTests(unittest.TestCase):
                                 ("tidy", "demo", "tidy", "open", "/workspace/threads/tidy")])
 
 
-def fake_tmux(sessions, windows=None, docker=None):
+def fake_tmux(sessions, windows=None, docker=None, panes=None):
     """A subprocess.run stand-in: `tmux list-sessions` answers from sessions (name -> folder),
-    `tmux list-windows -t NAME` from windows (name -> CompletedProcess), and anything run
-    through docker (a managed workspace's tmux) with docker. Nothing else is expected."""
+    `tmux list-windows -t NAME` from windows (name -> CompletedProcess), `tmux list-panes -s -t NAME`
+    from panes (name -> list of (pid, window, activity)), and anything run through docker (a managed
+    workspace's tmux) with docker. Nothing else is expected."""
     def run(argv, **kwargs):
         argv = list(argv)
         if argv[:2] == ["tmux", "list-sessions"]:
@@ -274,6 +275,12 @@ def fake_tmux(sessions, windows=None, docker=None):
             if (windows or {}).get(sname) is None:
                 return subprocess.CompletedProcess(argv, 1, stdout="", stderr=f"can't find session: {sname}\n")
             return windows[sname]
+        if argv[:2] == ["tmux", "list-panes"]:
+            sname = argv[argv.index("-t") + 1]
+            if (panes or {}).get(sname) is None:
+                return subprocess.CompletedProcess(argv, 1, stdout="", stderr=f"can't find session: {sname}\n")
+            text = "".join(f"{pid}|{wname}|{activity}\n" for pid, wname, activity in panes[sname])
+            return subprocess.CompletedProcess(argv, 0, stdout=text, stderr="")
         if argv[0] == "docker" and docker is not None:
             return docker
         raise AssertionError(f"unexpected command {argv}")
@@ -314,11 +321,18 @@ class HostSessionTests(unittest.TestCase):
         (self.root / "events").mkdir(exist_ok=True)
         (self.root / f"events/{window}.json").write_text(json.dumps({"event": "Stop", "state": "idle", **body}))
 
-    def status(self):
-        with patch.object(r.subprocess, "run", side_effect=fake_tmux(self.sessions, self.windows)), \
+    def status(self, panes=None, listeners=(), parents=None, ready=False):
+        with patch.object(r.subprocess, "run", side_effect=fake_tmux(self.sessions, self.windows, panes=panes)), \
+                patch.object(r, "listening_ports", return_value=list(listeners)), \
+                patch.object(r, "parent_pids", return_value=parents or {}), \
+                patch.object(r, "service_ready", return_value=ready), \
                 patch("sys.stdout", new_callable=io.StringIO) as out:
             r.status_rows()
         return [line.split("\t") for line in out.getvalue().splitlines()]
+
+    def recipe(self, **components):
+        (self.work / "egdir.json").write_text(json.dumps({"version": 1, "name": "norns", "image": "x", "databases": [],
+                                                           "components": components}))
 
     def test_status_lists_every_session_with_state_thread_and_dir(self):
         self.event("fix-login", workspace="norns", state="waiting", message="Claude needs your permission to use Bash")
@@ -361,6 +375,82 @@ class HostSessionTests(unittest.TestCase):
         known = r.session_threads("main", self.sessions, r.threads())
         self.assertEqual([record["name"] for record in known], ["old"])
         self.assertEqual(r.thread_of(str(self.root / "home/threads/old/norns"), "main", known), "")  # closed
+
+    def test_services_show_while_a_pane_of_the_session_listens(self):
+        """A component with run is a service; it has a row, after the session's windows, while a
+        process under one of the session's panes listens: in the window named after it, else on
+        its declared port. Columns stay the seven of a window row."""
+        self.recipe(norns={"run": "mix phx.server", "port": 4000, "ready": "/"},
+                    api={"path": "svc/api", "run": "node .", "port": 4010},
+                    worker={"run": "mix run --no-halt"},  # listens on nothing: never a row
+                    docs={})  # a repository and nothing more
+        self.windows["norns"] = tmux_lines((1700000000, 0, "bash", "shell", str(self.work)),
+                                           (1700000500, 0, "beam.smp", "norns", str(self.work / "norns")))
+        panes = {"norns": [(100, "shell", 1700000000), (200, "norns", 1700000500)]}
+        with patch.object(r.time, "time", return_value=1700000600):
+            lines = self.status(panes=panes, listeners=[(22, 1), (4000, 250), (4010, 180), (5432, 999)],
+                                parents={250: 210, 210: 200, 180: 100}, ready=True)
+        self.assertEqual([(cells[0], cells[1], cells[2], cells[3], cells[4], cells[5], cells[6]) for cells in lines], [
+            ("egdir", "-", "-", "~/projects/egdir", "10m", "-", "-"),
+            ("norns:shell", "shell", "-", "~/work/norns", "10m", "-", "-"),
+            ("norns:norns", "-", "-", "~/work/norns/norns", "1m", "-", "-"),
+            ("norns/norns", "ready", "-", "~/work/norns/norns", "1m", "-", "port 4000"),  # its own window
+            ("norns/api", "running", "-", "~/work/norns/svc/api", "10m", "-", "port 4010"),  # the declared port, under the shell; no ready path
+        ])
+        # Nothing listening under the session's panes: the windows, and no service rows.
+        lines = self.status(panes=panes, listeners=[(4000, 777), (4010, 778)], parents={777: 1, 778: 1})
+        self.assertEqual([cells[0] for cells in lines], ["egdir", "norns:shell", "norns:norns"])
+        # ss missing or nothing listening at all: the same, and no error.
+        self.assertEqual([cells[0] for cells in self.status(panes=panes)], ["egdir", "norns:shell", "norns:norns"])
+        # A ready path that does not answer is running; none declared is running too.
+        lines = self.status(panes=panes, listeners=[(4000, 200), (4010, 100)], ready=False)
+        self.assertEqual([(cells[0], cells[1]) for cells in lines[3:]], [("norns/norns", "running"), ("norns/api", "running")])
+
+    def test_host_services_read_the_recipe_leniently(self):
+        self.assertEqual(r.host_services(self.work), {})
+        (self.work / "egdir.json").write_text("{not json")
+        self.assertEqual(r.host_services(self.work), {})
+        (self.work / "egdir.json").write_text(json.dumps({"components": ["web"]}))
+        self.assertEqual(r.host_services(self.work), {})
+        (self.work / "egdir.json").write_text(json.dumps([1]))
+        self.assertEqual(r.host_services(self.work), {})
+        self.recipe(web={"run": "serve", "port": 4000, "ready": "/health"}, api={"run": "serve", "port": "4010", "ready": 3},
+                    docs={"source": "x"}, bad="nope", empty={"run": ""})
+        self.assertEqual(r.host_services(self.work), {
+            "web": {"path": "web", "port": 4000, "ready": "/health"},
+            "api": {"path": "api", "port": None, "ready": None},
+        })
+
+    def test_parse_ss_and_owner_pane(self):
+        text = ("LISTEN 0 4096 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=812,fd=3))\n"
+                "LISTEN 0 4096 [::]:22 [::]:* users:((\"sshd\",pid=812,fd=4))\n"
+                "LISTEN 0 511 *:4000 *:* users:((\"beam.smp\",pid=4242,fd=19))\n"
+                "LISTEN 0 128 127.0.0.1:5432 0.0.0.0:*\n"
+                "junk line\n")
+        self.assertEqual(r.parse_ss(text), [(22, 812), (4000, 4242), (5432, 0)])
+        parents = {4242: 4200, 4200: 4100, 4100: 1, 7: 8, 8: 7}
+        self.assertEqual(r.owner_pane(4242, parents, {4100, 9}), 4100)
+        self.assertEqual(r.owner_pane(4100, parents, {4100}), 4100)
+        self.assertIsNone(r.owner_pane(4242, parents, {9}))
+        self.assertIsNone(r.owner_pane(7, parents, {9}))  # a cycle ends
+        self.assertIsNone(r.owner_pane(0, parents, {0}))
+
+    def test_threads_of_a_stopped_work_folder_still_list(self):
+        """A workspace under ~/work with no session is still a workspace: egdir threads names its threads
+        after the folder, and a running session of that name wins."""
+        (self.root / "home/work/shop/threads/pay").mkdir(parents=True)
+        (self.root / "home/work/.hidden/threads/no").mkdir(parents=True)
+        with patch.dict(r.os.environ, {"EGDIR_WORK": str(self.root / "home/work")}), \
+                patch.object(r.subprocess, "run", side_effect=fake_tmux({"norns": str(self.work)})):
+            self.assertEqual(r.work_folders(), {"norns": str(self.work), "shop": str(self.root / "home/work/shop")})
+            rows = r.thread_rows(workspaces=[])
+        self.assertEqual(rows, [
+            ("fix-login", "norns", "fix-login", "open", str(self.work / "threads/fix-login")),
+            ("pay", "shop", "pay", "open", str(self.root / "home/work/shop/threads/pay")),
+            ("q", "norns", "q", "open", str(self.work / "threads/q")),
+        ])
+        with patch.dict(r.os.environ, {"EGDIR_WORK": str(self.root / "nowhere")}):
+            self.assertEqual(r.work_folders(), {})
 
     def test_tail_and_send_resolve_a_managed_workspace_first_then_a_session(self):
         r.save({"name": "norns", "id": "egdir-ws-norns-1", "container": "c", "state": "ready", "recipe": "norns"})
