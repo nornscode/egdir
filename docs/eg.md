@@ -320,7 +320,9 @@ no state, and Enter pulls its pane like an agent's.
 
 Navigate mode is the overview. The footer names `?` and `q` and nothing
 else, plus a fresh flash; `?` shows every key; `:` or `ctrl+p` opens the palette, where every action is listed
-by name with its keys, and an action that does not apply says why.
+by name with its keys, and an action that does not apply says why. A key
+that waits for a second one (`g`, for `g g`) shows in the footer what may
+follow it and what each does.
 
 | key            | action                                                   |
 |----------------|----------------------------------------------------------|
@@ -343,6 +345,7 @@ by name with its keys, and an action that does not apply says why.
 | `D`            | close the window, after a y; a gone window's record is forgotten; on a thread, close the thread; on a workspace's row, stop it (its folder and threads stay) |
 | `x`            | interrupt: send the profile's interrupt key to that pane; on a thread's row, close the thread after a y that names it |
 | `/`            | filter by workspace, thread, agent, state, directory      |
+| `w`            | on the desk, fold eg's pane to a column as wide as its names, or back to the width it had; remembered |
 | `a`            | acknowledge: clear its attention until it reports again   |
 | `C`            | new workspace: its name, then its repositories (git URLs or checkouts) |
 | `t`            | on a workspace, a new thread from a name: worktrees and its shell, no agent; on a service or listener row on a box, tunnel its port here, and again closes it |
@@ -372,7 +375,11 @@ The pane keeps its id, so its hooks keep reporting, and two pane options
 to. The first pane pulled takes the width beyond `[tmux] desk_width`
 (48 columns); later ones stack under it and are spread evenly. After
 that the layout is yours: prefix and arrows, the mouse, zoom, any
-tmux layout. eg never reapplies one.
+tmux layout. eg never reapplies one. `w` folds eg's own pane to a
+column as wide as the list's names (24 columns at least, `desk_width` at
+most) and back to the width it had, with `resize-pane`; the choice is
+kept in `tui.json` beside the socket, and while it is folded the desk's
+first pane folds eg again, since tmux sizes eg to `desk_width` then.
 
 Each pulled pane shows its name and state along its top border
 (`norns  waiting !`), written by the supervisor as the agent reports.
