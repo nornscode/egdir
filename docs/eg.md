@@ -346,13 +346,13 @@ follow it and what each does.
 | `j` `k`        | move (headers are skipped); `g g` `G` top and bottom |
 | `i`, `m`       | type at the prompt: a folder or git URL makes a workspace; text goes to the selected agent or thread, or starts a thread in the selected workspace (on `main` it asks which project first, offering the last focused window's); `:` runs a command; `esc` clears, then returns to the list; up past the first row selects nothing |
 | `o`            | open the row's directory outside the terminal: Finder or the file manager on this machine, VS Code over ssh on a box (`[defaults] open` and `open_remote` in eg.toml override; `{dir}` and `{host}` are replaced); nothing can open a directory inside a container |
-| `enter`        | on an agent, a shell, or a thread with an agent, put the keys in its real pane, pulled onto the desk beside eg in place of whatever was there (attach where it cannot be pulled: outside tmux, or inside this machine's container); on a thread with no window, resume it; on a planned thread, start it; on a service row, attach to its window, which is its log; on a stopped workspace, start it; on any other heading, fold or unfold |
+| `enter`        | on an agent, a shell, or a thread with an agent, put the keys in its real pane on the desk, pulled first if the cursor's rest has not brought it yet (attach where it cannot be pulled: outside tmux, or inside this machine's container); on a thread with no window, resume it; on a planned thread, start it; on a service row, attach to its window, which is its log; on a stopped workspace, start it; on any other heading, fold or unfold |
 | `f`            | attach: hand this whole terminal to the agent's pane (on a thread, its agent's); on the desk, zoom its pane |
 | `'`            | attach to the agent you were in last                      |
 | `n`            | next thread that needs you, then next window outside a thread; inside tmux its pane comes onto the desk; threads in review are `r`'s |
 | `r`            | next thread in review: inside tmux its agent comes onto the desk and its diff opens beside it |
 | `d`            | the thread's diff in a pane on the desk, since you last reviewed it; `thread.comment` and `thread.hold` are in the palette |
-| `p`, `P`       | pull the agent's pane onto the desk beside the panes already there, where Enter would replace them; release it to its own window (`desk.clear` in the palette releases them all) |
+| `p`, `P`       | pin the agent's pane on the desk, pulling it if need be, so it stays through selection changes and Enter; release it to its own window, pinned or not (`desk.clear` in the palette releases them all) |
 | `1` `2` `3`, `y` `n` | answer an open permission ask (shown above the prompt); a digit on an empty prompt line answers too |
 | `tab`, `z`     | fold or unfold this level: the host, workspace, or thread under the cursor (on a window, what holds it) |
 | `c`            | new shell named `shell` in the selected thread's worktree, else the workspace's folder; asks nothing (`shell.new`) |
@@ -385,8 +385,8 @@ when eg is not running it falls back to tmux's last window.
 ## The desk
 
 Inside tmux, eg's window is a desk ([desk.md](desk.md) has the plan and
-the reasoning). `p`, `n`, and `enter` pull an agent's real pane into the
-window beside eg with `join-pane`; `P` gives it back with `break-pane`.
+the reasoning). The pane of what the cursor is on comes into the window
+beside eg with `join-pane`, and `break-pane` gives it back.
 The pane keeps its id, so its hooks keep reporting, and two pane options
 (`@eg_home`, `@eg_name`) remember the session and window name it returns
 to. The first pane pulled takes the width beyond `[tmux] desk_width`
@@ -401,8 +401,21 @@ first pane folds eg again, since tmux sizes eg to `desk_width` then.
 Each pulled pane shows its name and state along its top border
 (`norns  waiting !`), written by the supervisor as the agent reports.
 `enter` on a shell or a question puts the keys in the pane; `prefix g`
-brings them back to eg's pane, unzooming first if `f` zoomed. The row of
-an agent on the desk carries a bar at its left.
+brings them back to eg's pane, unzooming first if `f` zoomed.
+
+The desk follows the selection. When the cursor rests on an agent or a
+shell for 200 ms, its pane replaces the unpinned pane beside eg and the
+keys stay in eg; a thread's row follows to its agent, and a workspace,
+host, or folded row leaves the desk as it is. Only a key or a click
+starts this, so holding `j` moves nothing, and neither does a list that
+rearranges under a resting cursor. A pane that follows acknowledges
+nothing, so passing a waiting agent leaves it for `n`. The new pane
+comes first and the old one leaves after, so eg keeps its width. `enter`
+then only moves the keys to the pane already there. `p` pins: a pinned
+pane stays through selection changes and `enter`, until `P` or
+`desk.clear`. A diff pane is not following and stays until its pager
+quits. The bar at a row's left says which: `▌` pinned, `▏` following,
+`┆` still coming.
 
 A session is never left empty: pulling the only pane of a session's only
 window first opens a window named `eg-hold` there, which eg ignores and
@@ -414,7 +427,9 @@ the box hands out a viewer session as it does for `f`, and this
 machine's supervisor opens a pane on the desk running the same `ssh -t
 BOX tmux attach …`, marked `@eg_remote` with the host, the agent's id,
 and the viewer. So entering something on the box no longer takes the
-whole screen. `P` closes the pane and the box drops its viewer; an ssh
+whole screen. It follows the cursor the same way, marked as coming for
+the second the attach takes; a cursor that moves on calls it off, or
+closes the pane if it was already opening. `P` closes the pane and the box drops its viewer; an ssh
 that ends by itself closes its pane, and eg releases the viewer at its
 next look (`desk.list`). Its border names it and its host. `prefix g`
 inside it is the laptop's tmux, so it returns to eg's pane as on any

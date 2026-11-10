@@ -440,6 +440,18 @@ section and the key table). Tests: the settle tick, no pull while the
 cursor keeps moving, a pinned pane surviving a selection change and
 Enter, a box pane cancelled when the cursor moves on.
 
+As built: three things the plan did not say. A pull only follows the
+cursor as `Follow`, which acknowledges nothing, since `DeskPull` and
+`Focus` ack and a rest on a waiting agent would have dropped it out of
+`n`. The new pane comes before the old one leaves, because releasing the
+only pane first makes eg the whole window for a moment and loses a
+folded column; a following release spreads what stays, and only when two
+or more panes do, as `select-layout -E` on a lone pane spreads it
+against eg. Replacing is per pane from the TUI, because pins live there
+and a box's viewer needs its own release, so no new supervisor method.
+Diff panes are not following: `r` opens one and moving the cursor must
+not close it.
+
 ## Merge order
 
 A first; everything else becomes a pane on it. Then B, since review is
