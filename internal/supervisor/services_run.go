@@ -375,11 +375,20 @@ func (s *Service) takePort(ctx context.Context, want int) (int, error) {
 
 // portFree says whether nothing on this host listens on port.
 func portFree(port int) bool {
-	l, err := net.Listen("tcp", ":"+strconv.Itoa(port))
-	if err != nil {
+	p := strconv.Itoa(port)
+	// Linux refuses a wildcard bind while loopback holds the port; macOS
+	// allows it (SO_REUSEADDR), so loopback is tried too, and then knocked on.
+	for _, addr := range []string{":" + p, "127.0.0.1:" + p} {
+		l, err := net.Listen("tcp", addr)
+		if err != nil {
+			return false
+		}
+		l.Close()
+	}
+	if c, err := net.DialTimeout("tcp", "127.0.0.1:"+p, 200*time.Millisecond); err == nil {
+		c.Close()
 		return false
 	}
-	l.Close()
 	return true
 }
 
