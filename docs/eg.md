@@ -81,8 +81,9 @@ The shared ssh master is opened with a pty (so both ends send without
 delay) and kept open; keepalives drop it within a minute of the box going
 away, and `eg` checks it before use and replaces a stale one on its own. If
 one ever wedges, `ssh -O exit -o ControlPath=~/.ssh/egdir-%r@%h:%p HOST`
-clears it by hand. Workspace ports still come back with
-`bin/egdir-remote tunnel NAME`.
+clears it by hand. A service's port comes here with `t` or `eg tunnel`
+([Services](#services)); a managed workspace's with `bin/egdir-remote
+tunnel NAME`.
 
 ## Hosts
 
@@ -111,14 +112,6 @@ repository window under `main`; `eg thread new -p` is `-r`. For a blank
 start on a laptop, drop `session` from its `[hosts.local]` and kill the
 old `main` session on `tmux -L eg`; the threads under `~/threads` keep
 working, and new ones go under their workspace's folder.
-
-A workspace's folder may carry `egdir.json`, its recipe: the same schema
-as `runtime/recipes/*.json`, one component per repository, with `run`,
-`port`, `ready`, and `env` on the ones that are services and `databases`
-they share. `eg workspace new` writes a skeleton naming each repository
-with no `run`; a workspace without the file keeps working as it does; a
-bad one is a single error naming the key. What eg does with services is
-[services.md](services.md).
 
 ## The prompt, threads, and the conversation
 
@@ -191,6 +184,70 @@ permission ask shows the tool, its argument, and the answers: `1` allow,
 with its message and "enter to answer in the pane"; Enter attaches, and the
 card clears with the agent's next report.
 
+## Services
+
+A workspace's folder may carry `egdir.json`, its recipe, in the schema of
+`runtime/recipes/*.json`: `components` with `source`, `setup`, `run`,
+`port`, `ready`, and `env`, and the `databases` they share. `eg workspace
+new` writes a skeleton naming each repository with no `run`; a component
+with a `run` is a service. A workspace without the file works as before; a
+bad one is a single error naming the key. The file is the workspace's and
+belongs to no repository. [services.md](services.md) is the plan and the
+reasons.
+
+- `eg workspace up NAME [COMPONENT...]` runs each service (or the ones
+  named) in a window of the workspace's session named after it, after its
+  `setup`, and waits for `ready` (`--wait`). `PORT` comes from one counter
+  per host starting at `[ports] base` (4000); the recipe's `port` is taken
+  when free. `env` fills `${NAME}` from `~/.config/egdir/env` on that host
+  and `${DB_URL_<db>}`, `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`
+  from the workspace's Postgres; the values reach the process and nothing
+  else. The Postgres is a container `egdir-ws-NAME-db` with the runtime's
+  image and label on a named volume, or, with `[defaults] postgres` set,
+  that server with the databases named `NAME_<db>`. After setup each
+  database gets a `<db>_template`, the state threads clone from.
+- `eg workspace down NAME [COMPONENT...]` stops them; with none named it
+  stops the Postgres too, unless a thread's copy still runs on it. `eg
+  workspace stop` stops services and Postgres with the session; `start`
+  brings back the session only. `rm` removes the container and keeps the
+  volume, and prints the `docker volume rm` that would drop it.
+- `eg workspace snapshot NAME` refreshes each `<db>_template` from the live
+  database: the workspace's own services stop (keeping their ports),
+  connections left are ended, the copy is made beside the old template and
+  renamed over it, and the services come back without setup. Threads'
+  copies keep running on their clones.
+- `eg thread serve THREAD [COMPONENT...]` gives a thread its own copy: the
+  component's `run`, not its `setup`, in the thread's worktree, in a window
+  `THREAD-COMPONENT`, on its own port, with each database its env names
+  cloned as `<db>_<thread>` from the template (63 characters at most). With
+  none named it serves every service the thread has a worktree for. A
+  clone that exists is kept, so serving again keeps the thread's data.
+  Otherwise a thread borrows the workspace's services. `eg thread close`,
+  or the thread's directory vanishing, stops its copies and drops exactly
+  the clones it made.
+- `eg thread pr THREAD` pushes the branch in each repository the thread
+  changed and opens one draft pull request there with `gh`, titled after
+  the thread, the agent's last message as the body, against the default
+  branch. Run again, it pushes and keeps the URL. The URLs are on the
+  thread, `↗` on its row. `egdir workspace export --thread` stays the
+  patch form.
+- `eg tunnel WORKSPACE/COMPONENT` (or `WORKSPACE/PORT`, or `THREAD` for
+  every copy the thread owns) runs `ssh -L` from the configured host to a
+  port here, the same one when free, until ctrl-c.
+- `eg workspace adopt NAME REPO...` makes a workspace from checkouts that
+  exist on the host and clones nothing: a bare REPO is one under its
+  `[paths] projects` (the box's `~/projects`), a path is one on the host.
+  `main`'s windows stay where they are; new work on the stack is a thread
+  in the new workspace.
+
+A running service is a row under its workspace, or under its thread when
+the thread owns it: `⇄ name :port` and `●` ready, `○` not yet, `✗` answered
+once and stopped, which makes the thread `failed`. Enter attaches to its
+window, which is its log. `t` tunnels it from a laptop and shows `⇢:local`
+on the row; `t` again, or quitting eg, closes it. `workspace.up`,
+`workspace.down`, `workspace.snapshot`, `thread.serve`, and `thread.pr` are
+in the palette with no key.
+
 ## A tmux of its own
 
 tmux's namespace is the server socket. With `socket_name = "eg"` under
@@ -255,7 +312,8 @@ by name with its keys, and an action that does not apply says why.
 | `A`            | show only threads and agents that need you                |
 | `/`            | filter by workspace, thread, agent, state, directory      |
 | `a`            | acknowledge: clear its attention until it reports again   |
-| `c` `R` `C`    | launch, resume, new workspace: `name [folder] [url\|checkout ...]`; `workspace.start`, `workspace.stop`, `workspace.rm`, `workspace.up`, `workspace.down`, `workspace.snapshot`, `thread.resume`, and `thread.serve` have no key and live in the palette |
+| `t`            | on a service or listener row on a box, tunnel its port here; again closes it |
+| `c` `R` `C`    | launch, resume, new workspace: `name [folder] [url\|checkout ...]`; `workspace.start`, `workspace.stop`, `workspace.rm`, `workspace.up`, `workspace.down`, `workspace.snapshot`, `thread.resume`, `thread.serve`, and `thread.pr` have no key and live in the palette |
 | `r`            | refresh from tmux now                                     |
 | `q`            | quit; agents keep running                                 |
 
@@ -414,11 +472,13 @@ marker, never a stalled supervisor. Event types are `agent.changed`,
 `location` and `running`), `workspace.removed`, `thread.changed`,
 `thread.removed`, `transcript` (new entries of one agent's conversation),
 `extras`, and `resync`. Methods: `state`, `agent.get`, `agent.history`,
-`agent.launch`, `agent.focus` (an agent, or `{workspace, window}` for a service's window), `focus.release`, `client.back`,
+`agent.launch`, `agent.focus` (an agent, or `{workspace, window}` for a service's window), `desk.pull`, `desk.release`,
+`desk.clear`, `focus.release`, `client.back`,
 `client.leave`, `agent.interrupt`, `agent.send`, `agent.peek`, `agent.ack`,
 `agent.reset`, `agent.forget`, `window.kill`, `window.rename`,
 `window.move`, `workspace.new {name, dir, repos}`, `workspace.start`,
-`workspace.stop`, `workspace.rm` (each `{workspace}`), `workspace.up`,
+`workspace.stop`, `workspace.rm` (each `{workspace}`; `rm` answers with
+the kept `volume`), `workspace.up`,
 `workspace.down`, `workspace.snapshot`, `thread.new`, `thread.close`,
 `thread.resume`, `thread.serve {thread, components, wait}`, `thread.pr`,
 `thread.list`, `transcript.read`,
@@ -438,8 +498,12 @@ python3 -m unittest discover -s tests           # the existing egdir tests, hook
 The integration tests start private tmux servers named `eg-test-*`, launch
 real processes, interrupt them, restart the supervisor over the same
 database, and attach two real clients through `tests/ptyclient.py` to prove
-each returns to its own overview. They never touch session `main` on the
-default server.
+each returns to its own overview. Each server's name carries the test
+process's pid, so two runs on one host leave each other alone, and a test
+waits for a pane's command to land rather than sleeping. With Docker and
+`postgres:16-alpine` present, the services tests run throwaway Postgres
+containers labelled `dev.egdir.workspace` and remove them. They never
+touch session `main` on the default server.
 
 ## Limits
 

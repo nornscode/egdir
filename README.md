@@ -15,6 +15,6 @@ The screen is blank: a prompt, and `?` and `q`. Type a folder or a git URL to ma
 - [docs/eg.md](docs/eg.md): the harness.
 - [docs/box.md](docs/box.md): setting up the box.
 - [AGENTS.md](AGENTS.md): what every agent on the box reads.
-- [docs/direction.md](docs/direction.md): the terminal-first [HumanLayer](https://humanlayer.dev). Phases: [threads](docs/threads.md) and [hosts and workspaces](docs/hosts-and-workspaces.md) done, [services](docs/services.md) in progress.
+- [docs/direction.md](docs/direction.md): the terminal-first [HumanLayer](https://humanlayer.dev). Phases: [threads](docs/threads.md) and [hosts and workspaces](docs/hosts-and-workspaces.md) done, [services](docs/services.md) done but for transcript folding.
 
 Tests: `go vet ./... && go test ./...` and `python3 -m unittest discover -s tests -v`.

@@ -20,7 +20,8 @@ the terminal than open an app.
 
 This page says what "best" means. The plans are [threads.md](threads.md)
 (phase 1, done), [hosts-and-workspaces.md](hosts-and-workspaces.md)
-(phase 2, done), and [services.md](services.md) (phase 3, in progress).
+(phase 2, done), and [services.md](services.md) (phase 3, done but for
+transcript folding).
 The managed-workspace runtime is in [workspaces.md](workspaces.md) and
 [remote-prototype.md](remote-prototype.md).
 
@@ -344,9 +345,14 @@ screen are the second; owned services and cloned databases the third.
    pane mirror is gone. See threads.md. Also done the same day, per
    [hosts-and-workspaces.md](hosts-and-workspaces.md): hosts, workspaces
    as folders with a session, the blank screen with `?` and `q`, and a
-   prompt that makes a workspace from a path or URL. Owned services,
-   cloned databases, and moving the box's `main` into per-stack
-   workspaces are phase 3.
+   prompt that makes a workspace from a path or URL. Phase 3 is done,
+   2026-11-10, per [services.md](services.md): a workspace's `egdir.json`
+   names its services, `workspace up` runs them with their Postgres on
+   ports from one counter, `thread serve` gives a thread its own copy on a
+   cloned database, `t` and `eg tunnel` carry a port to a laptop, `thread
+   pr` opens the drafts, and `workspace adopt` moves a stack out of the
+   box's `main`. Folding subagent lines in the conversation is what is
+   left.
 1. Install egdir on the workspace box, so `fulla-host` runs there.
 2. Done. Window state from hooks shows in `egdir status`, in `windows`,
    and on the picker rows, and `claude NAME` installs the same hook

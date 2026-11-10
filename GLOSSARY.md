@@ -32,7 +32,7 @@ resumed after its windows are gone.
 ## Repository
 
 One git checkout inside a workspace. A thread holds a worktree of each
-repository it touches. Managed-workspace recipes call this a component.
+repository it touches. A recipe calls it a component.
 "Project" is not a term; where older text says project it means a
 repository.
 

@@ -1,6 +1,8 @@
 # Services, databases, tunnels, and the box's main: the plan
 
-Status: in progress, 2026-11-10; A, B, C, D, and E are on main; F follows. Phase 3,
+Status: done, 2026-11-10, but for transcript folding: A to E are built,
+and F's docs, tests, and leftovers. How to use it is under Services in
+[eg.md](eg.md). Phase 3,
 after [threads.md](threads.md) and
 [hosts-and-workspaces.md](hosts-and-workspaces.md). Every decision below
 was settled in a design review the same day. Terms are in
@@ -225,6 +227,10 @@ own workspace with its services, and `egdir status` lists it.
 
 Files: `internal/transcript`, `internal/tui` (the folded subagent
 line), `docs/eg.md`, `docs/direction.md` gaps, this page's status.
+
+As built: the docs, the supervisor tests' races, `workspace rm` naming
+the kept volume, and a thread closed by reconcile cleaning up its
+services as `thread close` does. Transcript folding is its own thread.
 
 ## Merge order
 

@@ -53,27 +53,15 @@ that need a person, `eg focus AGENT` hands the client to a pane, `eg launch`,
 (its conversation, from the transcript). `eg workspace new NAME [--dir DIR]
 [URL|PATH...]` makes a workspace: a folder with each URL cloned and each path
 linked in, and a tmux session of its name with one shell (`eg new` is the
-same); `eg workspace adopt NAME REPO...` makes one from checkouts that
-already exist on the host and clones nothing: a bare REPO is one under that
-host's projects folder (the box's `~/projects`, whichever machine runs the
-CLI), a path is one on the host, and a missing one is refused before the
-folder is made. Adopting leaves `main`'s windows alone: agents running there
-stay until they end, and new work on the stack is a thread in the new
-workspace. `eg workspace ls|start|stop|rm` list, reopen, kill, and forget them,
-and never delete the folder. `eg thread new NAME [-w WORKSPACE] [-r REPO]...`
+same); `eg workspace adopt NAME REPO...` makes one from checkouts already
+on the host (a bare REPO is one under `~/projects`) and leaves `main`'s
+windows alone, so new work on that stack is a thread in the new workspace.
+`eg workspace ls|start|stop|rm` list, reopen, kill, and forget them, and
+never delete the folder. `eg thread new NAME [-w WORKSPACE] [-r REPO]...`
 opens a thread (worktrees on one branch, an agent, a window group) over every
 repository in the folder unless `-r` names some; on `main` it is required.
 `eg thread resume THREAD` starts a stopped workspace and resumes the thread's
-agent; `ls|show|close|log` as before. `eg workspace up|down NAME` runs and
-stops the recipe's services, `eg workspace snapshot NAME` refreshes the
-`<db>_template` databases threads clone from, and `eg thread serve THREAD
-[COMPONENT...]` gives a thread its own copy of a service in its worktree,
-on its own port and a `<db>_<thread>` clone, in a window
-`<thread>-<component>`; `eg thread close` stops it and drops the clone. `eg workspace new` also writes a
-skeleton `egdir.json` at the folder's root, the workspace's recipe in the
-same schema as `runtime/recipes/`: one component per repository, and a
-component gains `run` and `port` when it is a service (`docs/services.md`);
-a bad recipe is one error naming the key. `eg` alone is the TUI; `prefix g`
+agent; `ls|show|close|log` as before. `eg` alone is the TUI; `prefix g`
 returns from an agent to it. Inside tmux the TUI's window is a desk: `n`
 pulls the next agent that needs a person onto it as a real pane beside
 `eg`, `p` and `P` pull and release by hand, and `eg desk pull|release AGENT`
@@ -84,6 +72,19 @@ index, while it is away. It starts its supervisor on demand; `egdir
 status`, the hooks, and plain tmux keep working without it. See `docs/eg.md`
 and `docs/desk.md`, and `GLOSSARY.md` for the words (host, workspace,
 thread, repository).
+
+A workspace's stack is `egdir.json` at its folder's root (the recipe, in the
+schema of `runtime/recipes/`; `eg workspace new` writes a skeleton), and a
+component with `run` is a service. `eg workspace up|down NAME` runs and
+stops the services and the workspace's Postgres, each on a port from one
+counter per host; `eg workspace snapshot NAME` refreshes the
+`<db>_template` threads clone from; `eg thread serve THREAD` gives a thread
+its own copy in its worktree, in a window `<thread>-<component>`, on its own
+port and a `<db>_<thread>` clone, which `eg thread close` stops and drops;
+`eg thread pr THREAD` pushes the branch and opens a draft PR per repository
+it changed; `eg tunnel WORKSPACE/COMPONENT` carries a service's port to a
+laptop. A service window is a log, not an agent: do not type into it. The
+details are under Services in `docs/eg.md`.
 
 ## Workspace runtime
 
