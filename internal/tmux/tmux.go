@@ -388,6 +388,12 @@ func (s Server) SwapWindows(ctx context.Context, a, b string) error {
 	return err
 }
 
+// MoveWindowBefore puts window src just before dst, in dst's session.
+func (s Server) MoveWindowBefore(ctx context.Context, src, dst string) error {
+	_, err := s.run(ctx, "move-window", "-b", "-s", src, "-t", dst)
+	return err
+}
+
 // WindowIDs lists a session's windows in index order.
 func (s Server) WindowIDs(ctx context.Context, session string) ([]string, error) {
 	out, err := s.run(ctx, "list-windows", "-t", "="+session+":", "-F", "#{window_id}")

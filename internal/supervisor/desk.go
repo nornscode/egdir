@@ -24,6 +24,7 @@ import (
 //	@eg_state  on a pulled pane: what the agent last reported, for the border
 //	@eg_desk   on eg's own pane
 //	@eg_hold   on the window that keeps a session alive while its only agent is away
+//	@eg_next   on a pulled pane: the panes of the windows that came after it, to go back before them
 //	@eg_remote on a pane running the ssh attach to a box's agent: "HOST AGENT-ID SESSION"
 
 const (
@@ -33,6 +34,7 @@ const (
 	optDesk    = "@eg_desk"
 	optHold    = "@eg_hold"
 	optRemote  = "@eg_remote"
+	optNext    = "@eg_next"
 	holdWindow = "eg-hold"
 	// borderFormat shows the agent's name and state along the top of its
 	// pane, the state in the attention colour while it ends in "!".
@@ -112,7 +114,7 @@ func (s *Service) DeskPull(ctx context.Context, p proto.DeskParams) (proto.DeskR
 		if roe, _ := s.local.Display(ctx, agent.PaneID, "#{remain-on-exit}"); roe == "on" {
 			_ = s.local.SetPaneOption(ctx, agent.PaneID, "remain-on-exit", "on")
 		}
-		for name, value := range map[string]string{optHome: session, optName: agent.Name} {
+		for name, value := range map[string]string{optHome: session, optName: agent.Name, optNext: s.panesAfter(ctx, session, agent.WindowID)} {
 			if err := s.local.SetPaneOption(ctx, agent.PaneID, name, value); err != nil {
 				return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 			}
@@ -219,15 +221,61 @@ func (s *Service) releasePane(ctx context.Context, p tmux.Pane) (string, error) 
 		}
 		_ = s.local.SetWindowOption(ctx, id, optHold, "1")
 	}
+	next, _ := s.local.Display(ctx, p.PaneID, "#{"+optNext+"}")
 	window, err := s.local.BreakPane(ctx, p.PaneID, p.Home, name)
 	if err != nil {
 		return "", err
 	}
-	for _, opt := range []string{optHome, optName, optState} {
+	s.restorePlace(ctx, p.Home, window, next)
+	for _, opt := range []string{optHome, optName, optState, optNext} {
 		_ = s.local.UnsetPaneOption(ctx, p.PaneID, opt)
 	}
 	s.releaseHold(ctx, p.Home)
 	return window, nil
+}
+
+// panesAfter names the first pane of each window after window in session,
+// its own marks on the desk aside. Pane ids survive pulls and releases where
+// window ids do not, and the desk following the cursor pulls often.
+func (s *Service) panesAfter(ctx context.Context, session, window string) string {
+	panes, ok, err := s.local.Panes(ctx, session)
+	if err != nil || !ok {
+		return ""
+	}
+	var after []string
+	found := false
+	for _, p := range tmux.FirstPanes(panes) {
+		if found && p.Home == "" && !p.Hold && p.Diff == "" && p.Remote == "" {
+			after = append(after, p.PaneID)
+		}
+		found = found || p.WindowID == window
+	}
+	return strings.Join(after, " ")
+}
+
+// restorePlace moves a window just released from the end of its session to
+// before the first window still there that came after it when it left, so
+// the desk following the cursor does not reorder the session.
+func (s *Service) restorePlace(ctx context.Context, session, window, next string) {
+	if next == "" {
+		return
+	}
+	panes, ok, err := s.local.Panes(ctx, session)
+	if err != nil || !ok {
+		return
+	}
+	home := map[string]string{}
+	for _, p := range panes {
+		if p.Home == "" && p.WindowID != window {
+			home[p.PaneID] = p.WindowID
+		}
+	}
+	for _, id := range strings.Fields(next) {
+		if dst, ok := home[id]; ok {
+			_ = s.local.MoveWindowBefore(ctx, window, dst)
+			return
+		}
+	}
 }
 
 // DeskRelease returns the agent's pane to its own window.

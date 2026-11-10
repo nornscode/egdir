@@ -2,6 +2,8 @@ package supervisor
 
 import (
 	"context"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -317,5 +319,83 @@ func TestDeskFollowKeepsEgsWidthAndAcknowledgesNothing(t *testing.T) {
 	}
 	if name, _ := srv.Display(ctx, norns.PaneID, "#{session_name}:#{window_name}"); name != "main:norns" {
 		t.Fatalf("norns released to %s", name)
+	}
+}
+
+// The desk following the cursor down a session leaves it as it found it:
+// the windows in their order and every row in its place meanwhile.
+func TestDeskFollowKeepsTheSessionsOrder(t *testing.T) {
+	srv, svc, client, dir := deskFixture(t)
+	ctx := context.Background()
+	for _, name := range []string{"zeta", "alpha"} {
+		if _, err := srv.NewWindow(ctx, "main", name, dir, "sleep 300", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc.Reconcile(ctx)
+	windows := func() string {
+		ids, err := srv.WindowIDs(ctx, "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, id := range ids {
+			name, _ := srv.Display(ctx, id, "#{window_name}")
+			names = append(names, name)
+		}
+		return strings.Join(names, " ")
+	}
+	indices := func() [3]int {
+		var out [3]int
+		for i, name := range []string{"main/norns", "main/zeta", "main/alpha"} {
+			out[i] = agentNamed(t, svc, name).Index
+		}
+		return out
+	}
+	follow := func(name string) proto.DeskParams {
+		return proto.DeskParams{AgentRef: proto.AgentRef{Agent: agentNamed(t, svc, name).ID}, Client: client, Follow: true}
+	}
+	wantWindows, wantIdx := windows(), indices()
+	step := func(pull, release string) {
+		t.Helper()
+		if _, perr := svc.DeskPull(ctx, follow(pull)); perr != nil {
+			t.Fatal(perr)
+		}
+		svc.Reconcile(ctx)
+		if got := indices(); got != wantIdx {
+			t.Fatalf("rows moved after pulling %s: %v, was %v", pull, got, wantIdx)
+		}
+		if release != "" {
+			if _, perr := svc.DeskRelease(ctx, follow(release)); perr != nil {
+				t.Fatal(perr)
+			}
+			svc.Reconcile(ctx)
+			if got := indices(); got != wantIdx {
+				t.Fatalf("rows moved after releasing %s: %v, was %v", release, got, wantIdx)
+			}
+		}
+	}
+	step("main/norns", "")
+	step("main/zeta", "main/norns")
+	step("main/alpha", "main/zeta")
+	if _, perr := svc.DeskRelease(ctx, follow("main/alpha")); perr != nil {
+		t.Fatal(perr)
+	}
+	if got := windows(); got != wantWindows {
+		t.Fatalf("window order after following: %q, was %q", got, wantWindows)
+	}
+}
+
+// A place is a position, whatever tmux numbers the windows: here a server
+// without renumber-windows, one window just back from the desk at index 2
+// and another still away at place 1.
+func TestHomePlacesStepOverPanesOnTheDesk(t *testing.T) {
+	cand := func(pane string, idx int, desk string) candidate {
+		return candidate{Pane: tmux.Pane{PaneID: pane, WindowIdx: idx}, Desk: desk}
+	}
+	got := homePlaces([]candidate{cand("%3", 3, ""), cand("%1", 9, "@1"), cand("%0", 2, ""), cand("%2", 5, "")}, map[string]*model.Agent{"%1": {Index: 1}})
+	want := map[string]int{"%0": 0, "%3": 2, "%2": 3}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("places %v, want %v", got, want)
 	}
 }

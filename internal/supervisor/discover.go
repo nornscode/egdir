@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"time"
 
@@ -189,7 +190,9 @@ func (s *Service) reconcileWorkspace(ctx context.Context, w *model.Workspace, se
 		byName[a.Name] = a
 	}
 	seen := map[string]bool{}
-	for _, c := range s.agentPanes(ctx, w, server, panes) {
+	candidates := s.agentPanes(ctx, w, server, panes)
+	places := homePlaces(candidates, byPane)
+	for _, c := range candidates {
 		p := c.Pane
 		// Ids name a pane or window only within one server's lifetime; after a
 		// restart "%0" and "@0" are whatever came first. Then only the name can
@@ -226,8 +229,9 @@ func (s *Service) reconcileWorkspace(ctx context.Context, w *model.Workspace, se
 		case model.Shells[p.Command] || p.Command == "":
 			lifecycle = model.LifecycleShell
 		}
-		if a.Index != p.WindowIdx {
-			a.Index = p.WindowIdx
+		// An agent on a desk keeps the place it left; see homePlaces.
+		if place, home := places[p.PaneID]; home && a.Index != place {
+			a.Index = place
 			s.hub.Publish(proto.Event{Type: "agent.changed", At: now, Agent: ptr(s.view(a))})
 		}
 		changed := created || a.WindowID != p.WindowID || a.PaneID != p.PaneID || a.Name != c.Name || a.Dir != p.Path || a.Desk != c.Desk ||
@@ -293,6 +297,34 @@ type candidate struct {
 // pane 0 of each window, less the TUI's own, the hold window, and panes that
 // are another session's agents visiting a desk here; plus this session's
 // agents away on any desk on the local server.
+// homePlaces is each home pane's place in the list: its position among the
+// session's windows, stepping over the places of agents away on a desk,
+// which keep theirs. It is a position and not tmux's index, which has holes
+// or renumbers depending on the server, so a window back from the desk
+// lands where it left and nothing moves under the cursor.
+func homePlaces(candidates []candidate, byPane map[string]*model.Agent) map[string]int {
+	taken := map[int]bool{}
+	var home []tmux.Pane
+	for _, c := range candidates {
+		if c.Desk == "" {
+			home = append(home, c.Pane)
+		} else if a := byPane[c.Pane.PaneID]; a != nil {
+			taken[a.Index] = true
+		}
+	}
+	sort.SliceStable(home, func(i, j int) bool { return home[i].WindowIdx < home[j].WindowIdx })
+	places := map[string]int{}
+	next := 0
+	for _, p := range home {
+		for taken[next] {
+			next++
+		}
+		places[p.PaneID] = next
+		next++
+	}
+	return places
+}
+
 func (s *Service) agentPanes(ctx context.Context, w *model.Workspace, server tmux.Server, panes []tmux.Pane) []candidate {
 	var own []tmux.Pane
 	var out []candidate
