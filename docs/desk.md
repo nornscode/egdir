@@ -1,7 +1,7 @@
 # The desk: the plan
 
-Status: done, 2026-11-10. Every slice is on main, merged A, B, C, G, H,
-D, E, F; each says below what was built where it differs from the plan.
+Status: in progress again, 2026-11-10: A, B, C, G, H, D, E, F are on main;
+I and the heartbeat are open as threads on the box. Each slice each says below what was built where it differs from the plan.
 The
 reasoning is in [direction.md](direction.md) and in
 [landscape.md](landscape.md): "Do not build or compete with a
@@ -262,6 +262,24 @@ step asks for exactly what it needs:
   up over all of them, as it does over its windows. The glossary's
   thread says "its agents".
 
+### Commands, errors, and help
+
+Decided 2026-11-10, after a day on the desk at 48 columns:
+
+- `:` opens the palette in a tmux popup centred over the whole window,
+  as `?` already does: the filter line on top, the matches below, Enter
+  runs, Esc closes. The one-line prompt at the bottom stays for talking
+  to an agent; a line that outgrows the pane's width opens in the same
+  popup as an editor.
+- An error is not a popup. It can land while you type, and a modal would
+  take the keys. The footer's flash is for successes. An error is a red
+  block above the prompt, wrapped to the pane, as many lines as it
+  needs, held until the next key. `:messages` lists the last twenty
+  with their times.
+- `?` stays a popup. The footer's `? help  q quit` gains the two or three
+  keys that matter for the selected row, chosen by the rule help uses,
+  so the common ones are visible without opening anything.
+
 ## Slices
 
 ### A. The desk
@@ -375,6 +393,15 @@ record of the thread, or with none its remembered session, or its
 shell. `t` is shared by `thread.new` and `service.tunnel`
 (`config.SharedKeys`): the key runs the action that is for the selected
 row. `A` was `view.attention`, which keeps its place in the palette.
+
+### I. Commands, errors, and help
+
+The section above: the palette popup, the prompt editor popup for a long
+line, the error block and `:messages`, the contextual footer. Files:
+`internal/tui` (popup.go from PR 13, view, actions, the prompt),
+`docs/eg.md` (the prompt and key sections). Tests: the error block wraps
+and holds, `:messages` keeps twenty, the footer's keys follow the
+selection; the popups themselves only where a test can run tmux.
 
 ## Merge order
 
