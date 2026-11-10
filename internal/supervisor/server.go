@@ -459,6 +459,12 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 			return nil, perr
 		}
 		return s.ThreadServe(ctx, p)
+	case "thread.shell":
+		p, perr := decode[proto.ThreadShellParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.ThreadShell(ctx, p)
 	case "thread.resume":
 		p, perr := decode[proto.ThreadResumeParams](req.Params)
 		if perr != nil {

@@ -1456,6 +1456,16 @@ func cmdThread(ctx context.Context, c *client.Client, args []string) error {
 		return cmdThreadPR(ctx, c, rest)
 	case "serve":
 		return cmdThreadServe(ctx, c, rest)
+	case "shell":
+		if len(rest) != 1 {
+			return fmt.Errorf("usage: eg thread shell THREAD")
+		}
+		var a proto.AgentView
+		if err := c.Call(ctx, "thread.shell", proto.ThreadShellParams{ThreadRef: proto.ThreadRef{Thread: rest[0]}}, &a); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "%s/%s in %s (%s)\n", a.Workspace, a.Name, a.Dir, a.Target)
+		return nil
 	case "diff":
 		return cmdThreadDiff(ctx, c, rest)
 	case "comment":
@@ -1996,6 +2006,8 @@ const threadUsage = `eg thread: one piece of work inside a workspace, on its own
   eg thread pr THREAD       in each repository its branch changed, push the branch and open a draft
                             pull request with gh against the default branch, titled THREAD, the
                             agent's last message as the body; the URLs stay on the thread
+  eg thread shell THREAD  open the thread's shell, THREAD-sh, in its first worktree, or find it;
+                          with the ports and database URLs of the services the thread owns
   eg thread serve THREAD [COMPONENT...] [--wait SECONDS]
                             run the thread's own copy of each service of the recipe it has a
                             worktree of (or the ones named): the component's run, not its setup, in
@@ -2096,6 +2108,8 @@ const usage = `eg: egdir's agent harness
   eg thread log THREAD [N]
   eg thread close THREAD  close a thread; the branch stays (eg thread for more)
   eg thread pr THREAD     push its branch and open a draft pull request per repository it changed
+  eg thread shell THREAD  open the thread's shell, THREAD-sh, in its first worktree, or find it;
+                          with the ports and database URLs of the services the thread owns
   eg thread serve THREAD [COMPONENT...]
                           run the thread's own copy of services, on its own port and cloned databases
   eg tunnel WORKSPACE/COMPONENT | THREAD
