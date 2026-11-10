@@ -1993,3 +1993,59 @@ func TestSOpensTheThreadsShellOnTheDesk(t *testing.T) {
 		t.Fatalf("keys: shell.new %q thread.shell %q", m.keysFor("shell.new"), m.keysFor("thread.shell"))
 	}
 }
+
+// A key that waits for a second one says in the footer what may follow.
+func TestAPrefixShowsWhatComesNext(t *testing.T) {
+	m, _ := testModel(mixedState())
+	press(m, "esc")
+	press(m, "g")
+	foot := ansi.Strip(m.viewFooter())
+	if !strings.Contains(foot, "g … g go to top") {
+		t.Fatalf("footer after g: %q", foot)
+	}
+	press(m, "g")
+	if m.pendingKey != "" || strings.Contains(ansi.Strip(m.viewFooter()), "…") {
+		t.Fatalf("the chord is done: %q", m.viewFooter())
+	}
+}
+
+// w folds eg's pane on the desk to a column as wide as its names, and back
+// to the width it had; the choice is remembered, and comes back with the
+// desk's first pane.
+func TestWFoldsEgToAColumn(t *testing.T) {
+	m, _ := testModel(mixedState())
+	m.envs[0].client = proto.ClientInfo{TTY: "/dev/pts/1", Overview: "@1", Pane: "%1"}
+	m.prefsPath = filepath.Join(t.TempDir(), "tui.json")
+	var widths []int
+	m.resizePane = func(pane string, w int) error {
+		if pane != "%1" {
+			t.Fatalf("resized %s", pane)
+		}
+		widths = append(widths, w)
+		return nil
+	}
+	press(m, "esc")
+	// Alone in its window there is nothing to narrow against: remembered only.
+	press(m, "w")
+	if !m.column || len(widths) != 0 || !strings.Contains(m.flash, "once a pane is beside it") {
+		t.Fatalf("w alone: column %v widths %v flash %q", m.column, widths, m.flash)
+	}
+	if p := readPrefs(m.prefsPath); !p.Column || p.Wide != 120 {
+		t.Fatalf("prefs: %+v", p)
+	}
+	// The first pane on the desk folds it; "fix-login-sh" indented is the widest name.
+	a := m.envs[0].state.Agents[0]
+	a.Desk = "@1"
+	m2, cmd := m.Update(eventMsg{0, proto.Event{Type: "agent.changed", Agent: &a}})
+	run(m2.(*Model), cmd)
+	want := 5 + len("  fix-login-sh") + 4 + 1 + 2
+	if len(widths) != 1 || widths[0] != want {
+		t.Fatalf("first pull: widths %v, want %d", widths, want)
+	}
+	// w again goes back to the width it had.
+	m.width = want
+	press(m, "w")
+	if m.column || len(widths) != 2 || widths[1] != 120 {
+		t.Fatalf("w back: column %v widths %v", m.column, widths)
+	}
+}

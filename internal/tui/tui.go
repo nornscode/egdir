@@ -149,6 +149,10 @@ type Model struct {
 	mode          mode
 	focus         focus
 	pendingKey    string
+	column        bool   // eg's pane is folded to a column on the desk
+	wide          int    // its width before it folded
+	prefsPath     string // where column and wide are remembered; "" remembers nothing
+	resizePane    func(pane string, width int) error
 	pendingThread string // a thread just asked for; its row is selected when it appears
 	pendingText   string // the first prompt of a thread that still needs its project
 	pendingLater  bool   // and that thread is to be planned, not started
@@ -242,6 +246,10 @@ type (
 // supervisor; one that is unreachable is shown as such and redialed.
 func Run(cfg config.Config, envs []Host) error {
 	m := newModel(cfg)
+	m.prefsPath = filepath.Join(filepath.Dir(cfg.Paths.Socket), "tui.json")
+	p := readPrefs(m.prefsPath)
+	m.column, m.wide = p.Column, p.Wide
+	m.resizePane = resizeTmux(cfg.Tmux.SocketName)
 	for i, e := range envs {
 		ev := &env{Host: e, idx: i}
 		if e.Box == nil {
@@ -1619,11 +1627,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "transcript":
 			return m, m.listenEnv(e) // eg log reads conversations; the TUI does not
 		}
+		before := m.onDesk()
 		m.applyEvent(e, ev)
 		if ev.Type == "resync" {
 			return m, tea.Batch(m.reloadEnv(e, false), m.listenEnv(e))
 		}
-		return m, m.listenEnv(e)
+		return m, tea.Batch(m.listenEnv(e), m.deskChanged(before))
 	case disconnect:
 		if msg.env >= len(m.envs) {
 			return m, nil

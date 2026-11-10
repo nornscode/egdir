@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -616,6 +617,9 @@ func (m *Model) viewFooter() string {
 		return bold.Render(m.cfg.KeyFor(id)) + dim.Render(" "+label)
 	}
 	keys := " " + hint("help.toggle", "help") + "  " + hint("app.quit", "quit")
+	if m.pendingKey != "" {
+		return ansi.Truncate(m.viewPending(), m.width, "…")
+	}
 	if !m.flashing() {
 		return keys
 	}
@@ -625,4 +629,29 @@ func (m *Model) viewFooter() string {
 		flash = errSt.Render(flash)
 	}
 	return keys + "   " + flash
+}
+
+// viewPending is the footer while a key waits for its second: the prefix,
+// then each key that may follow it and what that key does.
+func (m *Model) viewPending() string {
+	titles := map[string]string{}
+	for _, a := range m.actions() {
+		titles[a.ID] = a.Title
+	}
+	var next []string
+	for id, keys := range m.cfg.Keys {
+		for _, bound := range keys {
+			rest, ok := strings.CutPrefix(bound, m.pendingKey+" ")
+			if !ok {
+				continue
+			}
+			title := titles[id]
+			if i := strings.IndexAny(title, ":;("); i > 0 {
+				title = strings.TrimSpace(title[:i])
+			}
+			next = append(next, bold.Render(rest)+dim.Render(" "+strings.ToLower(title)))
+		}
+	}
+	sort.Strings(next)
+	return " " + bold.Render(m.pendingKey) + dim.Render(" … ") + strings.Join(next, "  ") + dim.Render("   esc")
 }
