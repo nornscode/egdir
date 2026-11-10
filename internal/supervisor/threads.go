@@ -214,11 +214,17 @@ func (s *Service) ThreadClose(ctx context.Context, p proto.ThreadCloseParams) (p
 		if a.ThreadID != t.ID || a.WindowID == "" || a.Lifecycle == model.LifecycleGone || a.Lifecycle == model.LifecycleUnknown {
 			continue
 		}
-		if err := server.KillWindow(ctx, a.WindowID); err != nil {
+		var err error
+		if a.Desk != "" {
+			err = server.KillPane(ctx, a.PaneID) // the window is eg's
+		} else {
+			err = server.KillWindow(ctx, a.WindowID)
+		}
+		if err != nil {
 			s.log.Printf("close thread %s: kill %s: %v", t.Name, a.Name, err)
 			continue
 		}
-		a.Lifecycle, a.WindowID, a.PaneID = model.LifecycleGone, "", ""
+		a.Lifecycle, a.WindowID, a.PaneID, a.Desk = model.LifecycleGone, "", "", ""
 		s.record(ctx, store.EventRecord{AgentID: a.ID, WorkspaceID: w.ID, Window: a.Name, Kind: "window.killed", Source: model.SourceEg, At: now, ReceivedAt: now,
 			Message: "thread " + t.Name + " closed"})
 		s.save(ctx, a)

@@ -150,10 +150,13 @@ func (s *Service) reconcileWorkspace(ctx context.Context, w *model.Workspace, se
 		w.Running = ok
 	}
 	s.putWorkspace(ctx, w)
-	byWindow, byName := map[string]*model.Agent{}, map[string]*model.Agent{}
+	byPane, byWindow, byName := map[string]*model.Agent{}, map[string]*model.Agent{}, map[string]*model.Agent{}
 	for _, a := range s.agents {
 		if a.WorkspaceID != w.ID {
 			continue
+		}
+		if a.PaneID != "" {
+			byPane[a.PaneID] = a
 		}
 		if a.WindowID != "" {
 			byWindow[a.WindowID] = a
@@ -161,25 +164,31 @@ func (s *Service) reconcileWorkspace(ctx context.Context, w *model.Workspace, se
 		byName[a.Name] = a
 	}
 	seen := map[string]bool{}
-	for _, p := range tmux.FirstPanes(panes) {
-		if p.Command == s.skipCmd {
-			continue // the TUI's own window is not an agent
-		}
-		// A window id names a window only within one server's lifetime; after a
-		// restart "@0" is whatever came first. Then only the name can match.
-		a := byWindow[p.WindowID]
+	for _, c := range s.agentPanes(ctx, w, server, panes) {
+		p := c.Pane
+		// Ids name a pane or window only within one server's lifetime; after a
+		// restart "%0" and "@0" are whatever came first. Then only the name can
+		// match. The pane comes first: a pane on a desk keeps its id and loses
+		// its window.
+		a := byPane[p.PaneID]
 		if a != nil && a.ServerID != "" && a.ServerID != p.ServerPID {
 			a = nil
 		}
 		if a == nil {
-			a = byName[p.WindowName]
+			a = byWindow[p.WindowID]
+			if a != nil && (a.ServerID != "" && a.ServerID != p.ServerPID || a.Desk != "") {
+				a = nil
+			}
+		}
+		if a == nil {
+			a = byName[c.Name]
 		}
 		if a != nil && seen[a.ID] {
 			a = nil // two windows with one name: the second is its own agent
 		}
 		created := false
 		if a == nil {
-			a = &model.Agent{ID: newID("ag"), WorkspaceID: w.ID, Name: p.WindowName, CreatedAt: now, Lifecycle: model.LifecycleUnknown}
+			a = &model.Agent{ID: newID("ag"), WorkspaceID: w.ID, Name: c.Name, CreatedAt: now, Lifecycle: model.LifecycleUnknown}
 			a.Profile = s.profileForPane(p.Command, p.TTY)
 			s.agents[a.ID] = a
 			created = true
@@ -196,7 +205,7 @@ func (s *Service) reconcileWorkspace(ctx context.Context, w *model.Workspace, se
 			a.Index = p.WindowIdx
 			s.hub.Publish(proto.Event{Type: "agent.changed", At: now, Agent: ptr(s.view(a))})
 		}
-		changed := created || a.WindowID != p.WindowID || a.PaneID != p.PaneID || a.Name != p.WindowName || a.Dir != p.Path ||
+		changed := created || a.WindowID != p.WindowID || a.PaneID != p.PaneID || a.Name != c.Name || a.Dir != p.Path || a.Desk != c.Desk ||
 			a.Command != p.Command || a.Lifecycle != lifecycle || !a.LastActivityAt.Equal(p.Activity) || a.Dead != p.Dead
 		if a.Lifecycle == model.LifecycleLive && lifecycle != model.LifecycleLive {
 			s.record(ctx, store.EventRecord{AgentID: a.ID, WorkspaceID: w.ID, Window: a.Name, Kind: "pane.exited", Source: model.SourceTmux,
@@ -221,7 +230,7 @@ func (s *Service) reconcileWorkspace(ctx context.Context, w *model.Workspace, se
 			a.Apply(model.Observation{Activity: model.ActivityUnknown, Source: model.SourceTmux, At: now, Event: "server.restarted"})
 			changed = true
 		}
-		a.WindowID, a.PaneID, a.Name, a.Dir, a.Command, a.Lifecycle, a.LastActivityAt, a.Dead, a.ServerID = p.WindowID, p.PaneID, p.WindowName, p.Path, p.Command, lifecycle, p.Activity, p.Dead, p.ServerPID
+		a.WindowID, a.PaneID, a.Name, a.Dir, a.Command, a.Lifecycle, a.LastActivityAt, a.Dead, a.ServerID, a.Desk = p.WindowID, p.PaneID, c.Name, p.Path, p.Command, lifecycle, p.Activity, p.Dead, p.ServerPID, c.Desk
 		s.panePIDs[a.ID] = p.PID
 		if a.Profile == "" && lifecycle == model.LifecycleLive {
 			a.Profile = s.profileForPane(p.Command, p.TTY)
@@ -244,6 +253,51 @@ func (s *Service) reconcileWorkspace(ctx context.Context, w *model.Workspace, se
 	// Membership is the directory: a window opened by hand inside a thread's
 	// directory is the thread's, and one whose thread closed is nobody's.
 	s.assignThreads(ctx, w)
+}
+
+// candidate is a pane that stands for an agent: pane 0 of a window, named
+// after the window, or a pane on a desk, named by its @eg_name and belonging
+// to the session its @eg_home names.
+type candidate struct {
+	tmux.Pane
+	Name string
+	Desk string // the desk window, when the pane is on one
+}
+
+// agentPanes picks the candidates of workspace w from its session's panes:
+// pane 0 of each window, less the TUI's own, the hold window, and panes that
+// are another session's agents visiting a desk here; plus this session's
+// agents away on any desk on the local server.
+func (s *Service) agentPanes(ctx context.Context, w *model.Workspace, server tmux.Server, panes []tmux.Pane) []candidate {
+	var own []tmux.Pane
+	var out []candidate
+	for _, p := range panes {
+		switch {
+		case p.Hold || p.IsDesk || p.Command == s.skipCmd:
+		case p.Home == w.Session:
+			out = append(out, candidate{Pane: p, Name: p.Name, Desk: p.WindowID})
+		case p.Home != "":
+		default:
+			own = append(own, p)
+		}
+	}
+	if len(server.Prefix) == 0 {
+		away, _ := s.local.DeskPanes(ctx)
+		for _, p := range away {
+			if p.Home == w.Session && p.Session != w.Session {
+				out = append(out, candidate{Pane: p, Name: p.Name, Desk: p.WindowID})
+			}
+		}
+	}
+	for _, p := range tmux.FirstPanes(own) {
+		out = append(out, candidate{Pane: p, Name: p.WindowName})
+	}
+	for i := range out {
+		if out[i].Name == "" {
+			out[i].Name = out[i].WindowName
+		}
+	}
+	return out
 }
 
 // profileFor guesses the launch profile from the running command.

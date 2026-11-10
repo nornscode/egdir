@@ -156,6 +156,8 @@ func run(args []string) error {
 		return cmdFocus(ctx, c, args)
 	case "back":
 		return cmdBack(ctx, c, args)
+	case "desk":
+		return cmdDesk(ctx, cfg, c, args)
 	case "launch", "resume":
 		return cmdLaunch(ctx, c, cmd == "resume", args)
 	case "new":
@@ -819,7 +821,33 @@ func clientInfo(cfg config.Config) proto.ClientInfo {
 	if len(f) != 2 {
 		return proto.ClientInfo{}
 	}
+	// Pane is left out on purpose: a CLI runs in some pane of the window, and
+	// the supervisor finds eg's by its mark.
 	return proto.ClientInfo{TTY: f[0], Overview: f[1]}
+}
+
+// cmdDesk pulls an agent onto the desk in this window, releases it, or
+// clears the desk (docs/desk.md).
+func cmdDesk(ctx context.Context, cfg config.Config, c *client.Client, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: eg desk pull AGENT | release AGENT | clear")
+	}
+	ci := clientInfo(cfg)
+	switch args[0] {
+	case "pull", "release":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: eg desk %s AGENT", args[0])
+		}
+		var res proto.DeskResult
+		if err := c.Call(ctx, "desk."+args[0], proto.DeskParams{AgentRef: proto.AgentRef{Agent: args[1]}, Client: ci}, &res); err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, res.Target)
+		return nil
+	case "clear":
+		return c.Call(ctx, "desk.clear", proto.DeskClearParams{Client: ci}, nil)
+	}
+	return fmt.Errorf("usage: eg desk pull AGENT | release AGENT | clear")
 }
 
 func cmdFocus(ctx context.Context, c *client.Client, args []string) error {
@@ -1527,7 +1555,9 @@ const usage = `eg: egdir's agent harness
   eg log AGENT [N]        the last N entries of the agent's conversation (default 40)
   eg attention            threads and agents that need a person
   eg focus AGENT          hand this terminal (or tmux client) to the agent
-  eg back [TTY]           return a tmux client to its overview (prefix+g)
+  eg back [TTY]           return a tmux client to its overview (prefix+g); on the desk, to eg's pane
+  eg desk pull AGENT      pull the agent's pane onto the desk in this window, beside eg
+  eg desk release AGENT   give the pane its own window back; eg desk clear releases them all
   eg launch NAME [-p PROFILE] [-w WORKSPACE] [-d DIR] [-- extra args]
   eg resume NAME          launch NAME again, continuing its last session
   eg workspace new NAME [--dir DIR] [URL|PATH...]

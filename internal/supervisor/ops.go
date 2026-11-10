@@ -240,9 +240,16 @@ func (s *Service) Kill(ctx context.Context, ref string) (proto.AgentView, *proto
 		s.mu.Unlock()
 		return proto.AgentView{}, perr
 	}
-	id, window := a.ID, a.WindowID
+	id, window, pane, desk := a.ID, a.WindowID, a.PaneID, a.Desk
 	s.mu.Unlock()
-	if err := server.KillWindow(ctx, window); err != nil {
+	// On a desk the window is eg's; only the agent's pane goes.
+	var err error
+	if desk != "" {
+		err = server.KillPane(ctx, pane)
+	} else {
+		err = server.KillWindow(ctx, window)
+	}
+	if err != nil {
 		return proto.AgentView{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 	}
 	s.mu.Lock()
@@ -251,7 +258,7 @@ func (s *Service) Kill(ctx context.Context, ref string) (proto.AgentView, *proto
 	if a == nil {
 		return proto.AgentView{}, nil
 	}
-	a.Lifecycle, a.WindowID, a.PaneID = model.LifecycleGone, "", ""
+	a.Lifecycle, a.WindowID, a.PaneID, a.Desk = model.LifecycleGone, "", "", ""
 	s.record(ctx, store.EventRecord{AgentID: a.ID, WorkspaceID: w.ID, Window: a.Name, Kind: "window.killed", Source: model.SourceEg, At: s.now(), ReceivedAt: s.now()})
 	s.save(ctx, a)
 	s.hub.Publish(proto.Event{Type: "agent.changed", At: s.now(), Agent: ptr(s.view(a))})
@@ -269,9 +276,16 @@ func (s *Service) Rename(ctx context.Context, p proto.RenameParams) (proto.Agent
 		s.mu.Unlock()
 		return proto.AgentView{}, perr
 	}
-	id, window := a.ID, a.WindowID
+	id, window, pane, desk := a.ID, a.WindowID, a.PaneID, a.Desk
 	s.mu.Unlock()
-	if err := server.RenameWindow(ctx, window, p.Name); err != nil {
+	// On a desk the name lives on the pane and the window takes it on release.
+	var err error
+	if desk != "" {
+		err = server.SetPaneOption(ctx, pane, optName, p.Name)
+	} else {
+		err = server.RenameWindow(ctx, window, p.Name)
+	}
+	if err != nil {
 		return proto.AgentView{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 	}
 	s.mu.Lock()
@@ -293,6 +307,10 @@ func (s *Service) Move(ctx context.Context, p proto.MoveParams) (proto.AgentView
 	if perr != nil {
 		s.mu.Unlock()
 		return proto.AgentView{}, perr
+	}
+	if a.Desk != "" {
+		s.mu.Unlock()
+		return proto.AgentView{}, &proto.Error{Code: proto.ErrUnavailable, Message: a.Name + " is on the desk; release it first"}
 	}
 	id, window, session := a.ID, a.WindowID, w.Session
 	s.mu.Unlock()

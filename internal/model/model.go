@@ -145,6 +145,7 @@ type Agent struct {
 	WindowID        string      `json:"window_id,omitempty"`
 	Index           int         `json:"index,omitempty"` // the window's place in its session, for ordering
 	PaneID          string      `json:"pane_id,omitempty"`
+	Desk            string      `json:"desk,omitempty"` // the desk window holding the pane while it is pulled there; recomputed every poll, never stored
 	Dir             string      `json:"dir,omitempty"`
 	Command         string      `json:"command,omitempty"` // pane 0's current command
 	Dead            bool        `json:"dead,omitempty"`    // pane 0's command exited; the pane shows its last screen

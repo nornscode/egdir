@@ -268,6 +268,7 @@ func (s *Service) forgetLocked(ctx context.Context, w *model.Workspace) {
 // session is gone is listed as not running, and one whose folder is gone
 // as well is forgotten.
 func (s *Service) reconcileLocal(ctx context.Context) {
+	s.sweepDesks(ctx)
 	sessions, err := s.local.Sessions(ctx)
 	if err != nil {
 		return

@@ -93,6 +93,14 @@ type Pane struct {
 	Path       string
 	PID        int
 	Activity   time.Time // window_activity
+	// Desk marks, from pane options eg sets (docs/desk.md). A pane with Home
+	// is an agent of that session named Name, wherever it sits; Hold marks
+	// the placeholder window that keeps a session alive while its only
+	// agent is on a desk.
+	Home   string // @eg_home
+	Name   string // @eg_name
+	Hold   bool   // @eg_hold
+	IsDesk bool   // @eg_desk: eg's own pane
 }
 
 // sep separates fields in list formats. Tabs and control characters come out
@@ -100,7 +108,8 @@ type Pane struct {
 const sep = "|||"
 
 const paneFormat = "#{session_name}" + sep + "#{window_id}" + sep + "#{window_name}" + sep + "#{pane_id}" + sep +
-	"#{pane_index}" + sep + "#{pane_current_command}" + sep + "#{pane_current_path}" + sep + "#{pane_pid}" + sep + "#{window_activity}" + sep + "#{window_index}" + sep + "#{pane_dead}" + sep + "#{pid}" + sep + "#{pane_tty}"
+	"#{pane_index}" + sep + "#{pane_current_command}" + sep + "#{pane_current_path}" + sep + "#{pane_pid}" + sep + "#{window_activity}" + sep + "#{window_index}" + sep + "#{pane_dead}" + sep + "#{pid}" + sep + "#{pane_tty}" +
+	sep + "#{@eg_home}" + sep + "#{@eg_name}" + sep + "#{@eg_hold}" + sep + "#{@eg_desk}"
 
 // Panes lists every pane of one session. A missing session is not an error:
 // it returns no panes and ok=false.
@@ -123,7 +132,7 @@ func ParsePanes(out string) []Pane {
 	var panes []Pane
 	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		f := strings.Split(line, sep)
-		if len(f) != 13 {
+		if len(f) != 13 && len(f) != 17 { // 13: output recorded before the desk marks
 			continue
 		}
 		idx, _ := strconv.Atoi(f[4])
@@ -131,6 +140,9 @@ func ParsePanes(out string) []Pane {
 		act, _ := strconv.ParseInt(f[8], 10, 64)
 		widx, _ := strconv.Atoi(f[9])
 		p := Pane{Session: f[0], WindowID: f[1], WindowName: f[2], PaneID: f[3], PaneIndex: idx, Command: f[5], Path: f[6], PID: pid, WindowIdx: widx, Dead: f[10] == "1", ServerPID: f[11], TTY: f[12]}
+		if len(f) == 17 {
+			p.Home, p.Name, p.Hold, p.IsDesk = f[13], f[14], f[15] != "", f[16] != ""
+		}
 		if act > 0 {
 			p.Activity = time.Unix(act, 0)
 		}
@@ -167,6 +179,128 @@ func (s Server) Sessions(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	return strings.Fields(out), nil
+}
+
+// DeskPanes lists every pane on the server that is on a desk: one with
+// @eg_home set, whatever session holds it. See docs/desk.md.
+func (s Server) DeskPanes(ctx context.Context) ([]Pane, error) {
+	out, err := s.run(ctx, "list-panes", "-a", "-f", "#{!=:#{@eg_home},}", "-F", paneFormat)
+	if err != nil {
+		if strings.Contains(err.Error(), "no server running") || strings.Contains(err.Error(), "No such file") {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return ParsePanes(out), nil
+}
+
+// WindowPanes lists the panes of one window.
+func (s Server) WindowPanes(ctx context.Context, window string) ([]Pane, error) {
+	out, err := s.run(ctx, "list-panes", "-t", window, "-F", paneFormat)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePanes(out), nil
+}
+
+// JoinPane moves src into dst's window beside dst: to its right when
+// horizontal, below it otherwise. size is the new pane's width or height in
+// cells; 0 splits dst in half. The moved pane keeps its id and its options.
+func (s Server) JoinPane(ctx context.Context, src, dst string, horizontal bool, size int) error {
+	args := []string{"join-pane", "-d", "-s", src, "-t", dst}
+	if horizontal {
+		args = append(args, "-h")
+	} else {
+		args = append(args, "-v")
+	}
+	if size > 0 {
+		args = append(args, "-l", strconv.Itoa(size))
+	}
+	_, err := s.run(ctx, args...)
+	return err
+}
+
+// BreakPane makes src the only pane of a new window named name at the end
+// of session, and returns the window's id.
+func (s Server) BreakPane(ctx context.Context, src, session, name string) (string, error) {
+	if _, err := s.run(ctx, "break-pane", "-d", "-s", src, "-t", session+":", "-n", name); err != nil {
+		return "", err
+	}
+	return s.Display(ctx, src, "#{window_id}")
+}
+
+// LowestPane is the pane of window with the greatest top edge among those
+// on a desk (with @eg_home), or "" when none is.
+func (s Server) LowestPane(ctx context.Context, window string) string {
+	out, err := s.run(ctx, "list-panes", "-t", window, "-f", "#{!=:#{@eg_home},}", "-F", "#{pane_top}"+sep+"#{pane_id}")
+	if err != nil {
+		return ""
+	}
+	best, bestTop := "", -1
+	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		f := strings.Split(line, sep)
+		if len(f) != 2 {
+			continue
+		}
+		if top, _ := strconv.Atoi(f[0]); top > bestTop {
+			best, bestTop = f[1], top
+		}
+	}
+	return best
+}
+
+// SpreadPanes spreads pane and the panes beside it evenly (select-layout -E).
+func (s Server) SpreadPanes(ctx context.Context, pane string) error {
+	_, err := s.run(ctx, "select-layout", "-E", "-t", pane)
+	return err
+}
+
+// SelectPane makes pane the active one of its window.
+func (s Server) SelectPane(ctx context.Context, pane string) error {
+	_, err := s.run(ctx, "select-pane", "-t", pane)
+	return err
+}
+
+// KillPane closes one pane; its window closes with it when it was the last.
+func (s Server) KillPane(ctx context.Context, pane string) error {
+	_, err := s.run(ctx, "kill-pane", "-t", pane)
+	return err
+}
+
+// Zoom makes pane fill its window; Unzoom restores the window's layout.
+// resize-pane -Z toggles, so each checks the flag first.
+func (s Server) Zoom(ctx context.Context, pane string) error {
+	if z, _ := s.Display(ctx, pane, "#{window_zoomed_flag}"); z == "1" {
+		return nil
+	}
+	_, err := s.run(ctx, "resize-pane", "-Z", "-t", pane)
+	return err
+}
+
+func (s Server) Unzoom(ctx context.Context, window string) error {
+	if z, _ := s.Display(ctx, window, "#{window_zoomed_flag}"); z != "1" {
+		return nil
+	}
+	_, err := s.run(ctx, "resize-pane", "-Z", "-t", window)
+	return err
+}
+
+// SetPaneOption sets an option on one pane; a user option starts with @.
+// UnsetPaneOption removes it. tmux 3.2 made window options settable per pane.
+func (s Server) SetPaneOption(ctx context.Context, pane, name, value string) error {
+	_, err := s.run(ctx, "set-option", "-p", "-t", pane, name, value)
+	return err
+}
+
+func (s Server) UnsetPaneOption(ctx context.Context, pane, name string) error {
+	_, err := s.run(ctx, "set-option", "-p", "-u", "-t", pane, name)
+	return err
+}
+
+// SetWindowOption sets an option on one window.
+func (s Server) SetWindowOption(ctx context.Context, window, name, value string) error {
+	_, err := s.run(ctx, "set-option", "-w", "-t", window, name, value)
+	return err
 }
 
 // HasSession reports whether the session exists.
