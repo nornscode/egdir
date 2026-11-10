@@ -2699,9 +2699,12 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 	// windows lists agents under what holds them, two or more shells as one
 	// row until it is opened.
 	windows := func(agents []*proto.AgentView, indent bool, key string) {
-		// A shell that needs you, or is on the desk, stays a row of its own.
+		key = e.Name + "/shells:" + key
+		// A shell that needs you, or is on the desk, stays a row of its own;
+		// in an open fold it is a row already and must not jump out from
+		// under the cursor when the desk follows it.
 		quiet := func(a *proto.AgentView) bool {
-			return m.isShell(a) && a.Attention == model.AttentionNone && !m.atDesk(a)
+			return m.isShell(a) && a.Attention == model.AttentionNone && (!m.atDesk(a) || m.opened[key])
 		}
 		var shells []*proto.AgentView
 		for _, a := range agents {
@@ -2710,7 +2713,6 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 			}
 		}
 		fold := len(shells) >= 2 && q == ""
-		key = e.Name + "/shells:" + key
 		placed := false
 		for _, a := range agents {
 			if fold && quiet(a) {

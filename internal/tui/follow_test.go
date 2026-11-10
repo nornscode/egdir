@@ -366,3 +366,29 @@ func TestABoxPullThatFailsEndsTheComingMark(t *testing.T) {
 		t.Fatalf("no error shown: %q", m.errText)
 	}
 }
+
+// A shell the desk follows stays where it was in its open fold: the row
+// must not jump out from under the cursor.
+func TestAFollowedShellStaysInItsOpenFold(t *testing.T) {
+	m, _ := deskModel()
+	st := &m.envs[0].state
+	st.Agents = append(st.Agents, st.Agents[1])
+	st.Agents[len(st.Agents)-1].ID, st.Agents[len(st.Agents)-1].Name, st.Agents[len(st.Agents)-1].Index = "a5", "fix-login-sh2", 4
+	key := "box/shells:th1"
+	m.opened = map[string]bool{key: true}
+	m.rebuild()
+	order := func() string {
+		var names []string
+		for _, r := range m.rows {
+			if r.agent != nil {
+				names = append(names, r.agent.Name)
+			}
+		}
+		return strings.Join(names, " ")
+	}
+	before := order()
+	onDeskAs(m, "a2", "@1")
+	if got := order(); got != before {
+		t.Fatalf("rows after following: %q, was %q", got, before)
+	}
+}
