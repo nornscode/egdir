@@ -34,7 +34,9 @@ func hostWorkspaceID(mainSession, name string) string {
 // <[paths] work>/<name>), each repository cloned or linked into it, and a
 // detached tmux session named p.Name at the folder with one shell window.
 // No agent starts; a thread does that. A folder or repository that is
-// already there is adopted as it stands.
+// already there is adopted as it stands. With p.Adopt every repository is
+// a checkout on this host, a bare name one under [paths] projects, and a
+// missing one is refused before the folder is made.
 func (s *Service) NewWorkspace(ctx context.Context, p proto.WorkspaceNewParams) (model.Workspace, *proto.Error) {
 	if p.Name == "" || strings.ContainsAny(p.Name, " :./") || strings.HasPrefix(p.Name, "-") {
 		return model.Workspace{}, &proto.Error{Code: proto.ErrBadRequest, Message: "a workspace name is a tmux session name and a folder name: no spaces, ':', '.', or '/', and not starting with '-'"}
@@ -54,6 +56,17 @@ func (s *Service) NewWorkspace(ctx context.Context, p proto.WorkspaceNewParams) 
 	}
 	for i, r := range p.Repos {
 		p.Repos[i] = expandHome(r)
+		if !p.Adopt {
+			continue
+		}
+		if isBareName(r) {
+			p.Repos[i] = filepath.Join(s.cfg.Paths.Projects, r)
+		} else if abs, err := filepath.Abs(p.Repos[i]); err == nil {
+			p.Repos[i] = abs
+		}
+		if !isRepository(p.Repos[i]) {
+			return model.Workspace{}, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("no checkout at %s", p.Repos[i])}
+		}
 	}
 	s.mu.Lock()
 	for _, w := range s.workspaces {
@@ -121,6 +134,13 @@ func addRepository(ctx context.Context, folder, repo string) error {
 	defer cancel()
 	_, err := runner.Run(ctx, []string{"git", "clone", "--", repo, child})
 	return err
+}
+
+// isBareName is a repository named without a path or a URL: no separator
+// or scheme, and not starting with ., /, or ~. Adopt resolves one under
+// [paths] projects on this host.
+func isBareName(s string) bool {
+	return s != "" && !strings.ContainsAny(s, `/\:`) && !strings.HasPrefix(s, ".") && !strings.HasPrefix(s, "~")
 }
 
 // repoName is the name git clone gives a URL's checkout: the last path

@@ -304,11 +304,15 @@ type WorkspaceRef struct {
 // <[paths] work>/<Name>), each of Repos cloned into it (a git URL) or
 // symlinked in (a path to an existing checkout), and a tmux session named
 // Name opened at the folder with one shell window. No agent starts; a thread
-// does that.
+// does that. With Adopt, every one of Repos is a checkout that exists on the
+// host: a bare name is one under the host's [paths] projects, a path is
+// taken as given, and nothing is cloned; one that is missing is an error
+// before anything is made. That is eg workspace adopt.
 type WorkspaceNewParams struct {
 	Name  string   `json:"name"`
 	Dir   string   `json:"dir,omitempty"`
 	Repos []string `json:"repos,omitempty"`
+	Adopt bool     `json:"adopt,omitempty"`
 }
 
 // Threads. See docs/threads.md.

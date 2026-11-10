@@ -13,7 +13,7 @@ Usage: egdir <command> [args]
 
 One cloud dev box for agents. A workspace is a folder with a tmux session of
 its name; '$SESSION' is the one at ~/projects, one window per repository, each
-running Claude Code.
+running Claude Code. The ones eg made or adopted are folders under ~/work.
 
 Commands:
   status                        windows: name, state, thread, dir, idle, bell, last hook event
@@ -24,6 +24,8 @@ Commands:
                                 a running service of a workspace follows its windows as
                                 <workspace>/<component>: running or ready, its checkout, its port
   threads                       threads: name, workspace, branch, open or closed, dir
+                                the supervisor's records plus each workspace folder's threads/,
+                                ~/work folders included whether or not their session is open
   tail <window> [lines]         what a window shows now (default 40 lines)
   send <window> <text...>       type into a window and press Enter
                                 <window> may be <workspace>:<window>: a managed workspace,

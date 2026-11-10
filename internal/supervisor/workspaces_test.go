@@ -289,6 +289,50 @@ func TestWorkspaceLifecycle(t *testing.T) {
 		t.Fatalf("new main: %v", perr)
 	}
 
+	// Adopt: a bare name is a checkout under this host's [paths] projects,
+	// linked in and never cloned; one that is not there is refused before
+	// the folder is made, and so is a folder that is not a checkout.
+	svc.cfg.Paths.Projects = filepath.Join(dir, "projects")
+	for _, name := range []string{"web", "api"} {
+		checkout := filepath.Join(svc.cfg.Paths.Projects, name)
+		if err := os.MkdirAll(checkout, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, checkout, "init", "-q", "-b", "main")
+		gitIn(t, checkout, "commit", "-q", "--allow-empty", "-m", "init")
+	}
+	if err := os.MkdirAll(filepath.Join(svc.cfg.Paths.Projects, "notes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, repo := range []string{"nope", "notes", alpha} {
+		_, perr := svc.NewWorkspace(ctx, proto.WorkspaceNewParams{Name: "shop", Repos: []string{"web", repo}, Adopt: true})
+		if perr == nil || perr.Code != proto.ErrBadRequest || !strings.Contains(perr.Message, "no checkout at") {
+			t.Fatalf("adopt of %s: %v", repo, perr)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "work", "shop")); err == nil {
+		t.Fatal("a refused adopt made the folder")
+	}
+	shop, perr := svc.NewWorkspace(ctx, proto.WorkspaceNewParams{Name: "shop", Repos: []string{"web", filepath.Join(svc.cfg.Paths.Projects, "api"), adopted}, Adopt: true})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	for name, src := range map[string]string{"web": filepath.Join(svc.cfg.Paths.Projects, "web"), "api": filepath.Join(svc.cfg.Paths.Projects, "api"), "gamma": adopted} {
+		if target, err := os.Readlink(filepath.Join(shop.Location, name)); err != nil || target != src {
+			t.Fatalf("adopted %s: %q %v, want a link to %s", name, target, err, src)
+		}
+	}
+	var sources []string
+	for _, c := range shop.Components {
+		sources = append(sources, c.Path+"="+c.Source)
+	}
+	if want := []string{"api=" + filepath.Join(svc.cfg.Paths.Projects, "api"), "gamma=" + adopted, "web=" + filepath.Join(svc.cfg.Paths.Projects, "web")}; strings.Join(sources, " ") != strings.Join(want, " ") {
+		t.Fatalf("adopted components: %v, want %v", sources, want)
+	}
+	if _, perr := svc.RemoveWorkspace(ctx, proto.WorkspaceRef{Workspace: "shop"}); perr != nil {
+		t.Fatal(perr)
+	}
+
 	// Local settings in two checkouts, to be shared with the worktrees.
 	if err := os.MkdirAll(filepath.Join(folder, "alpha", ".claude"), 0o755); err != nil {
 		t.Fatal(err)

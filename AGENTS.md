@@ -16,8 +16,12 @@ egdir status                       windows: name, state, thread, dir, idle time,
                                    state: working, waiting (asked something), idle, done; shell when no agent runs
                                    thread: the one whose directory holds the window's cwd, or -
                                    a window outside main shows as SESSION:WINDOW, a managed one as WORKSPACE:WINDOW
+                                   a running service of a workspace (a component of its egdir.json with run,
+                                   listening under one of its panes) follows the windows as WORKSPACE/COMPONENT:
+                                   state running or ready, its checkout, and the port in the last column
 egdir threads                      threads: name, workspace, branch, open or closed, dir;
-                                   the supervisor's records plus each workspace folder's threads/
+                                   the supervisor's records plus each workspace folder's threads/,
+                                   ~/work folders included whether or not their session is open
 egdir tail <window> [lines]        what a window shows now
 egdir send <window> <text...>      type into a window and press Enter
                                    <window> may be WORKSPACE:WINDOW (a managed workspace) or SESSION:WINDOW
@@ -49,7 +53,13 @@ that need a person, `eg focus AGENT` hands the client to a pane, `eg launch`,
 (its conversation, from the transcript). `eg workspace new NAME [--dir DIR]
 [URL|PATH...]` makes a workspace: a folder with each URL cloned and each path
 linked in, and a tmux session of its name with one shell (`eg new` is the
-same); `eg workspace ls|start|stop|rm` list, reopen, kill, and forget them,
+same); `eg workspace adopt NAME REPO...` makes one from checkouts that
+already exist on the host and clones nothing: a bare REPO is one under that
+host's projects folder (the box's `~/projects`, whichever machine runs the
+CLI), a path is one on the host, and a missing one is refused before the
+folder is made. Adopting leaves `main`'s windows alone: agents running there
+stay until they end, and new work on the stack is a thread in the new
+workspace. `eg workspace ls|start|stop|rm` list, reopen, kill, and forget them,
 and never delete the folder. `eg thread new NAME [-w WORKSPACE] [-r REPO]...`
 opens a thread (worktrees on one branch, an agent, a window group) over every
 repository in the folder unless `-r` names some; on `main` it is required.
