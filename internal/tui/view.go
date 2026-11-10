@@ -322,6 +322,16 @@ func (m *Model) renderThread(r row, w int, selected bool) string {
 	return " " + mark + " " + st.Render(glyph) + " " + bold.Render(name) + " " + st.Render(whatCol) + " " + dim.Render(ageCol)
 }
 
+// isShellName says whether a window name is just a shell program's name, which
+// is what tmux gives a window nobody named.
+func isShellName(name string) bool {
+	switch name {
+	case "zsh", "bash", "sh", "fish", "dash", "ksh", "nu", "-zsh", "-bash":
+		return true
+	}
+	return false
+}
+
 func (m *Model) renderAgent(a *proto.AgentView, w int, selected bool, indent bool) string {
 	// The glyph carries working and idle; a word appears only for waiting
 	// and failed. A server shows the port it listens on.
@@ -356,7 +366,11 @@ func (m *Model) renderAgent(a *proto.AgentView, w int, selected bool, indent boo
 	// Columns: " ! g name… state age" with the name taking what is left.
 	const stateW, ageW = 8, 3
 	nameW := max(6, w-len(pad)-5-1-stateW-1-ageW)
-	name := ansi.Truncate(a.Name, nameW, "…")
+	shown := a.Name
+	if a.Lifecycle == model.LifecycleShell && isShellName(shown) {
+		shown = "shell" // a window tmux named after its program, not a name anyone chose
+	}
+	name := ansi.Truncate(shown, nameW, "…")
 	name += strings.Repeat(" ", nameW-ansi.StringWidth(name))
 	stateCol := fmt.Sprintf("%-*s", stateW, ansi.Truncate(state, stateW, ""))
 	ageCol := fmt.Sprintf("%*s", ageW, age)

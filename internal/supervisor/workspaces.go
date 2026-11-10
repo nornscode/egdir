@@ -92,7 +92,7 @@ func (s *Service) NewWorkspace(ctx context.Context, p proto.WorkspaceNewParams) 
 	if err := writeSkeleton(ctx, p.Name, dir); err != nil {
 		s.log.Printf("workspace %s: %s not written: %v", p.Name, RecipeFile, err)
 	}
-	if _, err := runner.Run(ctx, s.local.Argv("new-session", "-d", "-s", p.Name, "-c", dir)); err != nil {
+	if _, err := runner.Run(ctx, s.local.Argv("new-session", "-d", "-s", p.Name, "-n", "shell", "-c", dir)); err != nil {
 		return model.Workspace{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 	}
 	w := &model.Workspace{ID: hostWorkspaceID(s.cfg.Tmux.MainSession, p.Name), Name: p.Name, Kind: "host", Session: p.Name, Location: dir, Running: true}
@@ -194,7 +194,7 @@ func (s *Service) StartWorkspace(ctx context.Context, p proto.WorkspaceRef) (mod
 		return model.Workspace{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("the folder of %s, %s, is gone", w.Name, w.Location)}
 	}
 	if !s.local.HasSession(ctx, w.Session) {
-		if _, err := runner.Run(ctx, s.local.Argv("new-session", "-d", "-s", w.Session, "-c", w.Location)); err != nil {
+		if _, err := runner.Run(ctx, s.local.Argv("new-session", "-d", "-s", w.Session, "-n", "shell", "-c", w.Location)); err != nil {
 			return model.Workspace{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 		}
 	}
