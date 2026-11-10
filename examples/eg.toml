@@ -86,6 +86,7 @@ base = 4000
 "prompt.focus"         = ["i", "m"]      # type at the prompt; esc comes back to the list
 "env.toggle"           = ["tab", "z"]
 "view.filter"          = ["/"]
+"view.column"          = ["w"]           # on the desk, fold eg's pane to a column as wide as its names, and back
 "view.attention"       = []              # only what needs you; in the palette
 "view.refresh"         = ["r"]
 "open.dir"             = ["o"]            # open the directory in Finder, or on a box in VS Code over ssh

@@ -1,0 +1,133 @@
+package tui
+
+// The overview folded to a column (docs/desk.md, slice F): on the desk,
+// eg's pane narrows to the width its names need and comes back, one key,
+// and the choice outlives the TUI. tmux does the resizing; eg only says
+// how wide its own pane is.
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+)
+
+// prefs is what the TUI remembers between runs.
+type prefs struct {
+	Column bool `json:"column,omitempty"`
+	Wide   int  `json:"wide,omitempty"` // eg's width before it folded
+}
+
+func readPrefs(path string) prefs {
+	var p prefs
+	if path == "" {
+		return p
+	}
+	if data, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(data, &p)
+	}
+	return p
+}
+
+func writePrefs(path string, p prefs) {
+	if path == "" {
+		return
+	}
+	data, _ := json.Marshal(p)
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	_ = os.WriteFile(path, append(data, '\n'), 0o644)
+}
+
+// resizeTmux sets a pane's width on eg's tmux server.
+func resizeTmux(socket string) func(pane string, width int) error {
+	return func(pane string, width int) error {
+		args := []string{}
+		if socket != "" {
+			args = append(args, "-L", socket)
+		}
+		return exec.Command("tmux", append(args, "resize-pane", "-t", pane, "-x", fmt.Sprint(width))...).Run()
+	}
+}
+
+// columnWidth is as wide as the list's names need: the widest row with its
+// marks and age, and the gutter and the air before the border, held
+// between 24 columns and the desk's width.
+func (m *Model) columnWidth() int {
+	w := 0
+	for _, r := range m.rows {
+		name := ""
+		switch {
+		case r.thread != nil:
+			name = r.thread.Name
+		case r.agent != nil:
+			name = r.agent.Name
+			if r.indent {
+				name = "  " + name
+			}
+		case r.wsID != "":
+			name = r.header
+		case r.envHeader && r.env != nil:
+			name = r.env.Name
+		case r.note != "":
+			name = r.note
+		}
+		w = max(w, ansi.StringWidth(name))
+	}
+	// " ! ● " before the name, " age" after it, the gutter, and two of air.
+	return min(max(24, 5+w+4+1+2), max(24, m.cfg.Tmux.DeskWidth))
+}
+
+// toggleColumn folds eg's pane to its column, or back to the width it had.
+func (m *Model) toggleColumn() tea.Cmd {
+	d := m.deskEnv()
+	if d == nil {
+		return nil
+	}
+	if !m.column {
+		m.wide = m.width
+	}
+	m.column = !m.column
+	writePrefs(m.prefsPath, prefs{Column: m.column, Wide: m.wide})
+	if !m.onDesk() {
+		state := "back to its width"
+		if m.column {
+			state = "a column"
+		}
+		m.flash, m.flashAt = "eg is "+state+" once a pane is beside it", time.Now()
+		return nil
+	}
+	return m.applyColumn()
+}
+
+// applyColumn sets eg's pane to the width the fold says.
+func (m *Model) applyColumn() tea.Cmd {
+	d := m.deskEnv()
+	if d == nil || m.resizePane == nil {
+		return nil
+	}
+	width := m.columnWidth()
+	if !m.column {
+		width = max(m.wide, m.cfg.Tmux.DeskWidth)
+	}
+	pane, resize := d.client.Pane, m.resizePane
+	return func() tea.Msg {
+		if err := resize(pane, width); err != nil {
+			return errMsg{fmt.Errorf("resize eg's pane: %v", err)}
+		}
+		return nil
+	}
+}
+
+// deskChanged folds eg again when the desk gets its first pane, since
+// tmux sized eg to the desk's width then; after that the layout is yours.
+func (m *Model) deskChanged(before bool) tea.Cmd {
+	if m.column && !before && m.onDesk() {
+		return m.applyColumn()
+	}
+	return nil
+}
