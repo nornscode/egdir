@@ -1,7 +1,8 @@
 # The desk: the plan
 
-Status: in progress, 2026-11-10. Slices A, B, and C are on main; G is
-done on branch `desk-G`. The
+Status: done, 2026-11-10. Every slice is on main, merged A, B, C, G, H,
+D, E, F; each says below what was built where it differs from the plan.
+The
 reasoning is in [direction.md](direction.md) and in
 [landscape.md](landscape.md): "Do not build or compete with a
 multiplexer." This page is the implementation plan and the brief for
@@ -290,9 +291,26 @@ start.
 
 `s` on a thread pulls or opens `<name>-sh` beside the agent.
 
+As built: `thread.shell` (and `eg thread shell THREAD`) opens
+`<thread>-sh` in the first worktree once and finds it after; `s` pulls
+it with the keys, or attaches where there is no desk. Its environment is
+what `thread serve` gave the thread's own services, read back from their
+env files: `PORT_<COMPONENT>` for each, `PORT` when there is one, the
+`DB_*` settings, `DB_URL_<db>` per clone, and the components' env. A
+shell opened before the services keeps the environment it started with.
+`s` was `shell.new`'s second key; `c` keeps it. It is the window `t`
+opens, through the same function. G's `c` on a thread still opens a
+second shell named `shell`, beside `<thread>-sh`.
+
 ### E. Process rows and stuck detection
 
 Services under their thread as services land; `stuck_after`.
+
+As built: services were already under their thread, so this is stuck
+detection. Each poll, a live agent whose last hook report is `working`
+and older than `[supervisor] stuck_after` (20m, `0s` off) gets a
+`failed` observation from eg, "no event for 21m", and a `stuck` event;
+its next hook event replaces it, whatever its time.
 
 ### F. Windows over buffers
 
@@ -301,6 +319,13 @@ it, the overview folded to a column, all inside eg's pane and all with
 the one grammar (`j`/`k`, Tab, Enter, `:`, a prefix that shows what
 comes next). The prompt stays as the minibuffer. This is the editor's
 half of the frame; the desk's real panes sit beside it.
+
+As built, after G: the conversation is gone, so a second conversation
+and the diff under it are real panes on the desk, which A and B give.
+What was left is `w`, which folds eg's pane to a column as wide as its
+names and back with `resize-pane`, remembered in `tui.json` and applied
+again when the desk gets its first pane; and the footer naming what may
+follow a pending prefix (`g …`). `:` was already the palette.
 
 ### G. The desk is the only mode, and the list column
 
@@ -333,6 +358,15 @@ and `internal/supervisor/threads.go` (`thread.new` without an agent,
 `-m` opens empty; `eg launch` takes a thread), `GLOSSARY.md`,
 `docs/eg.md`, `AGENTS.md`. After G, since it builds on the new `c` and
 the list.
+
+As built: `thread.new` with no brief and no profile opens `<thread>-sh`
+and no agent; `agent.launch` takes a thread and names agents
+`<thread>`, then `<thread>-2`. Off `main` it refuses an agent outside a
+thread, though not a shell or a resume. Resume relaunches every agent
+record of the thread, or with none its remembered session, or its
+shell. `t` is shared by `thread.new` and `service.tunnel`
+(`config.SharedKeys`): the key runs the action that is for the selected
+row. `A` was `view.attention`, which keeps its place in the palette.
 
 ## Merge order
 
