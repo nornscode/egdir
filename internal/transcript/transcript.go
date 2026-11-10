@@ -1,6 +1,8 @@
 // Package transcript reads the JSONL Claude Code writes for a session and
 // turns it into proto.Entry lines: a user prompt, assistant text, a tool
-// call on one line, a tool result. The supervisor tails these files and
+// call on one line, a tool result. A subagent's lines are kept and marked
+// with the call that started it, so a reader can fold them under that call.
+// The supervisor tails these files and
 // serves the entries; the shape of the file is described in
 // docs/threads.md under "The conversation".
 package transcript
@@ -88,20 +90,94 @@ func Tail(path string, offset int64) ([]proto.Entry, int64, error) {
 	if err != nil && n == 0 {
 		return nil, offset, err
 	}
-	entries, next := Parse(data[:n], offset)
+	entries, next, spawns := parse(data[:n], offset)
+	entries = withSubagents(path, entries, spawns)
 	if next == st.Size() {
 		MarkAsk(entries)
 	}
 	return entries, next, nil
 }
 
+// subagentMax is how many of one subagent's entries are kept: the last
+// ones, where its outcome is. The fold is a glance, and a long subagent
+// must not push the main conversation out of the supervisor's memory.
+const subagentMax = 50
+
+// spawn is a subagent call's result in the main file: the call it answers,
+// the subagent's id, and the index of the result entry.
+type spawn struct {
+	call, agent string
+	at          int
+}
+
+// withSubagents puts each finished subagent's own transcript after the
+// result of the call that started it. Claude Code writes a subagent to
+// <session>/subagents/agent-<id>.jsonl beside the session's file (older
+// versions wrote agent-<id>.jsonl in the project folder, or the lines
+// inline); a subagent whose lines are already in the chunk is not read
+// again.
+func withSubagents(path string, entries []proto.Entry, spawns []spawn) []proto.Entry {
+	if len(spawns) == 0 {
+		return entries
+	}
+	inline := map[string]bool{}
+	for _, e := range entries {
+		if e.Side != "" {
+			inline[e.Side] = true
+		}
+	}
+	extra := map[int][]proto.Entry{}
+	for _, sp := range spawns {
+		if inline[sp.agent] || strings.ContainsAny(sp.agent, `/\`) || strings.Contains(sp.agent, "..") {
+			continue
+		}
+		name := "agent-" + sp.agent + ".jsonl"
+		for _, p := range []string{filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", name), filepath.Join(filepath.Dir(path), name)} {
+			data, err := os.ReadFile(p)
+			if err != nil {
+				continue
+			}
+			sub, _, _ := parse(data, 0)
+			if len(sub) > subagentMax {
+				sub = sub[len(sub)-subagentMax:]
+			}
+			for i := range sub {
+				if sub[i].Side == "" || sub[i].Side == "-" {
+					sub[i].Side = sp.agent
+				}
+				sub[i].Parent = sp.call
+			}
+			extra[sp.at] = sub
+			break
+		}
+	}
+	if len(extra) == 0 {
+		return entries
+	}
+	out := make([]proto.Entry, 0, len(entries))
+	for i, e := range entries {
+		out = append(out, e)
+		out = append(out, extra[i]...)
+	}
+	return out
+}
+
 // Parse maps the complete lines in data, which begins at offset in its
 // file, to entries. next is the file offset after the last newline; bytes
 // after it are a partial line and are not consumed.
 func Parse(data []byte, offset int64) (entries []proto.Entry, next int64) {
+	entries, next, _ = parse(data, offset)
+	return entries, next
+}
+
+// parse is Parse, also returning the subagent calls whose results it saw.
+// A subagent's line inline in the file gets the call that started it as
+// its Parent: the call whose result names its agent id, else the latest
+// subagent call in the chunk still waiting for its result.
+func parse(data []byte, offset int64) (entries []proto.Entry, next int64, spawns []spawn) {
 	end := bytes.LastIndexByte(data, '\n')
 	if end < 0 {
-		return nil, offset
+		return nil, offset, nil
 	}
 	next = offset + int64(end) + 1
 	for _, raw := range bytes.Split(data[:end], []byte{'\n'}) {
@@ -109,16 +185,46 @@ func Parse(data []byte, offset int64) (entries []proto.Entry, next int64) {
 		if len(raw) == 0 {
 			continue
 		}
-		entries = append(entries, lineEntries(raw)...)
+		es, sp := lineEntries(raw)
+		if sp.agent != "" {
+			sp.at = len(entries) + len(es) - 1
+			spawns = append(spawns, sp)
+		}
+		entries = append(entries, es...)
 	}
-	return entries, next
+	byAgent := map[string]string{}
+	for _, sp := range spawns {
+		byAgent[sp.agent] = sp.call
+	}
+	var open []string // subagent calls with no result yet, in order
+	for i := range entries {
+		e := &entries[i]
+		switch {
+		case e.Side != "":
+			if call, ok := byAgent[e.Side]; ok {
+				e.Parent = call
+			} else if len(open) > 0 {
+				e.Parent = open[len(open)-1]
+			}
+		case e.Role == RoleTool && e.Subagent != "":
+			open = append(open, e.Call)
+		case e.Role == RoleResult && e.Call != "":
+			for j, c := range open {
+				if c == e.Call {
+					open = append(open[:j], open[j+1:]...)
+					break
+				}
+			}
+		}
+	}
+	return entries, next, spawns
 }
 
 // MarkAsk flips a final assistant text that ends in a question mark to an
 // ask. It is a guess from the text; the hooks are the reliable signal, so
 // the supervisor undoes it when the conversation moves on.
 func MarkAsk(entries []proto.Entry) {
-	if n := len(entries); n > 0 && entries[n-1].Role == RoleAssistant && strings.HasSuffix(strings.TrimSpace(entries[n-1].Text), "?") {
+	if n := len(entries); n > 0 && entries[n-1].Side == "" && entries[n-1].Role == RoleAssistant && strings.HasSuffix(strings.TrimSpace(entries[n-1].Text), "?") {
 		entries[n-1].Role = RoleAsk
 	}
 }
@@ -127,7 +233,7 @@ func MarkAsk(entries []proto.Entry) {
 // assistant said, and the open question when the last entry is an ask.
 func Summarize(entries []proto.Entry) (lastAssistant, openAsk string) {
 	for i := len(entries) - 1; i >= 0; i-- {
-		if e := entries[i]; e.Role == RoleAssistant || e.Role == RoleAsk {
+		if e := entries[i]; e.Side == "" && (e.Role == RoleAssistant || e.Role == RoleAsk) {
 			lastAssistant = e.Text
 			break
 		}
@@ -140,13 +246,16 @@ func Summarize(entries []proto.Entry) (lastAssistant, openAsk string) {
 
 // line is the part of a transcript line that matters here. Other types
 // (attachment, mode, last-prompt, summary, ...) have no message and are
-// skipped; so are sidechains, a subagent's traffic.
+// skipped. A sidechain is a subagent's traffic, named by its agentId; a
+// tool result's toolUseResult names the subagent the call ran.
 type line struct {
-	Type        string          `json:"type"`
-	UUID        string          `json:"uuid"`
-	Timestamp   string          `json:"timestamp"`
-	IsSidechain bool            `json:"isSidechain"`
-	Message     json.RawMessage `json:"message"`
+	Type          string          `json:"type"`
+	UUID          string          `json:"uuid"`
+	Timestamp     string          `json:"timestamp"`
+	IsSidechain   bool            `json:"isSidechain"`
+	AgentID       string          `json:"agentId"`
+	Message       json.RawMessage `json:"message"`
+	ToolUseResult json.RawMessage `json:"toolUseResult"`
 }
 
 type message struct {
@@ -159,21 +268,34 @@ type block struct {
 	Text      string          `json:"text"`
 	Name      string          `json:"name"`
 	Input     json.RawMessage `json:"input"`
+	ID        string          `json:"id"` // tool_use: the call's id
 	ToolUseID string          `json:"tool_use_id"`
 	Content   json.RawMessage `json:"content"` // tool_result: a string, or a list of text blocks
 }
 
-// lineEntries maps one complete line to its entries. A line that is not a
-// message, cannot be parsed, or is a sidechain yields none.
-func lineEntries(raw []byte) []proto.Entry {
+// subagentTools start a subagent: Agent, and Task before it was renamed.
+var subagentTools = map[string]bool{"Agent": true, "Task": true}
+
+// lineEntries maps one complete line to its entries, and when the line is
+// the result of a subagent call, that call and the subagent's id. A line
+// that is not a message or cannot be parsed yields none.
+func lineEntries(raw []byte) ([]proto.Entry, spawn) {
 	var l line
-	if json.Unmarshal(raw, &l) != nil || (l.Type != "user" && l.Type != "assistant") || l.IsSidechain || len(l.Message) == 0 {
-		return nil
+	if json.Unmarshal(raw, &l) != nil || (l.Type != "user" && l.Type != "assistant") || len(l.Message) == 0 {
+		return nil, spawn{}
 	}
 	var m message
 	if json.Unmarshal(l.Message, &m) != nil {
-		return nil
+		return nil, spawn{}
 	}
+	side := ""
+	if l.IsSidechain {
+		side = l.AgentID
+		if side == "" {
+			side = "-"
+		}
+	}
+	var sp spawn
 	role := RoleUser
 	if l.Type == "assistant" {
 		role = RoleAssistant
@@ -188,6 +310,7 @@ func lineEntries(raw []byte) []proto.Entry {
 			e.ID = l.UUID + "#" + strconv.Itoa(len(out))
 		}
 		e.At = at
+		e.Side = side
 		out = append(out, e)
 	}
 	var text string
@@ -195,11 +318,11 @@ func lineEntries(raw []byte) []proto.Entry {
 		if text = strings.TrimSpace(text); text != "" {
 			add(proto.Entry{Role: role, Text: text})
 		}
-		return out
+		return out, sp
 	}
 	var blocks []block
 	if json.Unmarshal(m.Content, &blocks) != nil {
-		return nil
+		return nil, spawn{}
 	}
 	for _, b := range blocks {
 		switch b.Type {
@@ -208,13 +331,36 @@ func lineEntries(raw []byte) []proto.Entry {
 				add(proto.Entry{Role: role, Text: t})
 			}
 		case "tool_use":
-			add(proto.Entry{Role: RoleTool, Tool: b.Name, Arg: shortenInput(b.Name, b.Input)})
+			e := proto.Entry{Role: RoleTool, Tool: b.Name, Arg: shortenInput(b.Name, b.Input), Call: b.ID}
+			if subagentTools[b.Name] {
+				e.Subagent = subagentType(b.Input)
+			}
+			add(e)
 		case "tool_result":
-			add(proto.Entry{Role: RoleResult, Text: firstLines(resultText(b.Content), 2, resultMax)})
+			add(proto.Entry{Role: RoleResult, Text: firstLines(resultText(b.Content), 2, resultMax), Call: b.ToolUseID})
+			if side == "" && b.ToolUseID != "" {
+				var r struct {
+					AgentID string `json:"agentId"`
+				}
+				if json.Unmarshal(l.ToolUseResult, &r) == nil && r.AgentID != "" {
+					sp = spawn{call: b.ToolUseID, agent: r.AgentID}
+				}
+			}
 		}
 		// thinking, and block types we do not know, are dropped.
 	}
-	return out
+	return out, sp
+}
+
+// subagentType is the name a subagent call gives the subagent it starts.
+func subagentType(input json.RawMessage) string {
+	var in struct {
+		Type string `json:"subagent_type"`
+	}
+	if json.Unmarshal(input, &in) == nil && strings.TrimSpace(in.Type) != "" {
+		return strings.TrimSpace(in.Type)
+	}
+	return "agent"
 }
 
 // shortenInput picks the one value of a tool call worth a line: the command

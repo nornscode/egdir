@@ -160,8 +160,11 @@ The right panel is the selected agent's conversation, read from its
 transcript (`transcript.read`, then `transcript` pushes as Claude writes):
 your lines in the prompt colour, the agent's text wrapped to the panel, a
 tool call dimmed on one line (`Bash  go test ./...`), a result dimmed and
-cut to two lines, an open ask in the attention colour. Selecting a thread
-shows its agent's conversation. The panel follows new lines until you
+cut to two lines, an open ask in the attention colour. A subagent's lines
+fold under the call that started it, as one line with its name and a count
+(`▸ Explore · 14 entries`); with the keys in the panel, the lowest such
+line in view is marked, and Enter opens it in place and closes it again.
+Selecting a thread shows its agent's conversation. The panel follows new lines until you
 scroll up; `G` follows again. A selected shell has no transcript, so its
 panel is a glance at the last lines of its pane (`agent.peek`, refreshed
 each second), and Enter attaches to it.

@@ -1514,3 +1514,61 @@ func TestThreadServeActionAndTheFailedMark(t *testing.T) {
 		t.Fatalf("thread.serve: %v %+v %q", ok, c, m.flash)
 	}
 }
+
+// A subagent's entries show as one line under the call that started it;
+// enter in the panel opens it in place, and enter again closes it.
+func TestSubagentFoldsUnderItsCall(t *testing.T) {
+	m, _ := testModel(mixedState())
+	m.selectID("a1")
+	run(m, m.sync())
+	m.conv.entries = []proto.Entry{
+		{ID: "u1", Role: "user", Text: "find the key"},
+		{ID: "t1", Role: "tool", Tool: "Agent", Arg: "find the key", Call: "toolu_a", Subagent: "Explore"},
+		{ID: "r1", Role: "result", Text: "It is in store.go.", Call: "toolu_a"},
+		{ID: "s1", Role: "user", Text: "Search for the dedupe key.", Side: "a1b2", Parent: "toolu_a"},
+		{ID: "s2", Role: "tool", Tool: "Grep", Arg: "dedupe", Side: "a1b2", Parent: "toolu_a"},
+		{ID: "a2", Role: "assistant", Text: "It is in store.go."},
+	}
+	m.conv.loaded = true
+	view := func() string { return ansi.Strip(m.View().Content) }
+	if v := view(); !strings.Contains(v, "▸ Explore · 2 entries") || strings.Contains(v, "Search for the dedupe key.") {
+		t.Fatalf("folded:\n%s", v)
+	}
+	// Enter on the list still does what it did; in the panel it opens the fold.
+	press(m, "l")
+	if m.panelFold() != "toolu_a" {
+		t.Fatalf("marked fold: %q", m.panelFold())
+	}
+	press(m, "enter")
+	v := view()
+	if !strings.Contains(v, "▾ Explore · 2 entries") || !strings.Contains(v, "│ > Search for the dedupe key.") || !strings.Contains(v, "│  Grep  dedupe") {
+		t.Fatalf("unfolded:\n%s", v)
+	}
+	if strings.Index(v, "▾ Explore") > strings.Index(v, "Search for the dedupe") {
+		t.Fatal("the subagent's lines must sit under its line")
+	}
+	press(m, "enter")
+	if v := view(); !strings.Contains(v, "▸ Explore") || strings.Contains(v, "Search for the dedupe key.") {
+		t.Fatalf("folded again:\n%s", v)
+	}
+}
+
+// Subagent lines whose call is not held, or that name none, still fold.
+func TestOrphanSubagentLinesFold(t *testing.T) {
+	main, groups, _ := splitSubagents([]proto.Entry{
+		{ID: "s1", Role: "assistant", Text: "early", Side: "a9", Parent: "toolu_gone"},
+		{ID: "u1", Role: "user", Text: "hi"},
+		{ID: "t1", Role: "tool", Tool: "Task", Call: "toolu_b", Subagent: "agent"},
+		{ID: "s2", Role: "assistant", Text: "inline", Side: "-"},
+	})
+	if len(main) != 3 || main[0].Role != "fold" || main[0].Call != "toolu_gone" {
+		t.Fatalf("main: %+v", main)
+	}
+	if len(groups["toolu_gone"]) != 1 || len(groups["toolu_b"]) != 1 || groups["toolu_b"][0].Side != "" {
+		t.Fatalf("groups: %+v", groups)
+	}
+	lines, folds := convLines([]proto.Entry{{Role: "fold", Call: "x"}}, 40, nil)
+	if len(lines) != 0 || len(folds) != 0 {
+		t.Fatal("an empty fold draws nothing")
+	}
+}

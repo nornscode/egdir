@@ -120,6 +120,11 @@ type Entry struct {
 	Text string    `json:"text,omitempty"`
 	Tool string    `json:"tool,omitempty"` // role tool: its name
 	Arg  string    `json:"arg,omitempty"`  // role tool: the command, the file, shortened
+	// A subagent's lines fold under the call that started it.
+	Call     string `json:"call,omitempty"`     // role tool: the tool_use id
+	Subagent string `json:"subagent,omitempty"` // role tool: the subagent this call starts, by type
+	Side     string `json:"side,omitempty"`     // a subagent's entry: its agent id, or "-" when the line names none
+	Parent   string `json:"parent,omitempty"`   // a subagent's entry: the Call that started it, when known
 }
 
 // ProcStats is an agent's process tree.
