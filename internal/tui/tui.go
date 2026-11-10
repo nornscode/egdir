@@ -164,6 +164,7 @@ type Model struct {
 	pendingKey    string
 	pendingThread string // a thread just asked for; its row is selected when it appears
 	pendingText   string // the first prompt of a thread that still needs its project
+	pendingLater  bool   // and that thread is to be planned, not started
 
 	line       textinput.Model // the prompt: the one permanent element
 	input      textinput.Model // the footer line for the filter, the palette, and named prompts
@@ -762,6 +763,13 @@ func (m *Model) submitLine() tea.Cmd {
 	if rest, ok := strings.CutPrefix(text, ":"); ok {
 		rest = strings.TrimSpace(rest)
 		// Review's two commands take the rest of the line.
+		// :later plans a thread from the rest of the line.
+		if verb, arg, _ := strings.Cut(rest, " "); verb == "later" {
+			if strings.TrimSpace(arg) == "" {
+				return func() tea.Msg { return errMsg{fmt.Errorf(":later needs the thread's prompt")} }
+			}
+			return m.startThread(strings.TrimSpace(arg), true)
+		}
 		if verb, arg, _ := strings.Cut(rest, " "); verb == "comment" || verb == "hold" {
 			th := m.reviewThread()
 			if th == nil {
@@ -793,9 +801,19 @@ func (m *Model) submitLine() tea.Cmd {
 	}
 	if th := m.selectedThread(); th != nil {
 		return func() tea.Msg {
+			if th.Planned {
+				return errMsg{fmt.Errorf("%s is planned; enter starts it", th.Name)}
+			}
 			return errMsg{fmt.Errorf("%s has no agent window; enter resumes it", th.Name)}
 		}
 	}
+	return m.startThread(text, false)
+}
+
+// startThread starts a thread with text as its first prompt in the
+// workspace the prompt names, or with later plans it: the record and the
+// prompt, started with enter when you are ready for it.
+func (m *Model) startThread(text string, later bool) tea.Cmd {
 	e, wsID := m.promptWorkspace()
 	ws := m.workspace(e, wsID)
 	if ws == nil {
@@ -813,12 +831,20 @@ func (m *Model) submitLine() tea.Cmd {
 		// main's folder is every checkout under ~/projects, so its thread
 		// needs to know which one it is about. Any other workspace's thread
 		// covers the whole folder.
-		m.pendingText = text
+		m.pendingText, m.pendingLater = text, later
 		return m.openPrompt(promptThreadProject)
 	}
-	p := proto.ThreadNewParams{Workspace: wsID, Name: m.threadName(e, text), Message: text}
+	p := proto.ThreadNewParams{Workspace: wsID, Name: m.threadName(e, text), Message: text, Later: later}
 	m.pendingThread = p.Name
-	return m.call(e, "thread.new", p, nil, "opened "+p.Name)
+	return m.call(e, "thread.new", p, nil, threadFlash(p))
+}
+
+// threadFlash is what the flash says once thread.new answers.
+func threadFlash(p proto.ThreadNewParams) string {
+	if p.Later {
+		return "planned " + p.Name + "; enter starts it"
+	}
+	return "opened " + p.Name
 }
 
 // workspaceKind is "host" or "managed" for a workspace id, or "".
@@ -1009,6 +1035,9 @@ func (m *Model) resumeThread() tea.Cmd {
 		return nil
 	}
 	m.pendingThread = th.Name
+	if th.Planned {
+		return m.call(m.env(), "thread.start", proto.ThreadStartParams{ThreadRef: proto.ThreadRef{Thread: th.ID}}, nil, "started "+th.Name)
+	}
 	return m.call(m.env(), "thread.resume", proto.ThreadResumeParams{ThreadRef: proto.ThreadRef{Thread: th.ID}}, nil, th.Name+" resumed")
 }
 
@@ -1978,15 +2007,15 @@ func (m *Model) submitPrompt(text string) tea.Cmd {
 		}
 		return nil
 	case promptThreadProject:
-		text := m.pendingText
-		m.pendingText = ""
+		text, later := m.pendingText, m.pendingLater
+		m.pendingText, m.pendingLater = "", false
 		if text == "" {
 			return nil
 		}
 		pe, ws := m.promptWorkspace()
-		p := proto.ThreadNewParams{Workspace: ws, Name: m.threadName(pe, text), Message: text, Projects: f}
+		p := proto.ThreadNewParams{Workspace: ws, Name: m.threadName(pe, text), Message: text, Projects: f, Later: later}
 		m.pendingThread = p.Name
-		return m.call(pe, "thread.new", p, nil, "opened "+p.Name)
+		return m.call(pe, "thread.new", p, nil, threadFlash(p))
 	}
 	return nil
 }

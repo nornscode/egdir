@@ -447,6 +447,12 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 		return s.ThreadPR(ctx, p)
 	case "thread.list":
 		return s.Threads(ctx)
+	case "thread.start":
+		p, perr := decode[proto.ThreadStartParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.ThreadStart(ctx, p)
 	case "thread.diff":
 		p, perr := decode[proto.ThreadDiffParams](req.Params)
 		if perr != nil {

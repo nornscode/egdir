@@ -34,6 +34,10 @@ func (s *Service) ThreadPR(ctx context.Context, p proto.ThreadPRParams) (proto.T
 		s.mu.Unlock()
 		return proto.ThreadView{}, &proto.Error{Code: proto.ErrNotFound, Message: "workspace of thread " + t.Name + " is gone"}
 	}
+	if t.Planned {
+		s.mu.Unlock()
+		return proto.ThreadView{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("thread %s is planned and has no branch yet; eg thread start %s", t.Name, t.Name)}
+	}
 	if len(t.Components) == 0 {
 		s.mu.Unlock()
 		return proto.ThreadView{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("thread %s has no repositories", t.Name)}

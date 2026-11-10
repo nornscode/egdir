@@ -82,6 +82,13 @@ type Thread struct {
 	ReviewedAt time.Time         `json:"reviewed_at,omitempty"`
 	Held       bool              `json:"held,omitempty"`
 	Note       string            `json:"note,omitempty"`
+
+	// A planned thread (docs/desk.md) is a name, a prompt, and the
+	// repositories and profile it will start with: no directory, no branch,
+	// no agent until it starts.
+	Planned bool   `json:"planned,omitempty"`
+	Prompt  string `json:"prompt,omitempty"`
+	Profile string `json:"profile,omitempty"`
 }
 
 // Open says whether the thread still has its worktrees and windows.

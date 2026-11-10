@@ -282,6 +282,9 @@ func (m *Model) renderThread(r row, w int, selected bool) string {
 	if th.Activity == model.ActivityUnknown {
 		what = ""
 	}
+	if th.Planned {
+		st, glyph, what = dim, "◌", th.Prompt
+	}
 	if th.Review {
 		mark, what = "»", "review"
 		if th.Held {
@@ -812,6 +815,18 @@ func (m *Model) viewPeek(a *proto.AgentView, w, h int) string {
 
 // viewThread is a thread's panel when it has no agent window to speak for it.
 func (m *Model) viewThread(th *proto.ThreadView, w, h int) string {
+	if th.Planned {
+		lines := []string{bold.Render(" "+th.Name) + dim.Render("  "+th.Workspace+"  planned"), ""}
+		for _, l := range wrap(th.Prompt, w-2) {
+			lines = append(lines, promptSt.Render("> "+l))
+		}
+		lines = append(lines, "")
+		if len(th.Components) > 0 {
+			lines = append(lines, " parts     "+strings.Join(th.Components, " "))
+		}
+		lines = append(lines, dim.Render(" "+m.cfg.KeyFor("agent.enter")+" starts it: its worktrees, its branch, and its agent with this prompt"))
+		return fit(lines, w, h)
+	}
 	lines := []string{
 		bold.Render(" "+th.Name) + dim.Render("  "+th.Workspace),
 		"",

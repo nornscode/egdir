@@ -862,3 +862,13 @@ func TestCommentParams(t *testing.T) {
 		t.Fatal("a comment needs text")
 	}
 }
+
+func TestThreadNewLater(t *testing.T) {
+	p, err := threadNewParams([]string{"tidy", "--later", "-r", "egdir", "-m", "tidy the store"}, io.Discard)
+	if err != nil || !p.Later || p.Message != "tidy the store" || p.Name != "tidy" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if got := threadState(proto.ThreadView{Thread: model.Thread{Planned: true}}); got != "planned" {
+		t.Fatalf("state %q", got)
+	}
+}

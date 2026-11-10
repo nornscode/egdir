@@ -30,7 +30,8 @@
 //	eg config               print the effective configuration
 //	eg hooks                install the Claude Code hook here (what egdir apply does on a box)
 //	eg stop                 stop the on-demand supervisor on this machine
-//	eg thread new NAME [-w WORKSPACE] [-r REPO]... [-c COMPONENT]... [-m MESSAGE] [--profile P]
+//	eg thread new NAME [-w WORKSPACE] [-r REPO]... [-c COMPONENT]... [-m MESSAGE] [--profile P] [--later]
+//	eg thread start THREAD  open a planned thread with its prompt
 //	eg thread resume THREAD start its workspace if stopped and resume its agent's conversation
 //	eg thread ls [-a]       open threads with their rolled-up state
 //	eg thread show THREAD   one thread in detail, with its windows
@@ -1334,7 +1335,7 @@ func cmdEvent(ctx context.Context, c *client.Client, args []string) error {
 
 // flagsFirst lets flags follow positional arguments (eg launch NAME -p claude),
 // which Go's flag package otherwise stops at. "--" ends flag parsing.
-func flagsFirst(args []string) []string {
+func flagsFirst(args []string, bools ...string) []string {
 	var flags, rest []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -1344,7 +1345,8 @@ func flagsFirst(args []string) []string {
 		}
 		if strings.HasPrefix(a, "-") && len(a) > 1 {
 			flags = append(flags, a)
-			if !strings.Contains(a, "=") && i+1 < len(args) {
+			// A boolean flag (named in bools) takes no value.
+			if !strings.Contains(a, "=") && i+1 < len(args) && !slices.Contains(bools, strings.TrimLeft(a, "-")) {
 				flags = append(flags, args[i+1])
 				i++
 			}
@@ -1366,6 +1368,8 @@ func cmdThread(ctx context.Context, c *client.Client, args []string) error {
 		return cmdThreadNew(ctx, c, rest)
 	case "resume":
 		return cmdThreadResume(ctx, c, rest)
+	case "start":
+		return cmdThreadStart(ctx, c, rest)
 	case "ls":
 		return cmdThreadLs(ctx, c, rest)
 	case "show":
@@ -1451,7 +1455,7 @@ func (m *multi) Set(s string) error {
 	return nil
 }
 
-const threadNewUsage = "usage: eg thread new NAME [-w WORKSPACE] [-r REPO]... [-c COMPONENT]... [-m MESSAGE] [--profile P]"
+const threadNewUsage = "usage: eg thread new NAME [-w WORKSPACE] [-r REPO]... [-c COMPONENT]... [-m MESSAGE] [--profile P] [--later]"
 
 // threadNewParams parses eg thread new. -p, the old name of -r, still works
 // for a release and says so once on warn.
@@ -1464,7 +1468,8 @@ func threadNewParams(args []string, warn io.Writer) (proto.ThreadNewParams, erro
 	fs.Var(&components, "c", "a recipe component, in a managed workspace (repeatable)")
 	message := fs.String("m", "", "the agent's first prompt")
 	profile := fs.String("profile", "", "profile")
-	if err := fs.Parse(flagsFirst(args)); err != nil {
+	later := fs.Bool("later", false, "plan it: record the name and -m as its prompt; eg thread start opens it")
+	if err := fs.Parse(flagsFirst(args, "later")); err != nil {
 		return proto.ThreadNewParams{}, err
 	}
 	rest := fs.Args()
@@ -1475,7 +1480,7 @@ func threadNewParams(args []string, warn io.Writer) (proto.ThreadNewParams, erro
 		fmt.Fprintln(warn, "eg: -p is now -r REPO, a repository in the workspace folder")
 		repos = append(repos, projects...)
 	}
-	return proto.ThreadNewParams{Workspace: *workspace, Name: rest[0], Projects: repos, Components: components, Profile: *profile, Message: *message}, nil
+	return proto.ThreadNewParams{Workspace: *workspace, Name: rest[0], Projects: repos, Components: components, Profile: *profile, Message: *message, Later: *later}, nil
 }
 
 func cmdThreadNew(ctx context.Context, c *client.Client, args []string) error {
@@ -1486,6 +1491,10 @@ func cmdThreadNew(ctx context.Context, c *client.Client, args []string) error {
 	var t proto.ThreadView
 	if err := c.Call(ctx, "thread.new", p, &t); err != nil {
 		return err
+	}
+	if t.Planned {
+		fmt.Fprintf(stdout, "%s/%s planned (%s); eg thread start %s opens it\n", threadWorkspace(t), t.Name, t.ID, t.Name)
+		return nil
 	}
 	fmt.Fprintf(stdout, "%s/%s open in %s (%s)\n", threadWorkspace(t), t.Name, t.Dir, t.ID)
 	return nil
@@ -1503,6 +1512,18 @@ func cmdThreadResume(ctx context.Context, c *client.Client, args []string) error
 		return err
 	}
 	fmt.Fprintf(stdout, "%s/%s resumed in %s (%s)\n", threadWorkspace(t), t.Name, t.Dir, t.ID)
+	return nil
+}
+
+func cmdThreadStart(ctx context.Context, c *client.Client, args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: eg thread start THREAD")
+	}
+	var t proto.ThreadView
+	if err := c.Call(ctx, "thread.start", proto.ThreadStartParams{ThreadRef: proto.ThreadRef{Thread: args[0]}}, &t); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "%s/%s started at %s\n", threadWorkspace(t), t.Name, t.Dir)
 	return nil
 }
 
@@ -1574,6 +1595,8 @@ func threadState(t proto.ThreadView) string {
 	switch {
 	case !t.Open():
 		return string(model.ActivityDone)
+	case t.Planned:
+		return "planned"
 	case t.Review && t.Held:
 		return "held"
 	case t.Review:
@@ -1843,9 +1866,12 @@ func termWidth() int {
 
 const threadUsage = `eg thread: one piece of work inside a workspace, on its own branch
 
-  eg thread new NAME [-w WORKSPACE] [-r REPO]... [-c COMPONENT]... [-m MESSAGE] [--profile P]
+  eg thread new NAME [-w WORKSPACE] [-r REPO]... [-c COMPONENT]... [-m MESSAGE] [--profile P] [--later]
                             open a thread: a worktree per repository on branch NAME, a window
                             group named NAME, and an agent given MESSAGE as its first prompt
+                            --later plans it instead: the name, MESSAGE as its prompt, the
+                            repositories and profile, and nothing else until it starts
+  eg thread start THREAD    open a planned thread: its worktrees, branch, and agent with its prompt
   eg thread resume THREAD   start its workspace if it is stopped and resume its agent's conversation
   eg thread ls [-a]         open threads with their rolled-up state (-a: closed ones too)
   eg thread show THREAD     one thread in detail, with its windows
@@ -1941,7 +1967,8 @@ const usage = `eg: egdir's agent harness
   eg config               the effective configuration
   eg hooks                install the Claude Code hook on this machine, so local sessions report state
   eg stop                 stop this machine's on-demand supervisor (it also leaves by itself after idle_exit)
-  eg thread new NAME [-w WORKSPACE] [-r REPO]... [-c COMPONENT]... [-m MESSAGE] [--profile P]
+  eg thread new NAME [-w WORKSPACE] [-r REPO]... [-c COMPONENT]... [-m MESSAGE] [--profile P] [--later]
+  eg thread start THREAD  open a planned thread (--later) with its prompt
   eg thread resume THREAD start its workspace if stopped and resume its agent's conversation
   eg thread ls [-a]       open threads with their rolled-up state
   eg thread show THREAD   one thread in detail, with its windows
