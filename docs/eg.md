@@ -156,9 +156,26 @@ resumes that thread's agent in one step (`thread.resume`). `C` opens the
 new-workspace prompt (a name, its folder, then the URLs or checkouts to put
 in it); `D` on a workspace's row stops it after a `y`; `workspace.rm`,
 which also drops the record, is in the palette and the CLI only. Nothing
-eg does deletes a folder. Closed threads are not shown. The header comes
-with the first row and leaves with the last, so an empty host is two lines
-again.
+eg does deletes a folder. Closed threads are not shown.
+
+The column is read a hundred times a day, so it carries only what changes
+what you do next:
+
+- The header is what needs you, "1 needs you · 1 to review", and is not
+  there when nothing does: no agent or window counts, no clock. A filter
+  or `A` adds itself to it while it is on.
+- A host is one word, its name, and has a row only when there are two
+  hosts; an unreachable one is dim. One host's workspaces are one block,
+  with no blank line between them.
+- The glyph carries working (`●`) and idle (`○`); a word appears only for
+  waiting (with what it waits on, on a thread), review, and failed. A
+  shell is `$`. The age of the last report stays right-aligned.
+- Listeners nobody declared fold into one dim line, `▸ 6 listening`;
+  Enter unfolds and folds it. Two or more shells in one place fold into
+  `▸ 2 shells` the same way; one shell is a row, and a shell that needs
+  you or is on the desk stays one.
+- Gone windows are not listed at all; `eg ls -a` lists them and `eg
+  forget` drops them.
 
 eg's pane holds the list, the prompt, and the footer, and nothing else.
 There is no second way to look at an agent: Enter on one pulls its real
@@ -462,7 +479,7 @@ hook evidence show `unknown` (no hook has ever reported for that window) or
 agent reported it is waiting for input of some kind: a question, a
 permission ask, or a dialog such as the first-run theme picker. eg presents
 it as needing attention and leaves what kind to the agent's own screen.
-Each observation records its source and time. The TUI and `eg ls` mark
+Each observation records its source and time. `eg ls` marks
 `working?` when a working report is older than `stale_after` (an API error
 ends a turn without a Stop hook) and `state~` when the state is inferred from
 tmux rather than reported. Attention means `waiting` (a question or

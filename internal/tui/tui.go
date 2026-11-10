@@ -103,9 +103,10 @@ type row struct {
 }
 
 // item is a selectable non-window entry: a service the recipe runs, a
-// listening server nobody declared, or a tunnel.
+// listening server nobody declared, a tunnel, or the one row that two or
+// more shells, or the listeners, fold into.
 type item struct {
-	kind    string // "service", "server", or "tunnel"
+	kind    string // "service", "server", "tunnel", "shells", or "listening"
 	host    string // the host's name
 	ws      string // workspace id
 	wsName  string
@@ -114,6 +115,10 @@ type item struct {
 	own     model.Service // kind service
 	service proto.Service // kind server
 	tunnel  proto.Tunnel
+	// kind "shells" or "listening": a fold of count rows, by key in Model.opened.
+	fold  string
+	count int
+	open  bool
 }
 
 func (r row) selectable() bool {
@@ -134,7 +139,7 @@ type Model struct {
 	selKey        string // rowKey of the selected thread or agent, kept across rebuilds
 	lastFocused   string
 	attentionOnly bool
-	showGone      bool
+	opened        map[string]bool // fold rows (shells, listeners) Enter has opened, by key
 	folded        map[string]bool // "env/ws" or "env/th:id" -> folded
 	filter        string
 	flash         string
@@ -1042,6 +1047,14 @@ func (m *Model) enter() tea.Cmd {
 	}
 	if r.item != nil && r.item.kind == "service" {
 		return m.focusService(r.item)
+	}
+	if r.item != nil && r.item.fold != "" {
+		if m.opened == nil {
+			m.opened = map[string]bool{}
+		}
+		m.opened[r.item.fold] = !m.opened[r.item.fold]
+		m.rebuild()
+		return nil
 	}
 	a := m.target()
 	if a == nil {
@@ -2224,6 +2237,8 @@ func rowKey(r row) string {
 		return "ws:" + name + "/" + r.wsID
 	case r.item != nil && r.item.kind == "service":
 		return fmt.Sprintf("service:%s/%s/%s/%s", name, r.item.ws, r.item.own.ThreadID, r.item.own.Component)
+	case r.item != nil && r.item.fold != "":
+		return "fold:" + r.item.fold
 	case r.item != nil && r.item.kind == "server":
 		return fmt.Sprintf("server:%s/%s/%d", name, r.item.ws, r.item.service.Port)
 	case r.item != nil:
@@ -2273,10 +2288,7 @@ func (m *Model) envRows(e *env, q string) []row {
 	var rows []row
 	for _, g := range groups {
 		w := g.w
-		folded := m.wsFolded(e, w.ID)
-		if len(rows) > 0 {
-			rows = append(rows, row{env: e, spacer: true})
-		}
+		folded := m.wsFolded(e, w.ID) // one host is one block: no blank line between its workspaces
 		if headings || folded || stopped(w) || len(g.body) == 0 {
 			rows = append(rows, m.workspaceHeader(e, w, g.act, g.need, folded))
 			if folded {
@@ -2312,8 +2324,11 @@ func (m *Model) workspaceHeader(e *env, w model.Workspace, act model.Activity, n
 
 // workspaceRows lists what is under one workspace: its open threads, each
 // with its windows beneath it, then the windows outside any thread, its
-// servers and tunnels, and a note for hidden gone windows. It returns the
-// rolled-up activity of what it listed and whether any of it needs a person.
+// services, listeners, and tunnels. Gone windows are not listed (eg ls -a
+// and eg forget still know them). Two or more shells in one place fold
+// into one row, and the listeners nobody declared into one dim line; Enter
+// unfolds either. It returns the rolled-up activity of what it listed and
+// whether any of it needs a person.
 func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model.Activity, bool) {
 	open := map[string]bool{}
 	for _, th := range e.state.Threads {
@@ -2336,20 +2351,15 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 	})
 	byThread := map[string][]*proto.AgentView{}
 	var loose []*proto.AgentView
-	gone := 0
 	for i := range e.state.Agents {
 		a := &e.state.Agents[i]
-		if a.WorkspaceID != w.ID {
+		if a.WorkspaceID != w.ID || a.Lifecycle == model.LifecycleGone {
 			continue
 		}
 		if m.attentionOnly && a.Attention == model.AttentionNone {
 			continue
 		}
 		if q != "" && !matches(q, e.Name+" "+w.Name+" "+a.Name+" "+string(a.Activity)+" "+string(a.Attention)+" "+a.Dir) {
-			continue
-		}
-		if a.Lifecycle == model.LifecycleGone && !m.showGone && a.Attention == model.AttentionNone && q == "" {
-			gone++
 			continue
 		}
 		if a.ThreadID != "" && open[a.ThreadID] {
@@ -2360,10 +2370,6 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 	}
 	order := func(agents []*proto.AgentView) {
 		sort.SliceStable(agents, func(i, j int) bool {
-			gi, gj := agents[i].Lifecycle == model.LifecycleGone, agents[j].Lifecycle == model.LifecycleGone
-			if gi != gj {
-				return gj
-			}
 			if agents[i].Index != agents[j].Index {
 				return agents[i].Index < agents[j].Index // tmux's own order, so moving a window moves its row
 			}
@@ -2383,6 +2389,39 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 		}
 	}
 	var body []row
+	// windows lists agents under what holds them, two or more shells as one
+	// row until it is opened.
+	windows := func(agents []*proto.AgentView, indent bool, key string) {
+		// A shell that needs you, or is on the desk, stays a row of its own.
+		quiet := func(a *proto.AgentView) bool {
+			return m.isShell(a) && a.Attention == model.AttentionNone && !m.atDesk(a)
+		}
+		var shells []*proto.AgentView
+		for _, a := range agents {
+			if quiet(a) {
+				shells = append(shells, a)
+			}
+		}
+		fold := len(shells) >= 2 && q == ""
+		key = e.Name + "/shells:" + key
+		placed := false
+		for _, a := range agents {
+			if fold && quiet(a) {
+				if !placed {
+					placed = true
+					it := &item{kind: "shells", ws: w.ID, wsName: w.Name, fold: key, count: len(shells), open: m.opened[key]}
+					if indent {
+						it.thread = "-" // drawn under its thread
+					}
+					body = append(body, row{env: e, indent: indent, item: it})
+				}
+				if !m.opened[key] {
+					continue
+				}
+			}
+			body = append(body, row{env: e, agent: a, indent: indent})
+		}
+	}
 	for _, th := range threads {
 		wins := byThread[th.ID]
 		order(wins)
@@ -2398,9 +2437,7 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 			continue
 		}
 		body = append(body, row{env: e, thread: th, dim: dim})
-		for _, a := range wins {
-			body = append(body, row{env: e, agent: a, indent: true})
-		}
+		windows(wins, true, th.ID)
 		for _, s := range w.Services {
 			if s.ThreadID == th.ID {
 				body = append(body, row{env: e, indent: true, item: &item{kind: "service", host: e.Name, managed: w.Kind == "managed", ws: w.ID, wsName: w.Name, thread: th.Name, own: s}})
@@ -2411,8 +2448,8 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 		if a.Lifecycle == model.LifecycleLive {
 			roll(a.Activity, a.Attention)
 		}
-		body = append(body, row{env: e, agent: a})
 	}
+	windows(loose, false, w.ID)
 	extras := e.state.Extras[w.ID]
 	if q == "" && !m.attentionOnly {
 		declared := map[int]bool{}
@@ -2422,19 +2459,24 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 				body = append(body, row{env: e, item: &item{kind: "service", host: e.Name, managed: w.Kind == "managed", ws: w.ID, wsName: w.Name, own: s}})
 			}
 		}
+		var servers []row
 		for _, svc := range extras.Services {
 			svc := svc
 			if declared[svc.Port] && svc.HostPort == 0 {
 				continue // the recipe's service row says it
 			}
-			body = append(body, row{env: e, item: &item{kind: "server", host: e.Name, managed: w.Kind == "managed", ws: w.ID, wsName: w.Name, service: svc}})
+			servers = append(servers, row{env: e, item: &item{kind: "server", host: e.Name, managed: w.Kind == "managed", ws: w.ID, wsName: w.Name, service: svc}})
+		}
+		if len(servers) > 0 {
+			key := e.Name + "/listening:" + w.ID
+			body = append(body, row{env: e, item: &item{kind: "listening", ws: w.ID, wsName: w.Name, fold: key, count: len(servers), open: m.opened[key]}})
+			if m.opened[key] {
+				body = append(body, servers...)
+			}
 		}
 		for _, tn := range extras.Tunnels {
 			tn := tn
 			body = append(body, row{env: e, item: &item{kind: "tunnel", ws: w.ID, wsName: w.Name, tunnel: tn}})
-		}
-		if gone > 0 {
-			body = append(body, row{env: e, note: fmt.Sprintf("%d gone  (%s shows)", gone, m.cfg.KeyFor("view.gone"))})
 		}
 	}
 	return body, act, need

@@ -39,13 +39,13 @@ var (
 
 // Geometry. The prompt and the footer are the two lines that are always
 // there: the footer names ? and q and carries a fresh flash, and nothing
-// else; every other key is learned from ?. The header comes with the first
-// row and leaves with the last; an ask card sits above the prompt while the
-// selected agent has one open.
+// else; every other key is learned from ?. The header is what needs you,
+// and is not there when nothing does; an ask card sits above the prompt
+// while the selected agent has one open.
 
 func (m *Model) flashing() bool { return m.flash != "" && time.Since(m.flashAt) < 6*time.Second }
 
-func (m *Model) showHeader() bool { return len(m.rows) > 0 }
+func (m *Model) showHeader() bool { return m.headerText() != "" }
 
 func (m *Model) showFooter() bool { return true }
 
@@ -119,28 +119,31 @@ func (m *Model) View() tea.View {
 	return v
 }
 
-func (m *Model) viewHeader() string {
-	n := m.attentionCount()
-	windows, agents := m.counts()
-	left := bold.Render(" eg ") + dim.Render(fmt.Sprintf(" %d agents · %d windows", agents, windows))
-	if n > 0 {
-		left += "  " + attnSt.Render(fmt.Sprintf("%d need you", n))
+// headerText is what needs you, "1 needs you · 1 to review", and the
+// filter a person set; "" when there is none of it. No counts of agents
+// or windows, no clock: the column is read a hundred times a day.
+func (m *Model) headerText() string {
+	var parts []string
+	switch n := m.attentionCount(); {
+	case n == 1:
+		parts = append(parts, attnSt.Render("1 needs you"))
+	case n > 1:
+		parts = append(parts, attnSt.Render(fmt.Sprintf("%d need you", n)))
 	}
 	if r := len(m.reviewHits()); r > 0 {
-		left += "  " + bold.Render(fmt.Sprintf("%d to review", r))
+		parts = append(parts, bold.Render(fmt.Sprintf("%d to review", r)))
 	}
 	if m.attentionOnly {
-		left += dim.Render("  [attention only]")
+		parts = append(parts, dim.Render("only what needs you"))
 	}
 	if m.filter != "" {
-		left += dim.Render("  /" + m.filter)
+		parts = append(parts, dim.Render("/"+m.filter))
 	}
-	right := dim.Render(time.Now().Format("15:04:05") + " ")
-	gap := m.width - ansi.StringWidth(left) - ansi.StringWidth(right)
-	if gap < 1 {
-		gap = 1
-	}
-	return left + strings.Repeat(" ", gap) + right
+	return strings.Join(parts, dim.Render(" · "))
+}
+
+func (m *Model) viewHeader() string {
+	return ansi.Truncate(" "+m.headerText(), m.width, "…")
 }
 
 // viewPrompt is the prompt line. Its prompt says what Enter does when that
@@ -220,6 +223,10 @@ func (m *Model) viewList(w, h int) string {
 func (m *Model) renderWorkspace(r row, w int, selected bool) string {
 	name := " " + r.header
 	state := r.state
+	switch strings.TrimSuffix(state, "!") {
+	case string(model.ActivityWorking), string(model.ActivityIdle), string(model.ActivityDone), string(model.ActivityInterrupted):
+		state = strings.TrimPrefix(state, strings.TrimSuffix(state, "!")) // only waiting and failed are words
+	}
 	stateW := ansi.StringWidth(state)
 	nameW := max(4, w-stateW-2)
 	name = ansi.Truncate(name, nameW, "…")
@@ -253,9 +260,10 @@ func (m *Model) renderThread(r row, w int, selected bool) string {
 	if th.Attention != model.AttentionNone {
 		mark = "!"
 	}
-	what := string(th.Activity)
-	if th.Activity == model.ActivityUnknown {
-		what = ""
+	// The glyph carries working and idle; a word only for waiting, review, and failed.
+	what := ""
+	if th.Activity == model.ActivityWaiting || th.Activity == model.ActivityFailed {
+		what = string(th.Activity)
 	}
 	if th.Planned {
 		st, glyph, what = dim, "◌", th.Prompt
@@ -312,23 +320,22 @@ func (m *Model) renderThread(r row, w int, selected bool) string {
 }
 
 func (m *Model) renderAgent(a *proto.AgentView, w int, selected bool, indent bool) string {
-	st := colors[a.Activity]
-	glyph := glyphs[a.Activity]
-	state := string(a.Activity)
-	if a.Lifecycle != model.LifecycleLive {
-		state, glyph, st = string(a.Lifecycle), "·", dim
-		if a.Lifecycle == model.LifecycleShell {
-			glyph = "$"
-		}
-		if a.Activity == model.ActivityFailed {
-			state, glyph, st = "failed", "✕", colors[model.ActivityFailed]
-		}
-	}
-	if a.Stale {
-		state += "?"
-	}
-	if a.Inferred && a.Lifecycle == model.LifecycleLive && a.Activity != model.ActivityUnknown {
-		state += "~"
+	// The glyph carries working and idle; a word appears only for waiting
+	// and failed. A server shows the port it listens on.
+	st, glyph, state := colors[a.Activity], glyphs[a.Activity], ""
+	switch {
+	case a.Activity == model.ActivityFailed:
+		state, glyph, st = "failed", "✕", colors[model.ActivityFailed]
+	case a.Lifecycle == model.LifecycleShell:
+		glyph, st = "$", dim
+	case a.Lifecycle != model.LifecycleLive:
+		glyph, st = "·", dim
+	case len(a.Serving) > 0 && (a.Activity == model.ActivityUnknown || a.Observation.Source != model.SourceHook):
+		state, glyph, st = fmt.Sprintf(":%d", a.Serving[0]), "⇄", headerSt
+	case a.Activity == model.ActivityWaiting:
+		state = "waiting"
+	case a.Activity == model.ActivityUnknown || glyph == "":
+		glyph, st = "·", dim
 	}
 	// Age is how old the agent's own last report is; an inference has no age worth a column.
 	age := ""
@@ -338,24 +345,6 @@ func (m *Model) renderAgent(a *proto.AgentView, w int, selected bool, indent boo
 	mark := " "
 	if a.Attention != model.AttentionNone {
 		mark = "!"
-	}
-	if state == string(model.ActivityInterrupted) {
-		state = "halted" // the list is narrow
-	}
-	if a.Lifecycle == model.LifecycleLive && len(a.Serving) > 0 && (a.Activity == model.ActivityUnknown || a.Observation.Source != model.SourceHook) {
-		state, glyph, st = fmt.Sprintf(":%d", a.Serving[0]), "⇄", headerSt // a server: what it listens on
-	} else if a.Lifecycle == model.LifecycleLive && a.Activity == model.ActivityUnknown {
-		// Nothing reported: say nothing, not "unknown". What runs is the only fact, when it adds one.
-		state, glyph, st = "", "·", dim
-		switch {
-		case a.Profile != "" && !strings.HasPrefix(a.Name, a.Profile):
-			state = a.Profile
-		case a.Profile == "" && a.Command != "" && a.Command != a.Name && !strings.HasPrefix(a.Name, a.Command):
-			state = ansi.Truncate(a.Command, 8, "…")
-		}
-	}
-	if a.Lifecycle == model.LifecycleShell {
-		state = ""
 	}
 	pad := ""
 	if indent {
@@ -382,43 +371,21 @@ func (m *Model) renderAgent(a *proto.AgentView, w int, selected bool, indent boo
 	return pad + dim.Render(lead) + mark + " " + st.Render(glyph) + " " + name + " " + st.Render(stateCol) + " " + dim.Render(ageCol)
 }
 
-// renderEnv draws a host's header row.
+// renderEnv draws a host's row: its name, one word, shown only when there
+// are two hosts. Unreachable, it is dim.
 func (m *Model) renderEnv(e *env, w int, selected bool) string {
 	arrow := "▾"
 	if e.collapsed {
 		arrow = "▸"
 	}
-	label := arrow + " " + e.Name
-	if e.state.Host != "" {
-		label += "  " + e.state.Host
-	}
-	n, need := 0, 0
-	for _, a := range e.state.Agents {
-		if a.Lifecycle == model.LifecycleGone {
-			continue
-		}
-		n++
-		if a.Attention != model.AttentionNone {
-			need++
-		}
-	}
-	right := fmt.Sprintf("%d", n)
-	if need > 0 {
-		right = fmt.Sprintf("%d!", need)
+	label := ansi.Truncate(arrow+" "+e.Name, w, "…")
+	if selected {
+		return cursorSt.Render(label + strings.Repeat(" ", max(0, w-ansi.StringWidth(label))))
 	}
 	if e.Err != "" {
-		right = "off"
+		return dim.Render(label)
 	}
-	pad := max(1, w-ansi.StringWidth(label)-ansi.StringWidth(right))
-	plain := label + strings.Repeat(" ", pad) + right
-	if selected {
-		return cursorSt.Render(ansi.Truncate(plain, w, "…"))
-	}
-	out := bold.Render(label) + strings.Repeat(" ", pad)
-	if need > 0 {
-		return out + attnSt.Render(right)
-	}
-	return out + dim.Render(right)
+	return bold.Render(label)
 }
 
 // renderItem draws a server or tunnel row.
@@ -428,6 +395,23 @@ func (m *Model) renderItem(it *item, w int, selected bool) string {
 	// list cuts the name, never the port.
 	pad, name, right := "   ", "", ""
 	switch it.kind {
+	case "shells", "listening":
+		arrow, label := "▸", fmt.Sprintf("%d shells", it.count)
+		if it.open {
+			arrow = "▾"
+		}
+		if it.kind == "listening" {
+			label = fmt.Sprintf("%d listening", it.count)
+		}
+		lead := "   " // the arrow sits in the glyph column of the rows it stands for
+		if it.thread != "" {
+			lead = "     "
+		}
+		plain := ansi.Truncate(lead+arrow+" "+label, w, "…")
+		if selected {
+			return cursorSt.Render(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
+		}
+		return dim.Render(plain)
 	case "service":
 		s := it.own
 		if it.thread != "" {

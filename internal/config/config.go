@@ -129,7 +129,7 @@ var Actions = []string{
 	"thread.review", "thread.diff", "thread.comment", "thread.hold",
 	"window.close", "window.rename", "window.move_up", "window.move_down",
 	"prompt.focus",
-	"view.filter", "view.attention", "view.gone", "view.refresh",
+	"view.filter", "view.attention", "view.refresh",
 	"palette.open", "help.toggle", "app.quit", "host.toggle", "open.dir",
 }
 
@@ -143,7 +143,7 @@ func DefaultKeys() map[string][]string {
 		"shell.new": {"c", "s"}, "agent.resume": {"R"}, "workspace.new": {"C"},
 		"window.close": {"D"}, "window.rename": {"e"}, "window.move_up": {"["}, "window.move_down": {"]"},
 		"prompt.focus": {"i", "m"},
-		"view.filter":  {"/"}, "view.attention": {"A"}, "view.gone": {"."}, "view.refresh": {"ctrl+r"},
+		"view.filter":  {"/"}, "view.attention": {"A"}, "view.refresh": {"ctrl+r"},
 		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "host.toggle": {"tab", "z"}, "open.dir": {"o"},
 		"service.tunnel": {"t"},
 	}
@@ -264,10 +264,14 @@ func legacy(cfg *Config, f Config, meta toml.MetaData) []string {
 	}
 	// The conversation panel left the TUI (docs/desk.md): eg's pane is the
 	// list alone, so nothing scrolls a panel or sizes the list against one.
-	for _, old := range []string{"panel.focus", "list.focus", "view.list_narrower", "view.list_wider"} {
+	for _, old := range []string{"panel.focus", "list.focus", "view.list_narrower", "view.list_wider", "view.gone"} {
 		if _, ok := f.Keys[old]; ok {
 			delete(cfg.Keys, old)
-			warns = append(warns, "[keys] "+old+" is gone with the conversation panel; remove it (eg log prints a conversation)")
+			why := "is gone with the conversation panel; remove it (eg log prints a conversation)"
+			if old == "view.gone" {
+				why = "is gone: the list never shows gone windows; eg ls -a lists them, eg forget drops them"
+			}
+			warns = append(warns, "[keys] "+old+" "+why)
 		}
 	}
 	return warns

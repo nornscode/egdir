@@ -357,11 +357,6 @@ func (m *Model) actions() []Action {
 			m.rebuild()
 			return nil
 		}},
-		{"view.gone", "Show or hide windows that are gone", always, func(m *Model) tea.Cmd {
-			m.showGone = !m.showGone
-			m.rebuild()
-			return nil
-		}},
 		{"view.refresh", "Refresh from tmux now", always, func(m *Model) tea.Cmd { return m.reload(true) }},
 		{"palette.open", "Command palette", always, func(m *Model) tea.Cmd { return m.openPalette("") }},
 		{"help.toggle", "Help", always, func(m *Model) tea.Cmd {

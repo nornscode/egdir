@@ -82,7 +82,6 @@ base = 4000
 "env.toggle"           = ["tab", "z"]
 "view.filter"          = ["/"]
 "view.attention"       = ["A"]
-"view.gone"            = ["."]           # show windows that are gone (hidden by default, counted per workspace)
 "view.refresh"         = ["r"]
 "open.dir"             = ["o"]            # open the directory in Finder, or on a box in VS Code over ssh
 "palette.open"         = ["ctrl+p", ":"]
