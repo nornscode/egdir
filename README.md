@@ -2,7 +2,7 @@
 
 Coding agents on machines you own, from a terminal. tmux, a Go harness called `eg`, and a Linux box that stays on when the laptop closes.
 
-A **host** is a machine. A **workspace** is a folder on it holding a stack of repositories, with a tmux session of its name. A **thread** is one piece of work: a branch across those repositories, an agent, and its windows. ([GLOSSARY.md](GLOSSARY.md))
+A **host** is a machine. A **workspace** is a folder on it holding a stack of repositories, with a tmux session of its name. A **thread** is one piece of work: a branch across those repositories, its agents, and its windows. ([GLOSSARY.md](GLOSSARY.md))
 
 ```
 go build -o ~/.local/bin/eg ./cmd/eg
