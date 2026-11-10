@@ -13,8 +13,9 @@ session, and every agent keeps running where tmux put it.
   managed workspace containers.
 - Shows each agent's state from its own hooks (working, waiting, idle, done)
   and its process health from tmux (live, exited, gone), kept separate.
-- Keeps an attention queue: agents that asked something, failed, or finished
-  a turn since you last looked.
+- Keeps two queues: agents that asked something, failed, or finished a
+  turn since you last looked; and threads in review, whose agent stopped
+  with a diff that moved since you last reviewed it.
 - Hands your tmux client to an agent's real pane and brings it back with one
   key, per client.
 - Is a desk inside tmux: the agents you are working with sit beside it as
@@ -301,7 +302,9 @@ by name with its keys, and an action that does not apply says why.
 | `enter`        | on a shell, or an agent with a question open, put the keys in its pane: on the desk when it can be pulled there, else attach; on any other agent or thread, type at the prompt; on a thread with no window, resume it; on a service row, attach to its window, which is its log; on a stopped workspace, start it; on any other heading, fold or unfold |
 | `f`            | attach: hand this whole terminal to the agent's pane (on a thread, its agent's); on the desk, zoom its pane |
 | `'`            | attach to the agent you were in last                      |
-| `n`            | next thread that needs you, then next window outside a thread; inside tmux its pane comes onto the desk |
+| `n`            | next thread that needs you, then next window outside a thread; inside tmux its pane comes onto the desk; threads in review are `r`'s |
+| `r`            | next thread in review: inside tmux its agent comes onto the desk and its diff opens beside it |
+| `d`            | the thread's diff in a pane on the desk, since you last reviewed it; `thread.comment` and `thread.hold` are in the palette |
 | `p`, `P`       | pull the agent's pane onto the desk beside eg; release it to its own window (`desk.clear` in the palette releases them all) |
 | `1` `2` `3`, `y` `n` | answer an open permission ask (shown above the prompt); a digit on an empty prompt line answers too |
 | `tab`, `z`     | fold or unfold this level: the host, workspace, or thread under the cursor (on a window, what holds it) |
@@ -317,7 +320,7 @@ by name with its keys, and an action that does not apply says why.
 | `a`            | acknowledge: clear its attention until it reports again   |
 | `t`            | on a service or listener row on a box, tunnel its port here; again closes it |
 | `c` `R` `C`    | launch, resume, new workspace: `name [folder] [url\|checkout ...]`; `workspace.start`, `workspace.stop`, `workspace.rm`, `workspace.up`, `workspace.down`, `workspace.snapshot`, `thread.resume`, `thread.serve`, and `thread.pr` have no key and live in the palette |
-| `r`            | refresh from tmux now                                     |
+| `ctrl+r`       | refresh from tmux now                                     |
 | `q`            | quit; agents keep running                                 |
 
 There is no pane mirror, and the supervisor has no screen stream: the
@@ -359,6 +362,27 @@ closes once the agent is back. Agents inside containers cannot be pulled;
 desk, and the supervisor releases the panes of a desk whose eg died. The
 CLI has the same verbs: `eg desk pull AGENT`, `eg desk release AGENT`,
 `eg desk clear`, run from any pane of the desk's window.
+
+A thread is in review when its agent has stopped, its diff against main
+is not empty, and the diff moved since you last reviewed it, or when you
+held it there. The supervisor reads each repository's tree after a Stop,
+uncommitted and untracked files included, through a throwaway index, so
+the worktree's own index is never touched. Its row says `review` (or
+`held:` and the note), and the header counts it apart from what needs
+you. `r` moves to the next one, pulls its agent, and opens its diff; `d`
+opens the diff of the selected thread. The diff pane is a real pane on
+the desk running `[defaults] pager` (delta when installed, else `less
+-R`), every repository's paths under its name, from the review mark when
+there is one; quitting the pager closes it, and leaving the desk closes
+it too. A line typed to a thread in review is a comment: `demo/store.go:42
+keep the old name` reaches the agent as `Review comment on
+demo/store.go:42: keep the old name`, and the diff you saw becomes the
+review mark. `:hold NOTE` keeps the thread in review with the note and
+marks the diff seen; `:comment TEXT` comments from any row of the thread.
+`eg thread diff THREAD [--full]`, `eg thread comment THREAD [FILE:LINE]
+TEXT`, `eg thread hold THREAD [NOTE]`, and `eg desk diff THREAD` are the
+same from a shell, and `eg attention` lists the review queue under the
+other.
 
 ## How the handoff works
 
@@ -484,7 +508,8 @@ marker, never a stalled supervisor. Event types are `agent.changed`,
 the kept `volume`), `workspace.up`,
 `workspace.down`, `workspace.snapshot`, `thread.new`, `thread.close`,
 `thread.resume`, `thread.serve {thread, components, wait}`, `thread.pr`,
-`thread.list`, `transcript.read`,
+`thread.list`, `thread.diff`, `thread.comment`, `thread.hold`,
+`desk.diff`, `transcript.read`,
 `event.report`, `reconcile`, `ping`, `daemon.stop`. `workspace.create` is
 gone and answers `bad_request` naming `workspace.new`.
 Agents are addressed by id, `workspace/name`, or a unique name. Nothing

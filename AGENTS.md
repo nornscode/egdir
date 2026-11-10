@@ -61,11 +61,17 @@ never delete the folder. `eg thread new NAME [-w WORKSPACE] [-r REPO]...`
 opens a thread (worktrees on one branch, an agent, a window group) over every
 repository in the folder unless `-r` names some; on `main` it is required.
 `eg thread resume THREAD` starts a stopped workspace and resumes the thread's
-agent; `ls|show|close|log` as before. `eg` alone is the TUI; `prefix g`
+agent; `ls|show|close|log` as before. A thread whose agent stopped with a
+diff that moved since it was last reviewed is in review: `eg attention`
+lists it apart, `eg thread diff THREAD` prints the diff, and `eg thread
+comment THREAD [FILE:LINE] TEXT` and `eg thread hold THREAD [NOTE]` answer
+it. `eg` alone is the TUI; `prefix g`
 returns from an agent to it. Inside tmux the TUI's window is a desk: `n`
 pulls the next agent that needs a person onto it as a real pane beside
 `eg`, `p` and `P` pull and release by hand, and `eg desk pull|release AGENT`
-and `eg desk clear` do the same from a shell. A pulled pane keeps its id and
+and `eg desk clear` do the same from a shell; `r` pulls the next thread in
+review with its diff in a pane beside it, and `eg desk diff THREAD` opens
+one. A pulled pane keeps its id and
 its hooks and shows under its workspace in `eg ls` and `egdir status`; its
 own window comes back on release, so address it by name, never by window
 index, while it is away. It starts its supervisor on demand; `egdir

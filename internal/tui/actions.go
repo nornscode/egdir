@@ -229,6 +229,27 @@ func (m *Model) actions() []Action {
 			return m.call(m.env(), "workspace.snapshot", proto.WorkspaceSnapshotParams{WorkspaceRef: proto.WorkspaceRef{Workspace: ws.ID}}, nil, ws.Name+"'s templates are its live data now")
 		}},
 		{"thread.close", "Close the thread (asks first): its windows close, its worktrees go, its branch stays", needsThread, (*Model).closeThread},
+		{"thread.review", "Next thread in review: its agent comes onto the desk with its diff beside it", func(m *Model) (bool, string) {
+			if len(m.reviewHits()) == 0 {
+				return false, "nothing to review"
+			}
+			return true, ""
+		}, (*Model).review},
+		{"thread.diff", "The thread's diff in a pane on the desk, since you last reviewed it, through the pager", func(m *Model) (bool, string) {
+			return m.diffable(m.reviewThread())
+		}, func(m *Model) tea.Cmd { return m.openDiff(m.reviewThread()) }},
+		{"thread.comment", "Comment on the thread's diff: [file:line] text goes to its agent, and marks the diff reviewed", func(m *Model) (bool, string) {
+			if m.reviewThread() == nil {
+				return false, "no thread selected"
+			}
+			return true, ""
+		}, func(m *Model) tea.Cmd { return m.openPrompt(promptComment) }},
+		{"thread.hold", "Hold the thread in review with a note; the diff counts as reviewed", func(m *Model) (bool, string) {
+			if m.reviewThread() == nil {
+				return false, "no thread selected"
+			}
+			return true, ""
+		}, func(m *Model) tea.Cmd { return m.openPrompt(promptHold) }},
 		{"open.dir", "Open the directory outside the terminal: Finder or the file manager here, VS Code over ssh on a box", func(m *Model) (bool, string) {
 			_, why := m.openTarget()
 			return why == "", why

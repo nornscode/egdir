@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -107,6 +108,13 @@ func run(m *Model, cmd tea.Cmd) {
 			run(m, c)
 		}
 	default:
+		// tea.Sequence's message is an unexported slice of commands: run them in order.
+		if v := reflect.ValueOf(msg); v.Kind() == reflect.Slice && v.Type().Elem() == reflect.TypeOf(tea.Cmd(nil)) {
+			for i := 0; i < v.Len(); i++ {
+				run(m, v.Index(i).Interface().(tea.Cmd))
+			}
+			return
+		}
 		_, next := m.Update(msg)
 		run(m, next)
 	}
@@ -1570,5 +1578,129 @@ func TestOrphanSubagentLinesFold(t *testing.T) {
 	lines, folds := convLines([]proto.Entry{{Role: "fold", Call: "x"}}, 40, nil)
 	if len(lines) != 0 || len(folds) != 0 {
 		t.Fatal("an empty fold draws nothing")
+	}
+}
+
+// reviewState is mixedState with fix-login stopped and in review, and a
+// second thread that is blocked.
+func reviewState() proto.State {
+	st := mixedState()
+	st.Threads[0].Activity, st.Threads[0].Review, st.Threads[0].Attention = model.ActivityIdle, true, model.AttentionCompleted
+	st.Agents[0].Activity, st.Agents[0].PaneID = model.ActivityIdle, "%5"
+	return st
+}
+
+// Review is its own queue: counted apart in the header, skipped by n,
+// cycled by r, and shown on the thread's row.
+func TestReviewQueueKeys(t *testing.T) {
+	m, f := testModel(reviewState())
+	v := ansi.Strip(m.View().Content)
+	if !strings.Contains(v, "1 need you") || !strings.Contains(v, "1 to review") {
+		t.Fatalf("header:\n%s", v)
+	}
+	if !strings.Contains(v, "» ") || !strings.Contains(v, "review") {
+		t.Fatalf("the thread's row says review:\n%s", v)
+	}
+	// n goes to the blocked agent, not the thread in review.
+	press(m, "n")
+	if a := m.selected(); a == nil || a.ID != "a4" {
+		t.Fatalf("n: %+v", m.selected())
+	}
+	// r goes to the thread in review; outside tmux it says why there is no pane.
+	press(m, "r")
+	if th := m.selectedThread(); th == nil || th.ID != "th1" {
+		t.Fatalf("r: %+v", m.rows[m.cursor])
+	}
+	if !strings.Contains(m.flash, "fix-login is in review") || !strings.Contains(m.flash, "eg thread diff") {
+		t.Fatalf("flash: %q", m.flash)
+	}
+	if _, ok := f.last("desk.diff"); ok {
+		t.Fatal("no desk, no diff pane")
+	}
+	// Inside tmux, r pulls the agent and then opens the diff.
+	m.envs[0].client = proto.ClientInfo{Overview: "@1", Pane: "%0"}
+	m.moveTo(0)
+	f.calls = nil
+	press(m, "r")
+	if got := strings.Join(f.methods(), " "); !strings.Contains(got, "desk.pull desk.diff") {
+		t.Fatalf("calls: %s", got)
+	}
+	c, _ := f.last("desk.diff")
+	if p := c.params.(proto.DeskDiffParams); p.Thread != "th1" || p.Client.Overview != "@1" {
+		t.Fatalf("desk.diff: %+v", p)
+	}
+	f.calls = nil
+	press(m, "d")
+	if _, ok := f.last("desk.diff"); !ok {
+		t.Fatalf("d opens the diff: %v", f.methods())
+	}
+}
+
+// From the prompt: a line to a thread in review is a comment, file and line
+// first when given; :hold holds with a note.
+func TestReviewCommentAndHoldFromPrompt(t *testing.T) {
+	m, f := testModel(reviewState())
+	m.selectID("a1")
+	m.line.SetValue("demo/store.go:42 keep the old name")
+	run(m, m.submitLine())
+	c, ok := f.last("thread.comment")
+	if !ok {
+		t.Fatalf("no comment: %v", f.methods())
+	}
+	if p := c.params.(proto.ThreadCommentParams); p.Thread != "th1" || p.File != "demo/store.go" || p.Line != 42 || p.Text != "keep the old name" {
+		t.Fatalf("comment: %+v", p)
+	}
+	if _, ok := f.last("agent.send"); ok {
+		t.Fatal("a comment is not also a send")
+	}
+	m.line.SetValue(":hold waiting on the design")
+	run(m, m.submitLine())
+	c, ok = f.last("thread.hold")
+	if p, _ := c.params.(proto.ThreadHoldParams); !ok || p.Thread != "th1" || p.Note != "waiting on the design" {
+		t.Fatalf("hold: %+v %v", c, f.methods())
+	}
+	// A thread not in review gets the line as before.
+	m2, f2 := testModel(mixedState())
+	m2.selectID("a1")
+	m2.line.SetValue("carry on")
+	run(m2, m2.submitLine())
+	if _, ok := f2.last("thread.comment"); ok {
+		t.Fatal("a thread not in review got a comment")
+	}
+	if _, ok := f2.last("agent.send"); !ok {
+		t.Fatal("the line was not sent")
+	}
+}
+
+func TestParseComment(t *testing.T) {
+	cases := []struct {
+		in, file string
+		line     int
+		rest     string
+	}{
+		{"demo/a.go:12 rename it", "demo/a.go", 12, "rename it"},
+		{"README.md: say why", "README.md", 0, "say why"},
+		{"note: this is prose", "", 0, "note: this is prose"},
+		{"https://x.io:443 see", "", 0, "https://x.io:443 see"},
+		{"a.go:x nope", "", 0, "a.go:x nope"},
+		{"a.go:3", "", 0, "a.go:3"},
+		{"just words", "", 0, "just words"},
+	}
+	for _, c := range cases {
+		file, line, rest := parseComment(c.in)
+		if file != c.file || line != c.line || rest != c.rest {
+			t.Errorf("parseComment(%q) = %q %d %q", c.in, file, line, rest)
+		}
+	}
+}
+
+// A held thread's row shows its note.
+func TestHeldThreadShowsNote(t *testing.T) {
+	st := reviewState()
+	st.Threads[0].Held, st.Threads[0].Note = true, "after the design review"
+	m, _ := testModel(st)
+	m.listPref = 70
+	if v := ansi.Strip(m.View().Content); !strings.Contains(v, "held: after the design review") {
+		t.Fatalf("held row:\n%s", v)
 	}
 }
