@@ -243,9 +243,11 @@ step asks for exactly what it needs:
   sentence typed on a workspace still does the whole thing at once,
   thread and agent with the sentence as its brief, because that is the
   common case.
-- `a` on a thread launches an agent in it, asking which profile only
-  when more than one is configured, so the profile is a choice and not
-  a name typed blind. A sentence typed on a thread with no agent
+- `A` on a thread launches an agent in it (`a` stays acknowledge),
+  asking which profile only when more than one is configured, so the
+  profile is a choice and not a name typed blind. `t` on a workspace is
+  the thread; `t` on a service row stays the tunnel, as Enter already
+  means one thing per row. A sentence typed on a thread with no agent
   launches one with that sentence; on a thread with an agent it talks
   to that agent. A thread may hold more than one agent; its state rolls
   up over all of them, as it does over its windows. The glossary's
@@ -322,7 +324,7 @@ pane, `c`, the folded rows, and the header.
 
 ### H. Making things, in order
 
-The section above: the two-prompt `C`, `t` for an empty thread, `a` for
+The section above: the two-prompt `C`, `t` for an empty thread, `A` for
 an agent in a thread with a profile picker, the prompt grammar on a
 thread with no agent, several agents per thread in the rollup and the
 rows. Files: `internal/tui` (prompts, actions, keys), `internal/proto`
