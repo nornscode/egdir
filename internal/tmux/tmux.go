@@ -106,6 +106,9 @@ type Pane struct {
 	Service string
 	// Diff is the thread id of a diff pane eg opened on a desk (@eg_diff).
 	Diff string
+	// Remote marks a pane on a desk that runs the ssh attach to an agent
+	// on a box (@eg_remote): "HOST AGENT-ID VIEWER-SESSION".
+	Remote string
 }
 
 // sep separates fields in list formats. Tabs and control characters come out
@@ -114,7 +117,7 @@ const sep = "|||"
 
 const paneFormat = "#{session_name}" + sep + "#{window_id}" + sep + "#{window_name}" + sep + "#{pane_id}" + sep +
 	"#{pane_index}" + sep + "#{pane_current_command}" + sep + "#{pane_current_path}" + sep + "#{pane_pid}" + sep + "#{window_activity}" + sep + "#{window_index}" + sep + "#{pane_dead}" + sep + "#{pid}" + sep + "#{pane_tty}" +
-	sep + "#{@eg_home}" + sep + "#{@eg_name}" + sep + "#{@eg_hold}" + sep + "#{@eg_desk}" + sep + "#{@eg_service}" + sep + "#{@eg_diff}"
+	sep + "#{@eg_home}" + sep + "#{@eg_name}" + sep + "#{@eg_hold}" + sep + "#{@eg_desk}" + sep + "#{@eg_service}" + sep + "#{@eg_diff}" + sep + "#{@eg_remote}"
 
 // Panes lists every pane of one session. A missing session is not an error:
 // it returns no panes and ok=false.
@@ -137,7 +140,7 @@ func ParsePanes(out string) []Pane {
 	var panes []Pane
 	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		f := strings.Split(line, sep)
-		if len(f) != 13 && len(f) != 17 && len(f) != 18 && len(f) != 19 { // 13: output recorded before the desk marks, 17 before the service mark, 18 before diff panes
+		if len(f) != 13 && len(f) != 17 && len(f) != 18 && len(f) != 19 && len(f) != 20 { // 13: output recorded before the desk marks, 17 before the service mark, 18 before diff panes, 19 before remote panes
 			continue
 		}
 		idx, _ := strconv.Atoi(f[4])
@@ -151,8 +154,11 @@ func ParsePanes(out string) []Pane {
 		if len(f) >= 18 {
 			p.Service = f[17]
 		}
-		if len(f) == 19 {
+		if len(f) >= 19 {
 			p.Diff = f[18]
+		}
+		if len(f) == 20 {
+			p.Remote = f[19]
 		}
 		if act > 0 {
 			p.Activity = time.Unix(act, 0)
@@ -192,11 +198,15 @@ func (s Server) Sessions(ctx context.Context) ([]string, error) {
 	return strings.Fields(out), nil
 }
 
+// deskFilter keeps the panes eg put on a desk: an agent's (@eg_home), a
+// diff (@eg_diff), or an ssh attach to a box (@eg_remote).
+const deskFilter = "#{||:#{!=:#{@eg_home},},#{||:#{!=:#{@eg_diff},},#{!=:#{@eg_remote},}}}"
+
 // DeskPanes lists every pane on the server that is on a desk: one with
-// @eg_home set, or a diff pane with @eg_diff, whatever session holds it.
+// @eg_home set, a diff pane, or a box's attach, whatever session holds it.
 // See docs/desk.md.
 func (s Server) DeskPanes(ctx context.Context) ([]Pane, error) {
-	out, err := s.run(ctx, "list-panes", "-a", "-f", "#{||:#{!=:#{@eg_home},},#{!=:#{@eg_diff},}}", "-F", paneFormat)
+	out, err := s.run(ctx, "list-panes", "-a", "-f", deskFilter, "-F", paneFormat)
 	if err != nil {
 		if strings.Contains(err.Error(), "no server running") || strings.Contains(err.Error(), "No such file") {
 			return nil, nil
@@ -265,7 +275,7 @@ func (s Server) BreakPane(ctx context.Context, src, session, name string) (strin
 // LowestPane is the pane of window with the greatest top edge among those
 // on a desk (with @eg_home, or a diff pane), or "" when none is.
 func (s Server) LowestPane(ctx context.Context, window string) string {
-	out, err := s.run(ctx, "list-panes", "-t", window, "-f", "#{||:#{!=:#{@eg_home},},#{!=:#{@eg_diff},}}", "-F", "#{pane_top}"+sep+"#{pane_id}")
+	out, err := s.run(ctx, "list-panes", "-t", window, "-f", deskFilter, "-F", "#{pane_top}"+sep+"#{pane_id}")
 	if err != nil {
 		return ""
 	}

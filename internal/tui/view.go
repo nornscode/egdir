@@ -394,7 +394,7 @@ func (m *Model) renderAgent(a *proto.AgentView, w int, selected bool, indent boo
 	stateCol := fmt.Sprintf("%-*s", stateW, ansi.Truncate(state, stateW, ""))
 	ageCol := fmt.Sprintf("%*s", ageW, age)
 	lead := " " // a bar marks a pane that is on the desk, beside eg
-	if a.Desk != "" {
+	if m.atDesk(a) {
 		lead = "▌"
 	}
 	if selected {

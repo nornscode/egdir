@@ -1743,3 +1743,94 @@ func TestPlannedThreadRowAndEnter(t *testing.T) {
 		t.Fatalf(":later: %+v", c)
 	}
 }
+
+// boxDeskModel is this machine inside tmux, with a desk and nothing on it,
+// and a box holding mixedState's agents.
+func boxDeskModel() (*Model, *fake) {
+	m, f := testModel(proto.State{})
+	local := &env{Host: Host{Name: "local"}, idx: 0, client: proto.ClientInfo{TTY: "/dev/pts/1", Overview: "@1", Pane: "%1"}}
+	box := &env{Host: Host{Name: "box", Box: &remote.Target{Host: "me@box"}}, idx: 1, state: mixedState()}
+	m.envs = []*env{local, box}
+	m.rebuild()
+	f.replies["agent.focus"] = func(_, out any) error {
+		*out.(*proto.FocusResult) = proto.FocusResult{Argv: []string{"tmux", "attach-session", "-t", "eg-v1"}, Session: "eg-v1", Target: "main:egdir"}
+		return nil
+	}
+	return m, f
+}
+
+func selectAgent(t *testing.T, m *Model, name string) {
+	t.Helper()
+	for i, r := range m.rows {
+		if r.agent != nil && r.agent.Name == name {
+			m.cursor = i
+			m.afterMove()
+			return
+		}
+	}
+	t.Fatalf("no row for %s", name)
+}
+
+// p on a box's agent asks the box for the attach f would run and has this
+// machine's supervisor open it as a pane on the desk; when the ssh ends,
+// the box's viewer is released.
+func TestPullABoxAgentOntoTheDesk(t *testing.T) {
+	m, f := boxDeskModel()
+	selectAgent(t, m, "egdir")
+	press(m, "p")
+	c, ok := f.last("desk.pull")
+	if !ok {
+		t.Fatalf("no desk.pull: %v", f.methods())
+	}
+	p := c.params.(proto.DeskParams)
+	if p.Remote == nil || p.Remote.Host != "box" || p.Remote.Agent != "a3" || p.Remote.Session != "eg-v1" || p.Client.Overview != "@1" {
+		t.Fatalf("pull params: %+v %+v", p, p.Remote)
+	}
+	if argv := p.Remote.Argv; argv[0] != "ssh" || !strings.Contains(argv[len(argv)-1], "eg-v1") {
+		t.Fatalf("attach: %v", argv)
+	}
+	if _, ok := f.last("agent.focus"); !ok {
+		t.Fatal("the box was not asked for the attach")
+	}
+	selectAgent(t, m, "egdir")
+	if !m.atDesk(m.selected()) {
+		t.Fatal("the box's agent is not marked on the desk")
+	}
+	// Pulling it again asks the box for nothing.
+	f.calls = nil
+	press(m, "p")
+	if len(f.calls) != 0 {
+		t.Fatalf("second pull: %v", f.methods())
+	}
+	// The ssh ended by itself: the next look at the desk lets the viewer go.
+	f.replies["desk.list"] = func(_, out any) error { return nil }
+	run(m, m.syncRemoteDesk())
+	if c, ok := f.last("focus.release"); !ok || c.params.(proto.ReleaseParams).Session != "eg-v1" {
+		t.Fatalf("viewer not released: %v", f.methods())
+	}
+	if m.atDesk(m.selected()) {
+		t.Fatal("still marked on the desk")
+	}
+}
+
+// P on a box's agent closes its desk pane and the box's viewer.
+func TestReleaseABoxAgent(t *testing.T) {
+	m, f := boxDeskModel()
+	selectAgent(t, m, "egdir")
+	press(m, "p")
+	f.replies["desk.release"] = func(_, out any) error {
+		*out.(*proto.DeskResult) = proto.DeskResult{Session: "eg-v1"}
+		return nil
+	}
+	press(m, "P")
+	c, ok := f.last("desk.release")
+	if !ok || c.params.(proto.DeskParams).Remote == nil || c.params.(proto.DeskParams).Remote.Agent != "a3" {
+		t.Fatalf("release: %v", f.methods())
+	}
+	if c, ok := f.last("focus.release"); !ok || c.params.(proto.ReleaseParams).Session != "eg-v1" {
+		t.Fatalf("viewer not released: %v", f.methods())
+	}
+	if m.atDesk(m.selected()) {
+		t.Fatal("still on the desk")
+	}
+}

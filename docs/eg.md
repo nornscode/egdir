@@ -362,8 +362,19 @@ an agent on the desk carries a bar at its left.
 
 A session is never left empty: pulling the only pane of a session's only
 window first opens a window named `eg-hold` there, which eg ignores and
-closes once the agent is back. Agents inside containers cannot be pulled;
-`f` attaches to them as before. Quitting eg releases every pane on its
+closes once the agent is back. Agents inside this machine's containers
+cannot be pulled; `f` attaches to them as before.
+
+A box's agent or shell pulls too, from a laptop running eg inside tmux:
+the box hands out a viewer session as it does for `f`, and this
+machine's supervisor opens a pane on the desk running the same `ssh -t
+BOX tmux attach …`, marked `@eg_remote` with the host, the agent's id,
+and the viewer. So entering something on the box no longer takes the
+whole screen. `P` closes the pane and the box drops its viewer; an ssh
+that ends by itself closes its pane, and eg releases the viewer at its
+next look (`desk.list`). Its border names it and its host. `prefix g`
+inside it is the laptop's tmux, so it returns to eg's pane as on any
+desk. Quitting eg releases every pane on its
 desk, and the supervisor releases the panes of a desk whose eg died. The
 CLI has the same verbs: `eg desk pull AGENT`, `eg desk release AGENT`,
 `eg desk clear`, run from any pane of the desk's window.
@@ -515,7 +526,7 @@ marker, never a stalled supervisor. Event types are `agent.changed`,
 `thread.removed`, `transcript` (new entries of one agent's conversation),
 `extras`, and `resync`. Methods: `state`, `agent.get`, `agent.history`,
 `agent.launch`, `agent.focus` (an agent, or `{workspace, window}` for a service's window), `desk.pull`, `desk.release`,
-`desk.clear`, `focus.release`, `client.back`,
+`desk.clear`, `desk.list` (the box agents on the caller's desk), `focus.release`, `client.back`,
 `client.leave`, `agent.interrupt`, `agent.send`, `agent.peek`, `agent.ack`,
 `agent.reset`, `agent.forget`, `window.kill`, `window.rename`,
 `window.move`, `workspace.new {name, dir, repos}`, `workspace.start`,

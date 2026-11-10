@@ -296,6 +296,12 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 			return nil, perr
 		}
 		return s.DeskRelease(ctx, p)
+	case "desk.list":
+		p, perr := decode[proto.DeskClearParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.DeskList(ctx, p.Client)
 	case "desk.clear":
 		p, perr := decode[proto.DeskClearParams](req.Params)
 		if perr != nil {

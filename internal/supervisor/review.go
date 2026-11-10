@@ -357,29 +357,13 @@ func (s *Service) DeskDiff(ctx context.Context, p proto.DeskDiffParams) (proto.D
 			}
 		}
 	}
-	command := "{ " + script + "} | " + pager
-	var pane string
-	if below := s.local.LowestPane(ctx, desk); below != "" {
-		pane, err = s.local.SplitPane(ctx, below, t.Dir, command, false, 0)
-		if err == nil {
-			_ = s.local.SpreadPanes(ctx, pane)
-		}
-	} else {
-		size := 0
-		if ww, pw := s.widths(ctx, desk, egPane); pw == ww && ww > s.cfg.Tmux.DeskWidth+10 {
-			size = ww - s.cfg.Tmux.DeskWidth - 1
-		}
-		pane, err = s.local.SplitPane(ctx, egPane, t.Dir, command, true, size)
-	}
+	pane, err := s.openOnDesk(ctx, desk, egPane, t.Dir, "{ "+script+"} | "+pager)
 	if err != nil {
 		return proto.DeskResult{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 	}
 	_ = s.local.SetPaneOption(ctx, pane, optDiff, t.ID)
 	_ = s.local.SetPaneOption(ctx, pane, optName, t.Name)
 	_ = s.local.SetPaneOption(ctx, pane, optState, "diff")
-	_ = s.local.SetPaneOption(ctx, egPane, optDesk, "1")
-	_ = s.local.SetWindowOption(ctx, desk, "pane-border-status", "top")
-	_ = s.local.SetWindowOption(ctx, desk, "pane-border-format", borderFormat)
 	return proto.DeskResult{Pulled: true, Target: pane}, nil
 }
 

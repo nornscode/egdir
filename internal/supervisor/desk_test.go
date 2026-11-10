@@ -217,3 +217,64 @@ func TestDeskClearAndOrphanSweep(t *testing.T) {
 		t.Fatalf("after the sweep: %+v", a)
 	}
 }
+
+// A box's agent comes onto the desk as a pane running its ssh attach (a
+// sleep stands in for the ssh), sits beside a local agent, is not taken
+// for an agent of this machine, and goes when released or cleared.
+func TestDeskPullsABoxAgentAsAPane(t *testing.T) {
+	srv, svc, client, _ := deskFixture(t)
+	ctx := context.Background()
+	norns := agentNamed(t, svc, "main/norns")
+	if _, perr := svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: norns.ID}, Client: client}); perr != nil {
+		t.Fatal(perr)
+	}
+	remote := proto.DeskRemote{Host: "box", Agent: "ag_box1", Name: "fix-login", Session: "eg-vbox1", Argv: []string{"sleep", "300"}}
+	res, perr := svc.DeskPull(ctx, proto.DeskParams{Client: client, Select: true, Remote: &remote})
+	if perr != nil || !res.Pulled || res.Target != "box:fix-login" {
+		t.Fatalf("pull from the box: %v %+v", perr, res)
+	}
+	list, perr := svc.DeskList(ctx, client)
+	if perr != nil || len(list.Remote) != 1 {
+		t.Fatalf("desk list: %v %+v", perr, list)
+	}
+	got := list.Remote[0]
+	if got.Host != "box" || got.Agent != "ag_box1" || got.Session != "eg-vbox1" || got.Name != "fix-login" {
+		t.Fatalf("remote pane: %+v", got)
+	}
+	if active, _ := srv.Display(ctx, client.Overview, "#{pane_id}"); active != got.Pane {
+		t.Fatalf("Select did not put the keys in the box's pane: %s", active)
+	}
+	if top, _ := srv.Display(ctx, got.Pane, "#{pane_top}"); top == "0" {
+		t.Fatal("the box's pane did not stack under the agent already there")
+	}
+	// Pulling it again keeps the one pane and hands back the spare viewer.
+	again := remote
+	again.Session = "eg-vbox2"
+	if res, perr = svc.DeskPull(ctx, proto.DeskParams{Client: client, Remote: &again}); perr != nil || res.Pulled || res.Session != "eg-vbox2" {
+		t.Fatalf("second pull: %v %+v", perr, res)
+	}
+	svc.Reconcile(ctx)
+	for _, a := range svc.State().Agents {
+		if a.PaneID == got.Pane || a.Name == "fix-login" {
+			t.Fatalf("the box's pane taken for a local agent: %+v", a)
+		}
+	}
+	// Release closes the pane and names the viewer for the box to drop.
+	rel, perr := svc.DeskRelease(ctx, proto.DeskParams{Client: client, Remote: &proto.DeskRemote{Host: "box", Agent: "ag_box1"}})
+	if perr != nil || rel.Session != "eg-vbox1" {
+		t.Fatalf("release: %v %+v", perr, rel)
+	}
+	if list, _ = svc.DeskList(ctx, client); len(list.Remote) != 0 {
+		t.Fatalf("still on the desk: %+v", list)
+	}
+	// Clear takes a box's pane with the rest.
+	if _, perr = svc.DeskPull(ctx, proto.DeskParams{Client: client, Remote: &remote}); perr != nil {
+		t.Fatal(perr)
+	}
+	if perr := svc.DeskClear(ctx, proto.DeskClearParams{Client: client}); perr != nil {
+		t.Fatal(perr)
+	}
+	if panes, _ := srv.WindowPanes(ctx, client.Overview); len(panes) != 1 {
+		t.Fatalf("desk after clear: %+v", panes)
+	}
+}

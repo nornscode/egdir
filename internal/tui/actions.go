@@ -161,12 +161,15 @@ func (m *Model) actions() []Action {
 			if a == nil {
 				return false, "no agent selected"
 			}
-			if a.Desk == "" {
+			if !m.atDesk(a) {
 				return false, a.Name + " is not on the desk"
 			}
 			return true, ""
 		}, func(m *Model) tea.Cmd {
 			a := m.target()
+			if m.env().Box != nil {
+				return m.releaseRemote(m.env(), a)
+			}
 			return m.call(m.env(), "desk.release", proto.DeskParams{AgentRef: proto.AgentRef{Agent: a.ID}, Client: m.env().client}, nil, a.Name+" is back in its window")
 		}},
 		{"desk.clear", "Clear the desk: every pane on it goes back to its own window", func(m *Model) (bool, string) {
@@ -175,12 +178,20 @@ func (m *Model) actions() []Action {
 			}
 			return true, ""
 		}, func(m *Model) tea.Cmd {
-			for _, e := range m.envs {
-				if e.Box == nil {
-					return m.call(e, "desk.clear", proto.DeskClearParams{Client: e.client}, nil, "the desk is clear")
+			e := m.deskEnv()
+			if e == nil {
+				return nil
+			}
+			var cmds []tea.Cmd
+			for key, r := range m.remoteDesk {
+				delete(m.remoteDesk, key)
+				for _, b := range m.envs {
+					if b.Name == r.Host {
+						cmds = append(cmds, m.call(b, "focus.release", proto.ReleaseParams{Session: r.Session}, nil, ""))
+					}
 				}
 			}
-			return nil
+			return tea.Batch(append(cmds, m.call(e, "desk.clear", proto.DeskClearParams{Client: e.client}, nil, "the desk is clear"))...)
 		}},
 		{"agent.interrupt", "Interrupt the agent (its profile's interrupt key); on a thread's row, close the thread", func(m *Model) (bool, string) {
 			if m.selectedThread() != nil {

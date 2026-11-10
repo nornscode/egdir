@@ -207,17 +207,41 @@ type ClientInfo struct {
 
 // DeskParams pulls an agent's pane onto the caller's desk, or releases it.
 // Select puts the keys in the pane once it is there. See docs/desk.md.
+//
+// With Remote, the agent lives on a box: this machine's supervisor opens
+// a pane on the desk running Remote.Argv (the ssh attach f uses), and
+// release closes it again, answering with the box's viewer Session for
+// the caller to release there.
 type DeskParams struct {
 	AgentRef
-	Client ClientInfo `json:"client"`
-	Select bool       `json:"select,omitempty"`
+	Client ClientInfo  `json:"client"`
+	Select bool        `json:"select,omitempty"`
+	Remote *DeskRemote `json:"remote,omitempty"`
+}
+
+// DeskRemote is a box agent on this machine's desk: the host, the agent's
+// id there, its name, the viewer session the box handed out, and, to pull
+// it, the command that attaches. Pane is where it sits, in desk.list.
+type DeskRemote struct {
+	Host    string   `json:"host"`
+	Agent   string   `json:"agent"`
+	Name    string   `json:"name,omitempty"`
+	Session string   `json:"session,omitempty"`
+	Argv    []string `json:"argv,omitempty"`
+	Pane    string   `json:"pane,omitempty"`
+}
+
+// DeskListResult is what a desk holds from boxes.
+type DeskListResult struct {
+	Remote []DeskRemote `json:"remote"`
 }
 
 // DeskResult says what happened: Pulled when the pane moved this time,
 // and the agent's target either way.
 type DeskResult struct {
-	Pulled bool   `json:"pulled"`
-	Target string `json:"target"`
+	Pulled  bool   `json:"pulled"`
+	Target  string `json:"target"`
+	Session string `json:"session,omitempty"` // a released box agent's viewer session
 }
 
 // DeskClearParams releases every pane on the caller's desk.

@@ -182,6 +182,8 @@ type Model struct {
 
 	dial func(e *env) caller // how a method reaches a host's supervisor; tests swap it
 
+	remoteDesk map[string]proto.DeskRemote // "host/agent" -> a box agent's attach on this desk
+
 	tunnels map[string]*tunnelState                                 // "host/ws/port" -> the ssh -L t opened, while eg runs
 	forward func(box *remote.Target, port int) (*liveTunnel, error) // how t opens one; tests swap it
 }
@@ -252,7 +254,12 @@ type (
 		env     int
 		session string
 	}
-	disconnect struct{ env int }
+	disconnect   struct{ env int }
+	remotePulled struct {
+		r     proto.DeskRemote
+		flash string
+	}
+	deskListMsg proto.DeskListResult
 )
 
 // Run shows the overview until the person quits. Each Host has its own
@@ -269,6 +276,16 @@ func Run(cfg config.Config, envs []Host) error {
 	}
 	_, err := tea.NewProgram(m).Run()
 	m.closeTunnels()
+	for _, r := range m.remoteDesk {
+		// desk.clear below closes the panes; the boxes drop their viewers.
+		for _, e := range m.envs {
+			if e.Name == r.Host && e.Client != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_ = e.Client.Call(ctx, "focus.release", proto.ReleaseParams{Session: r.Session}, nil)
+				cancel()
+			}
+		}
+	}
 	for _, e := range m.envs {
 		if e.client.TTY != "" && e.Client != nil {
 			// The desk's panes go back to their windows, then the client goes home.
@@ -1184,26 +1201,45 @@ func (m *Model) enter() tea.Cmd {
 }
 
 // deskable says whether an agent can be pulled onto this desk: eg runs
-// inside tmux on this machine, the agent is in a host workspace here, and
-// it has a pane. The reason is for the palette when it cannot.
+// inside tmux on this machine with its supervisor, and the agent has a
+// pane, here in a host workspace or on a box, where it comes as the ssh
+// attach f runs. The reason is for the palette when it cannot.
 func (m *Model) deskable(a *proto.AgentView) (bool, string) {
 	e := m.env()
 	if e == nil || a == nil {
 		return false, "no agent selected"
 	}
-	if e.Box != nil {
-		return false, "the desk holds this machine's agents; " + e.Name + " is over ssh"
-	}
-	if e.client.Overview == "" {
+	d := m.deskEnv()
+	if d == nil {
 		return false, "the desk is eg's own tmux window; run eg inside tmux"
+	}
+	if a.Lifecycle == model.LifecycleGone || a.Lifecycle == model.LifecycleUnknown {
+		return false, a.Name + " has no pane"
+	}
+	if e.Box != nil {
+		if m.dial(d) == nil {
+			return false, "the desk needs eg's supervisor on this machine; it is unreachable"
+		}
+		return true, ""
 	}
 	if m.workspaceKind(e, a.WorkspaceID) == "managed" {
 		return false, a.Name + " lives inside a container; f attaches to it"
 	}
-	if a.PaneID == "" || a.Lifecycle == model.LifecycleGone || a.Lifecycle == model.LifecycleUnknown {
+	if a.PaneID == "" {
 		return false, a.Name + " has no pane"
 	}
 	return true, ""
+}
+
+// deskEnv is this machine's host when eg runs inside tmux here: the one
+// whose supervisor keeps the desk.
+func (m *Model) deskEnv() *env {
+	for _, e := range m.envs {
+		if e.Box == nil && e.client.Overview != "" {
+			return e
+		}
+	}
+	return nil
 }
 
 // pull brings the agent's pane onto the desk; with keys, the keys go with it.
@@ -1214,11 +1250,112 @@ func (m *Model) pull(a *proto.AgentView, keys bool) tea.Cmd {
 	if keys {
 		flash = "keys in " + a.Name + "; prefix+" + m.cfg.Tmux.ReturnKey + " comes back"
 	}
+	if e.Box != nil {
+		return m.pullRemote(e, a, keys, flash)
+	}
 	return m.call(e, "desk.pull", proto.DeskParams{AgentRef: proto.AgentRef{Agent: a.ID}, Client: e.client, Select: keys}, nil, flash)
 }
 
-// onDesk says whether any agent of the local host is on the desk.
+// remoteKey names a box agent on the desk.
+func remoteKey(host, agent string) string { return host + "/" + agent }
+
+// pullRemote puts a box's agent on the desk: the box hands out a viewer
+// session as it does for f, and this machine's supervisor opens a desk pane
+// running the ssh attach to it.
+func (m *Model) pullRemote(e *env, a *proto.AgentView, keys bool, flash string) tea.Cmd {
+	d := m.deskEnv()
+	boxc, local := m.dial(e), m.dial(d)
+	if boxc == nil || local == nil {
+		return func() tea.Msg { return errMsg{fmt.Errorf("%s is unreachable", e.Name)} }
+	}
+	if have, ok := m.remoteDesk[remoteKey(e.Name, a.ID)]; ok {
+		// Already on the desk: at most the keys move to it.
+		if !keys {
+			return nil
+		}
+		ci := d.client
+		return func() tea.Msg {
+			r := have
+			r.Argv = []string{"true"} // not run: the pane is found first
+			if err := local("desk.pull", proto.DeskParams{Client: ci, Select: true, Remote: &r}, nil); err != nil {
+				return errMsg{err}
+			}
+			return flashMsg(flash)
+		}
+	}
+	box, id, name, ci := e.Box, a.ID, a.Name, d.client
+	return func() tea.Msg {
+		var res proto.FocusResult
+		if err := boxc("agent.focus", proto.FocusParams{AgentRef: proto.AgentRef{Agent: id}}, &res); err != nil {
+			return errMsg{err}
+		}
+		if len(res.Argv) == 0 || res.Session == "" {
+			return errMsg{fmt.Errorf("%s handed out no attach for %s", e.Name, name)}
+		}
+		r := proto.DeskRemote{Host: e.Name, Agent: id, Name: name, Session: res.Session, Argv: box.Wrap(res.Argv)}
+		var dr proto.DeskResult
+		sent := r
+		if err := local("desk.pull", proto.DeskParams{Client: ci, Select: keys, Remote: &sent}, &dr); err != nil {
+			_ = boxc("focus.release", proto.ReleaseParams{Session: res.Session}, nil)
+			return errMsg{err}
+		}
+		if dr.Session != "" { // it was already on the desk; the new viewer is spare
+			_ = boxc("focus.release", proto.ReleaseParams{Session: dr.Session}, nil)
+			r.Session = ""
+		}
+		r.Argv = nil
+		return remotePulled{r: r, flash: flash}
+	}
+}
+
+// releaseRemote closes a box agent's desk pane and drops its viewer on the box.
+func (m *Model) releaseRemote(e *env, a *proto.AgentView) tea.Cmd {
+	d := m.deskEnv()
+	boxc, local := m.dial(e), m.dial(d)
+	if local == nil {
+		return func() tea.Msg { return errMsg{fmt.Errorf("this machine's supervisor is unreachable")} }
+	}
+	key := remoteKey(e.Name, a.ID)
+	delete(m.remoteDesk, key)
+	ci, host, id, name := d.client, e.Name, a.ID, a.Name
+	return func() tea.Msg {
+		var dr proto.DeskResult
+		if err := local("desk.release", proto.DeskParams{Client: ci, Remote: &proto.DeskRemote{Host: host, Agent: id}}, &dr); err != nil {
+			return errMsg{err}
+		}
+		if boxc != nil && dr.Session != "" {
+			_ = boxc("focus.release", proto.ReleaseParams{Session: dr.Session}, nil)
+		}
+		return flashMsg(name + " is off the desk")
+	}
+}
+
+// syncRemoteDesk asks what the desk still holds from boxes, while it holds
+// anything: an ssh that ended closed its pane, and its viewer goes too.
+func (m *Model) syncRemoteDesk() tea.Cmd {
+	d := m.deskEnv()
+	if len(m.remoteDesk) == 0 || d == nil {
+		return nil
+	}
+	local := m.dial(d)
+	if local == nil {
+		return nil
+	}
+	ci := d.client
+	return func() tea.Msg {
+		var res proto.DeskListResult
+		if err := local("desk.list", proto.DeskClearParams{Client: ci}, &res); err != nil {
+			return nil
+		}
+		return deskListMsg(res)
+	}
+}
+
+// onDesk says whether anything is on this machine's desk.
 func (m *Model) onDesk() bool {
+	if len(m.remoteDesk) > 0 {
+		return true
+	}
 	for _, e := range m.envs {
 		if e.Box != nil {
 			continue
@@ -1227,6 +1364,19 @@ func (m *Model) onDesk() bool {
 			if a.Desk != "" && a.Lifecycle != model.LifecycleGone {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// atDesk says whether the agent is on the desk: its own pane, or a box's attach to it.
+func (m *Model) atDesk(a *proto.AgentView) bool {
+	if a.Desk != "" {
+		return true
+	}
+	for _, r := range m.remoteDesk {
+		if r.Agent == a.ID {
+			return true
 		}
 	}
 	return false
@@ -1659,7 +1809,22 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tickMsg:
 		m.reapTunnels()
-		return m, tea.Batch(tick(), m.peekIfShell())
+		return m, tea.Batch(tick(), m.peekIfShell(), m.syncRemoteDesk())
+	case remotePulled:
+		if m.remoteDesk == nil {
+			m.remoteDesk = map[string]proto.DeskRemote{}
+		}
+		key := remoteKey(msg.r.Host, msg.r.Agent)
+		if have, ok := m.remoteDesk[key]; ok && msg.r.Session == "" {
+			msg.r.Session = have.Session
+		}
+		if msg.r.Session != "" {
+			m.remoteDesk[key] = msg.r
+		}
+		m.flash, m.flashAt = msg.flash, time.Now()
+		return m, nil
+	case deskListMsg:
+		return m, m.adoptRemoteDesk(msg.Remote)
 	case execMsg:
 		res := msg.res
 		if len(res.Argv) == 0 || msg.env >= len(m.envs) {
@@ -1695,6 +1860,30 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.key(msg)
 	}
 	return m, nil
+}
+
+// adoptRemoteDesk keeps the box agents the desk really holds: one whose
+// ssh ended has no pane, and its viewer is released on its box.
+func (m *Model) adoptRemoteDesk(on []proto.DeskRemote) tea.Cmd {
+	here := map[string]proto.DeskRemote{}
+	for _, r := range on {
+		here[remoteKey(r.Host, r.Agent)] = r
+	}
+	var cmds []tea.Cmd
+	for key, r := range m.remoteDesk {
+		if now, ok := here[key]; ok {
+			r.Pane = now.Pane
+			m.remoteDesk[key] = r
+			continue
+		}
+		delete(m.remoteDesk, key)
+		for _, e := range m.envs {
+			if e.Name == r.Host {
+				cmds = append(cmds, m.call(e, "focus.release", proto.ReleaseParams{Session: r.Session}, nil, ""))
+			}
+		}
+	}
+	return tea.Batch(cmds...)
 }
 
 // appendEntries adds pushed lines to the conversation, skipping ones already

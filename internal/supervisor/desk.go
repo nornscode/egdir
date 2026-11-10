@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/nornscode/egdir/internal/model"
 	"github.com/nornscode/egdir/internal/proto"
@@ -23,6 +24,7 @@ import (
 //	@eg_state  on a pulled pane: what the agent last reported, for the border
 //	@eg_desk   on eg's own pane
 //	@eg_hold   on the window that keeps a session alive while its only agent is away
+//	@eg_remote on a pane running the ssh attach to a box's agent: "HOST AGENT-ID SESSION"
 
 const (
 	optHome    = "@eg_home"
@@ -30,6 +32,7 @@ const (
 	optState   = "@eg_state"
 	optDesk    = "@eg_desk"
 	optHold    = "@eg_hold"
+	optRemote  = "@eg_remote"
 	holdWindow = "eg-hold"
 	// borderFormat shows the agent's name and state along the top of its
 	// pane, the state in the attention colour while it ends in "!".
@@ -63,6 +66,9 @@ func (s *Service) DeskPull(ctx context.Context, p proto.DeskParams) (proto.DeskR
 	desk, egPane, perr := s.deskOf(ctx, p.Client)
 	if perr != nil {
 		return proto.DeskResult{}, perr
+	}
+	if p.Remote != nil {
+		return s.pullRemote(ctx, desk, egPane, p)
 	}
 	s.mu.Lock()
 	a, perr := s.resolve(p.Agent)
@@ -223,6 +229,9 @@ func (s *Service) releasePane(ctx context.Context, p tmux.Pane) (string, error) 
 
 // DeskRelease returns the agent's pane to its own window.
 func (s *Service) DeskRelease(ctx context.Context, p proto.DeskParams) (proto.DeskResult, *proto.Error) {
+	if p.Remote != nil {
+		return s.releaseRemote(ctx, p)
+	}
 	s.mu.Lock()
 	a, perr := s.resolve(p.Agent)
 	if perr != nil {
@@ -285,8 +294,9 @@ func (s *Service) clearDesk(ctx context.Context, window string) error {
 	s.mu.Unlock()
 	var first error
 	for _, pane := range panes {
-		if pane.Diff != "" {
-			_ = s.local.KillPane(ctx, pane.PaneID) // a diff is eg's own view and leaves with it
+		if pane.Diff != "" || pane.Remote != "" {
+			// A diff is eg's own view, and a box's attach is the TUI's: both leave with it.
+			_ = s.local.KillPane(ctx, pane.PaneID)
 			continue
 		}
 		if pane.Home == "" {
@@ -380,4 +390,118 @@ func (s *Service) onDesk(ctx context.Context, tty string) (window, egPane string
 		}
 	}
 	return "", ""
+}
+
+// openOnDesk opens a pane on the desk running command in dir: below the
+// lowest pane there, or beside eg, at the width beyond desk_width, when eg
+// is alone. The desk's marks and borders are set.
+func (s *Service) openOnDesk(ctx context.Context, desk, egPane, dir, command string) (string, error) {
+	var pane string
+	var err error
+	if below := s.local.LowestPane(ctx, desk); below != "" {
+		pane, err = s.local.SplitPane(ctx, below, dir, command, false, 0)
+		if err == nil {
+			_ = s.local.SpreadPanes(ctx, pane)
+		}
+	} else {
+		size := 0
+		if ww, pw := s.widths(ctx, desk, egPane); pw == ww && ww > s.cfg.Tmux.DeskWidth+10 {
+			size = ww - s.cfg.Tmux.DeskWidth - 1
+		}
+		pane, err = s.local.SplitPane(ctx, egPane, dir, command, true, size)
+	}
+	if err != nil {
+		return "", err
+	}
+	_ = s.local.SetPaneOption(ctx, egPane, optDesk, "1")
+	_ = s.local.SetWindowOption(ctx, desk, "pane-border-status", "top")
+	_ = s.local.SetWindowOption(ctx, desk, "pane-border-format", borderFormat)
+	return pane, nil
+}
+
+// remoteMark is a box agent's @eg_remote value, and parseRemote its reverse.
+func remoteMark(r proto.DeskRemote) string { return r.Host + " " + r.Agent + " " + r.Session }
+
+func parseRemote(p tmux.Pane) (proto.DeskRemote, bool) {
+	f := strings.Fields(p.Remote)
+	if len(f) != 3 {
+		return proto.DeskRemote{}, false
+	}
+	return proto.DeskRemote{Host: f[0], Agent: f[1], Session: f[2], Name: p.Name, Pane: p.PaneID}, true
+}
+
+// remotePanes lists the box agents on a desk.
+func (s *Service) remotePanes(ctx context.Context, desk string) []proto.DeskRemote {
+	panes, err := s.local.WindowPanes(ctx, desk)
+	if err != nil {
+		return nil
+	}
+	var out []proto.DeskRemote
+	for _, p := range panes {
+		if r, ok := parseRemote(p); ok {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// pullRemote puts a box's agent on the desk: a pane here running the ssh
+// attach that f would run in the terminal. The pane closes when the ssh
+// ends, so nothing is left to release when the agent's session goes.
+func (s *Service) pullRemote(ctx context.Context, desk, egPane string, p proto.DeskParams) (proto.DeskResult, *proto.Error) {
+	r := *p.Remote
+	if r.Host == "" || r.Agent == "" || r.Session == "" || len(r.Argv) == 0 || strings.ContainsAny(r.Host+r.Agent+r.Session, " \t") {
+		return proto.DeskResult{}, &proto.Error{Code: proto.ErrBadRequest, Message: "a box agent on the desk needs its host, agent id, viewer session, and attach command"}
+	}
+	res := proto.DeskResult{Target: r.Host + ":" + r.Name}
+	for _, have := range s.remotePanes(ctx, desk) {
+		if have.Host == r.Host && have.Agent == r.Agent {
+			// Already here; the viewer just handed out is not needed.
+			res.Session = r.Session
+			if p.Select {
+				_ = s.local.SelectPane(ctx, have.Pane)
+			}
+			return res, nil
+		}
+	}
+	pane, err := s.openOnDesk(ctx, desk, egPane, "", quoteArgv(r.Argv))
+	if err != nil {
+		return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+	}
+	_ = s.local.SetPaneOption(ctx, pane, "remain-on-exit", "off")
+	_ = s.local.SetPaneOption(ctx, pane, optRemote, remoteMark(r))
+	_ = s.local.SetPaneOption(ctx, pane, optName, r.Name)
+	_ = s.local.SetPaneOption(ctx, pane, optState, r.Host)
+	if p.Select {
+		_ = s.local.SelectPane(ctx, pane)
+	}
+	res.Pulled = true
+	return res, nil
+}
+
+// releaseRemote closes a box agent's pane on the desk and answers with the
+// viewer session it held, for the caller to release on the box.
+func (s *Service) releaseRemote(ctx context.Context, p proto.DeskParams) (proto.DeskResult, *proto.Error) {
+	desk, _, perr := s.deskOf(ctx, p.Client)
+	if perr != nil {
+		return proto.DeskResult{}, perr
+	}
+	for _, have := range s.remotePanes(ctx, desk) {
+		if have.Host == p.Remote.Host && have.Agent == p.Remote.Agent {
+			if err := s.local.KillPane(ctx, have.Pane); err != nil {
+				return proto.DeskResult{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+			}
+			return proto.DeskResult{Target: have.Host + ":" + have.Name, Session: have.Session}, nil
+		}
+	}
+	return proto.DeskResult{}, &proto.Error{Code: proto.ErrUnavailable, Message: p.Remote.Host + "'s agent is not on this desk"}
+}
+
+// DeskList answers what the caller's desk holds from boxes.
+func (s *Service) DeskList(ctx context.Context, c proto.ClientInfo) (proto.DeskListResult, *proto.Error) {
+	desk, _, perr := s.deskOf(ctx, c)
+	if perr != nil {
+		return proto.DeskListResult{}, perr
+	}
+	return proto.DeskListResult{Remote: s.remotePanes(ctx, desk)}, nil
 }
