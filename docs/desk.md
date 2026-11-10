@@ -1,0 +1,255 @@
+# The desk: the plan
+
+Status: in progress, 2026-11-10. Slice A is on branch `desk`. The
+reasoning is in [direction.md](direction.md) and in
+[landscape.md](landscape.md): "Do not build or compete with a
+multiplexer." This page is the implementation plan and the brief for
+whoever takes a slice, person or agent. Terms are in
+[GLOSSARY.md](../GLOSSARY.md).
+
+## Why
+
+Every tool in the field shows you the herd and sends you to an agent:
+a popup, a picker, a list you scan and leave. `eg` has been one of
+those. Its overview is a window you switch to, read, and switch away
+from, so however many keys it grows it stays a dashboard.
+
+What is wanted is a place you sit in for weeks, where agents are
+visible the way files are visible in an editor, and the one that needs
+you comes to you. tmux is already that place: it survives the laptop
+closing, it splits and resizes, it holds a dozen terminals. What it
+lacks is any idea of who is in the panes and which of them is asking.
+That is the whole gap, and it is attention, not rendering.
+
+So the overview stops being a window you switch to and becomes the pane
+that stays. The agents you are working with sit beside it as real
+terminals, laid out by tmux. Nothing is rendered twice and nothing is
+owned twice: the agent's terminal is the agent's terminal, the hooks
+say what state it is in, and `eg` keeps the list and moves the cursor.
+
+The constraint this is built around is review, not agent throughput.
+Linear's model names it: organise the work, hand it out at the pace you
+can absorb the results, and let finished work wait without interrupting.
+A blocked agent and a finished thread are two different queues. Today
+`eg` folds them into one. The desk keeps them apart and makes the second
+one the loud one.
+
+## In editor terms
+
+[direction.md](direction.md) says it in one line: Emacs, where the
+buffers are agents and the text is the work. The desk is the frame. eg's
+buffers (the overview, a conversation, a diff) are eg's own windows,
+split and swapped inside its pane; the agents' real panes are tmux's
+windows, pulled into the same frame beside them. Both obey the rule that
+eg never redraws what tmux already has: a buffer shows state, and the
+pane beside it is the thing itself. Slice F below is the editor's half,
+splits over eg's buffers; slice A is the frame.
+
+## Decided
+
+### The desk
+
+- **The desk is `eg`'s own tmux window.** `eg` already runs in a window
+  named `eg` on its server. That window is the desk: `eg` is the pane on
+  the left, kept to `[tmux] desk_width` columns (default 48), and the
+  rest of the window holds the agents you have pulled in.
+- **tmux does the layout.** Pulled panes stack in a column to the right
+  of `eg` and are spread evenly. After that the window is yours: prefix
+  and arrows, mouse drag, zoom, any layout. `eg` never reapplies one.
+- **One desk per `eg`.** Two people each run their own `eg` in their own
+  window, so each has a desk. A second client attached to the same
+  window sees the same desk, as it would any tmux window.
+- **The desk needs tmux.** Outside tmux (`EG_TMUX=no` on a plain
+  terminal) the keys say so and the full handoff keeps working.
+
+### Pull and release
+
+- **Pull moves the real pane.** `desk.pull` runs `join-pane` on the
+  agent's pane 0, into the desk, and the pane keeps its id. Hooks name a
+  pane by `$TMUX_PANE`, so an agent on the desk keeps reporting; its
+  `remain-on-exit`, a pane option since tmux 3.2, is set on the pane
+  before it moves, so a crash still leaves its last screen.
+- **The pane remembers home.** At pull, `eg` sets two pane options,
+  `@eg_home` (the workspace session) and `@eg_name` (the window name).
+  Release reads them back, and discovery reads them to keep the agent
+  under its workspace. `eg`'s own pane carries `@eg_desk`.
+- **Release gives the window back.** `desk.release` runs `break-pane`
+  into the home session with the remembered name, at the end of the
+  session's windows, and unsets the options. `egdir status`, Fulla, and
+  plain tmux see the layout they always saw.
+- **A session is never left empty.** Pulling the only pane of a
+  session's only window would end the session and stop the workspace.
+  Pull first opens a window named `eg-hold` there, marked `@eg_hold`,
+  which discovery ignores; release closes it once the agent is back.
+- **Container agents are not pulled.** A managed workspace's tmux is
+  inside its container, and a pane cannot cross that line. Pulling one
+  says so; `f` still attaches through the wrapper as it does today.
+- **Leaving tidies up.** Quitting the TUI releases every pane on its
+  desk. If `eg` dies without the chance, the next supervisor poll finds
+  a desk window with no `@eg_desk` pane and releases its panes itself.
+
+### Keys
+
+- **`n` brings the next one to you.** It still moves the cursor to the
+  next thread, then window, that needs a person. Inside tmux, with a
+  host agent on this machine, it also pulls that agent onto the desk.
+  The keys stay in `eg`, so `1`, `2`, `3` answer a permission ask from
+  the card, and `n` again moves on.
+- **`enter` puts the keys in the pane.** On a shell, or an agent whose
+  question is answered in its pane, `enter` pulls it if it is not on the
+  desk and selects its pane, so what you type goes to the agent. `prefix
+  g` comes back to `eg`'s pane.
+- **`p` pulls, `P` releases.** Pull the selected agent without moving
+  the cursor; release it to its window. `desk.clear` in the palette
+  releases them all.
+- **`f` zooms.** On an agent that is on the desk, attach is `resize-pane
+  -Z` on its pane: full width and scrollback, and `prefix g` unzooms and
+  returns to `eg`. On any other agent it is the handoff it always was.
+
+### Discovery
+
+- **Match by pane first.** An agent's pane id is stable across join and
+  break on one server; its window id is not. `reconcileWorkspace` matches
+  by pane id, then window id, then name, each within one server lifetime.
+- **A pane with `@eg_home` is an agent of that session**, named by
+  `@eg_name`, whatever window it sits in. The list format carries both
+  options and `@eg_hold`. Listing a session drops panes that belong to
+  another session's agents, and adds this session's panes from any desk
+  on the server.
+- **`Agent.Desk` is the desk's window id** while the agent is on one,
+  recomputed every poll and never stored.
+- **Window operations respect the desk.** Kill and thread close kill the
+  pane, never the desk window. Rename sets `@eg_name` and the window
+  takes the name on release. Move refuses until the agent is released.
+
+### Borders carry state
+
+- The desk window gets `pane-border-status top` and a format that shows
+  `@eg_name` and `@eg_state`. The supervisor sets `@eg_state` on a desk
+  pane whenever that agent's activity or attention changes. Every pane
+  reads `norns  waiting` along its top edge with no drawing by `eg`.
+
+### Two queues
+
+- **Blocked** is a permission ask, a question, or a failure. Cheap to
+  answer, expensive to leave, because the agent is stalled. This is what
+  `n` cycles.
+- **Review** is a thread whose agent stopped and whose diff against main
+  is not empty and has moved since you last looked. Expensive to answer
+  well, cheap to leave, because nothing is stalled. It never interrupts.
+  `r` cycles it, pulling the thread's agent and opening its diff beside
+  it.
+- `eg attention` and the header count both, separately.
+
+### Threads carry the work's state
+
+- States: `planned`, `running`, `blocked`, `review`, `shipped`, `closed`.
+  Running, blocked, and closed are what exist today under other names.
+- A **planned** thread is a name and a prompt and no agent. `eg thread
+  new --later` records it; `enter` starts it. You write five in the
+  morning and start them at the pace you can review.
+- **Review** is derived, not set: a Stop since the last review mark,
+  and a non-empty diff. `eg` stores the tree hash you last reviewed per
+  thread, so the next pass shows only what moved.
+- **Shipped** is the branch merged, or its pull request merged. Close
+  keeps the branch and transcript and removes the worktrees, as now.
+- The sidebar is threads first. Agents, shells, services, and the diff
+  nest under the thread they belong to.
+
+### Diffs are a view
+
+- A thread's diff is its branch against main across every component,
+  plus the dirty tree. `d` puts it in a desk pane through `[defaults]
+  pager` (default `git diff | less`, delta when installed). Nothing is
+  rendered by `eg`.
+- From the diff, three outcomes. **Comment** sends file, line, and your
+  text to the thread's agent through the prompt line. **Ship** pushes and
+  opens the pull request, or merges locally on a box with no remote.
+  **Hold** leaves it in review with your note.
+
+### Shell is a peer of the agent
+
+- `s` on a thread opens or focuses its shell on the desk, in its
+  worktree, with the thread's ports and database URLs in the environment
+  once services land. The `<name>-sh` window exists already; this is a
+  key and a pull.
+- It is where you run the tests yourself before you ship.
+
+### Process management
+
+- The supervisor knows everything and owns nothing. Agents, shells, and
+  services live in tmux; closing the TUI or losing ssh changes nothing.
+- Under each thread: its agent, its shell, its services, with tmux
+  lifecycle and reported activity kept apart as the model does today.
+- **Stuck** is `working` with no hook event for `[supervisor]
+  stuck_after` (default 20 minutes). An API error ends a turn with no
+  Stop hook; `AGENTS.md` describes it, and the supervisor should catch
+  it and raise attention as `failed`.
+
+### What it is not
+
+Not a multiplexer: no terminal emulation in Go, no pane mirror, no
+screen stream. Not a runtime: it runs no model loop. No per-tool
+adapters. The decisions in [landscape.md](landscape.md) stand.
+
+## Slices
+
+### A. The desk
+
+Branch `desk`. The window, pull, release, discovery by pane and
+`@eg_home`, the hold window, borders with state, `n` and `enter` and
+`p` and `P` and `f` as above, `prefix g` on the desk, release on quit
+and on an orphaned desk, kill and rename and move on a desk agent,
+`eg desk pull|release|clear`. Tests on the private tmux server: pull
+and release keep the agent's record and its workspace running; a
+pulled agent reports state through its pane; kill on the desk leaves
+`eg`'s pane; an orphaned desk is released by the sweep.
+
+Files: `internal/tmux/tmux.go` (pane listing fields, `JoinPane`,
+`BreakPane`, pane options, `SelectPane`, `Zoom`), `internal/model`
+(`Agent.Desk`), `internal/proto` (`ClientInfo.Pane`, `desk.*`),
+`internal/supervisor/desk.go` (new), `discover.go`, `ops.go`,
+`threads.go`, `handoff.go` (focus and back on a desk), `sweep.go`,
+`internal/config` (`desk_width`, the three actions), `internal/tui`
+(actions, keys, a desk mark on the row), `cmd/eg/main.go`, `docs/eg.md`,
+`AGENTS.md`.
+
+### B. Review queue and the diff pane
+
+The review mark per thread, the derived `review` state, `r`, the diff
+pane through the pager, comment and hold from the prompt. Ship is its
+own slice once services and pull requests settle.
+
+### C. Planned threads
+
+`eg thread new --later`, the stored prompt, `planned` rows, `enter` to
+start.
+
+### D. The shell key
+
+`s` on a thread pulls or opens `<name>-sh` beside the agent.
+
+### E. Process rows and stuck detection
+
+Services under their thread as services land; `stuck_after`.
+
+### F. Windows over buffers
+
+eg's own splits: a second conversation beside the first, the diff under
+it, the overview folded to a column, all inside eg's pane and all with
+the one grammar (`j`/`k`, Tab, Enter, `:`, a prefix that shows what
+comes next). The prompt stays as the minibuffer. This is the editor's
+half of the frame; the desk's real panes sit beside it.
+
+## Merge order
+
+A first; everything else becomes a pane on it. Then B, since review is
+the bottleneck. C, D, E, and F in any order. Docs with each slice for what
+it changes, and a final pass on `docs/eg.md` and `AGENTS.md`.
+
+## Rules for every slice
+
+The rules in [threads.md](threads.md) hold: titles in the existing
+style, the slice's files only, nothing on screen that a person or agent
+did not cause, `go vet ./... && go test ./...` clean, integration tests
+on the private tmux server and never the user's sessions.
