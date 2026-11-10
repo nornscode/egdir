@@ -52,6 +52,18 @@ func (s *Service) Focus(ctx context.Context, p proto.FocusParams) (proto.FocusRe
 
 	res := proto.FocusResult{Target: ws.Session + ":" + agent.Name}
 
+	if agent.Desk != "" && p.Client.TTY != "" {
+		// On the desk, attach is the pane filling the window; prefix+g unzooms.
+		if err := s.local.SelectPane(ctx, agent.PaneID); err != nil {
+			return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+		}
+		if err := s.local.Zoom(ctx, agent.PaneID); err != nil {
+			return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+		}
+		res.Switched = true
+		return res, nil
+	}
+
 	if p.Client.TTY == "" {
 		// Ordinary terminal: the client execs tmux itself.
 		if ws.Kind == "managed" {
@@ -139,6 +151,14 @@ func (s *Service) Back(ctx context.Context, tty string) (proto.BackResult, *prot
 	current := s.clientSession(ctx, tty)
 	if current == "" {
 		return proto.BackResult{}, &proto.Error{Code: proto.ErrNotFound, Message: "no tmux client on " + tty}
+	}
+	if window, egPane := s.onDesk(ctx, tty); window != "" {
+		// On the desk, back is eg's pane: unzoomed, and with the keys.
+		_ = s.local.Unzoom(ctx, window)
+		if err := s.local.SelectPane(ctx, egPane); err != nil {
+			return proto.BackResult{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+		}
+		return proto.BackResult{Action: "desk"}, nil
 	}
 	rec, found, _ := s.store.Client(ctx, tty)
 	if found && (current == rec.ViewerSession || current == rec.WrapperSession) {
@@ -249,6 +269,9 @@ func (s *Service) Leave(ctx context.Context, tty string) *proto.Error {
 	rec, found, _ := s.store.Client(ctx, tty)
 	if !found {
 		return nil
+	}
+	if rec.OverviewWindow != "" {
+		_ = s.clearDesk(ctx, rec.OverviewWindow)
 	}
 	current := s.clientSession(ctx, tty)
 	if current != "" && (current == rec.ViewerSession || current == rec.WrapperSession) && rec.OriginSession != "" {

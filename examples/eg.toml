@@ -22,6 +22,7 @@ idle_exit = "15m"    # an on-demand daemon (not the box's service) exits after t
 main_session = "main"
 socket_name  = ""    # tmux -L NAME; empty for the default server
 return_key   = "g"   # documents the prefix binding in tmux.conf that runs `eg back`
+desk_width   = 48    # columns eg keeps when the first agent is pulled onto the desk beside it (docs/desk.md)
 
 [defaults]
 profile = "claude"

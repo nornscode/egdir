@@ -19,9 +19,10 @@ on purpose. The difference is only that some of us would rather stay in
 the terminal than open an app.
 
 This page says what "best" means. The plans are [threads.md](threads.md)
-(phase 1, done) and [hosts-and-workspaces.md](hosts-and-workspaces.md)
-(phase 2, the next work). The managed-workspace runtime is in
-[workspaces.md](workspaces.md) and [remote-prototype.md](remote-prototype.md).
+(phase 1, done), [hosts-and-workspaces.md](hosts-and-workspaces.md)
+(phase 2, done), and [services.md](services.md) (phase 3, in progress).
+The managed-workspace runtime is in [workspaces.md](workspaces.md) and
+[remote-prototype.md](remote-prototype.md).
 
 ## The three references
 
@@ -97,6 +98,34 @@ What follows from this:
 The minimal TUI is not sparse for its own sake. It is the smallest screen
 that is honest about what is running, and it gets larger only as the
 work does.
+
+## eg is an editor for agents
+
+Emacs edits text in buffers. eg edits work in buffers: a thread's
+conversation, a window's screen, the overview of a host. The screen is
+windows over those buffers, split and swapped like any editor. The
+prompt at the bottom is the minibuffer, and it is the only thing that is
+always there.
+
+One grammar everywhere. `j`/`k` move, Tab folds, Enter opens, `:` runs
+any command by name, a prefix pauses and shows what comes next. The same
+keys mean the same thing in every buffer, so learning one buffer is
+learning eg.
+
+Nothing is drawn that use did not cause. eg opens as an empty buffer and
+a prompt. Type a folder and a workspace appears. Type a sentence and a
+thread starts. Split the window and a second conversation sits beside
+the first. Close them and the screen is a prompt again. Chrome scales
+with what you opened, never with what eg can do.
+
+The real thing is one key away. Buffers show state. The agent, the
+shell, the scrollback live in tmux, and `f` hands you the pane itself.
+eg never redraws what tmux already has.
+
+In one line: Emacs, where the buffers are agents and the text is the
+work. The desk ([desk.md](desk.md)) is where the two meet: eg's window
+is a tmux window, and the real panes it pulls in sit beside eg's buffers
+in the same frame.
 
 ## Pillars
 
@@ -332,3 +361,11 @@ screen are the second; owned services and cloned databases the third.
 5. The palette covers session `main` as well as workspaces, on the box.
 6. Component secrets, so Fulla runs beside Norns in one workspace.
 7. Stable HTTPS ingress, OAuth callbacks, and webhooks (see workspaces.md).
+8. Moving a thread between hosts, and an agent that decides when. A
+   thread is its branch, its conversation, its memory, and its owned
+   services; `eg thread move THREAD HOST` carries the first three to
+   another host at a turn boundary and starts the services again there.
+   Mobile is a client, not a host: reaching a thread from a phone means
+   it runs on a host that stays awake. The mover is a supervisor method;
+   the manager that calls it when a laptop sleeps or a person moves is
+   an agent with the `eg` CLI, likely Fulla. Phase 4, after services.
