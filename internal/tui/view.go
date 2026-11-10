@@ -317,7 +317,11 @@ func (m *Model) renderThread(r row, w int, selected bool) string {
 	whatW := max(0, w-5-nameW-1-ageW-1)
 	whatCol := fmt.Sprintf("%-*s", whatW, ansi.Truncate(what, whatW, "…"))
 	ageCol := fmt.Sprintf("%*s", ageW, age)
-	plain := " " + mark + " " + glyph + " " + name + " " + whatCol + " " + ageCol
+	lead := " "
+	if r.header == "folded" {
+		lead = m.deskLead(m.threadAgent(r.env, th)) // its agent's row is hidden; the bar is here
+	}
+	plain := lead + mark + " " + glyph + " " + name + " " + whatCol + " " + ageCol
 	if selected {
 		return cursorSt.Render(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
 	}
@@ -327,7 +331,7 @@ func (m *Model) renderThread(r row, w int, selected bool) string {
 	if mark == "!" {
 		mark = attnSt.Render(mark)
 	}
-	return " " + mark + " " + st.Render(glyph) + " " + bold.Render(name) + " " + st.Render(whatCol) + " " + dim.Render(ageCol)
+	return dim.Render(lead) + mark + " " + st.Render(glyph) + " " + bold.Render(name) + " " + st.Render(whatCol) + " " + dim.Render(ageCol)
 }
 
 // isShellName says whether a window name is just a shell program's name, which
@@ -382,10 +386,7 @@ func (m *Model) renderAgent(a *proto.AgentView, w int, selected bool, indent boo
 	name += strings.Repeat(" ", nameW-ansi.StringWidth(name))
 	stateCol := fmt.Sprintf("%-*s", stateW, ansi.Truncate(state, stateW, ""))
 	ageCol := fmt.Sprintf("%*s", ageW, age)
-	lead := " " // a bar marks a pane that is on the desk, beside eg
-	if m.atDesk(a) {
-		lead = "▌"
-	}
+	lead := m.deskLead(a) // a bar marks a pane on the desk, beside eg
 	if selected {
 		plain := pad + lead + mark + " " + glyph + " " + name + " " + stateCol + " " + ageCol
 		return cursorSt.Render(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
@@ -622,7 +623,7 @@ func (m *Model) helpLines(width int) []string {
 	b.WriteString(" an error stays above the prompt until the next key; :messages lists the last twenty errors and flashes\n")
 	b.WriteString(" esc clears the line, then returns to the list; up and down pick another target without leaving the line, and up past the first row selects nothing\n")
 	b.WriteString("\n" + bold.Render(" the desk") + "\n")
-	b.WriteString(" " + m.keysFor("agent.enter") + " on an agent or shell pulls its real pane beside eg, in place of what was there, and puts the keys in it; " + m.keysFor("desk.pull") + " adds a pane beside the others and " + m.keysFor("desk.release") + " gives one back to its window\n")
+	b.WriteString(" " + m.keysFor("agent.enter") + " puts the keys in the pane beside eg; the pane follows the cursor when it rests on an agent or shell; " + m.keysFor("desk.pull") + " pins a pane so it stays, " + m.keysFor("desk.release") + " gives one back to its window\n")
 	b.WriteString(" a permission ask is answered here with 1 2 3 or y n; any other ask in the agent's pane\n")
 	b.WriteString(" eg log AGENT and eg thread log THREAD print a conversation in a shell\n")
 	b.WriteString("\n" + bold.Render(" inside an agent's pane") + "\n")

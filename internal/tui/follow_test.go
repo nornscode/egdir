@@ -1,0 +1,367 @@
+package tui
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/nornscode/egdir/internal/proto"
+)
+
+var errAttach = errors.New("no attach today")
+
+// deskModel is one local host inside tmux, every agent with a pane, the
+// rest timer at a millisecond so a test's run does not wait on it.
+func deskModel() (*Model, *fake) {
+	m, f := testModel(mixedState())
+	m.envs[0].client = proto.ClientInfo{TTY: "/dev/pts/1", Overview: "@1", Pane: "%1"}
+	for i := range m.envs[0].state.Agents {
+		m.envs[0].state.Agents[i].PaneID = "%" + m.envs[0].state.Agents[i].ID
+	}
+	m.settleDelay = time.Millisecond
+	m.rebuild()
+	return m, f
+}
+
+func onDeskAs(m *Model, id, desk string) {
+	for i := range m.envs[0].state.Agents {
+		if m.envs[0].state.Agents[i].ID == id {
+			m.envs[0].state.Agents[i].Desk = desk
+		}
+	}
+	m.rebuild()
+}
+
+// rowBefore puts the cursor on the row before name, for one j to reach it.
+func rowBefore(t *testing.T, m *Model, name string) {
+	t.Helper()
+	selectAgent(t, m, name)
+	for i := m.cursor - 1; i >= 0; i-- {
+		if m.rows[i].selectable() {
+			m.cursor = i
+			m.afterMove()
+			return
+		}
+	}
+	t.Fatalf("no row above %s", name)
+}
+
+func moveDown(m *Model) tea.Cmd {
+	_, cmd := m.Update(keyMsg("j"))
+	return cmd
+}
+
+// A cursor that rests brings the pane with the keys staying here; it says
+// nothing, marks nothing focused, and acknowledges nothing.
+func TestTheDeskFollowsWhenTheCursorRests(t *testing.T) {
+	m, f := deskModel()
+	rowBefore(t, m, "egdir")
+	cmd := moveDown(m)
+	if len(f.calls) != 0 {
+		t.Fatalf("pulled before the rest: %v", f.methods())
+	}
+	if cmd == nil {
+		t.Fatal("no settle tick")
+	}
+	run(m, cmd)
+	c, ok := f.last("desk.pull")
+	if !ok {
+		t.Fatalf("no pull after the rest: %v", f.methods())
+	}
+	p := c.params.(proto.DeskParams)
+	if p.Agent != "a3" || p.Select || !p.Follow {
+		t.Fatalf("pull: %+v", p)
+	}
+	if m.flash != "" || m.lastFocused != "" {
+		t.Fatalf("a follow showed itself: flash %q, last %q", m.flash, m.lastFocused)
+	}
+}
+
+// Holding j: only the last tick counts, and it pulls the last row.
+func TestNoPullWhileTheCursorKeepsMoving(t *testing.T) {
+	m, f := deskModel()
+	rowBefore(t, m, "fix-login-sh")
+	first := moveDown(m)
+	second := moveDown(m)
+	if len(f.calls) != 0 {
+		t.Fatalf("pulled while moving: %v", f.methods())
+	}
+	run(m, first)
+	if len(f.calls) != 0 {
+		t.Fatalf("a stale tick pulled: %v", f.methods())
+	}
+	run(m, second)
+	c, ok := f.last("desk.pull")
+	if !ok || c.params.(proto.DeskParams).Agent != m.selected().ID {
+		t.Fatalf("the last row was not pulled: %v", f.methods())
+	}
+}
+
+// A thread row follows to its agent; a workspace row has none and leaves
+// the desk as it is.
+func TestFollowOnAThreadAndAWorkspaceRow(t *testing.T) {
+	m, f := deskModel()
+	for i, r := range m.rows {
+		if r.thread != nil {
+			m.cursor = i
+		}
+	}
+	m.afterMove()
+	run(m, m.follow())
+	if c, ok := f.last("desk.pull"); !ok || c.params.(proto.DeskParams).Agent != "a1" {
+		t.Fatalf("thread row: %v", f.methods())
+	}
+	f.calls = nil
+	onDeskAs(m, "a1", "@1")
+	for i, r := range m.rows {
+		if r.wsID != "" {
+			m.cursor = i
+		}
+	}
+	m.afterMove()
+	if cmd := m.follow(); cmd != nil || len(f.calls) != 0 {
+		t.Fatalf("a workspace row touched the desk: %v", f.methods())
+	}
+}
+
+// Nothing moves without someone moving it: the first load selects a row
+// and pulls nothing, and neither does a rebuild under a resting cursor.
+func TestNoFollowWithoutAMove(t *testing.T) {
+	m, f := deskModel()
+	mm, cmd := m.Update(stateMsg{0, m.envs[0].state})
+	run(mm.(*Model), cmd)
+	if len(f.calls) != 0 {
+		t.Fatalf("a state update moved the desk: %v", f.methods())
+	}
+}
+
+// The new pane comes first, then the following one leaves; a pinned one
+// and another desk's stay.
+func TestFollowReplacesOnlyTheUnpinned(t *testing.T) {
+	m, f := deskModel()
+	onDeskAs(m, "a1", "@1") // following
+	onDeskAs(m, "a2", "@1")
+	m.pinned = map[string]bool{"a2": true}
+	onDeskAs(m, "a4", "@9") // someone else's desk
+	rowBefore(t, m, "egdir")
+	run(m, moveDown(m))
+	if got := strings.Join(f.methods(), " "); got != "desk.pull desk.release" {
+		t.Fatalf("calls: %s", got)
+	}
+	c, _ := f.last("desk.release")
+	if p := c.params.(proto.DeskParams); p.Agent != "a1" || !p.Follow {
+		t.Fatalf("release: %+v", p)
+	}
+}
+
+// With the pane already there, Enter only moves the keys: nothing leaves.
+func TestEnterOnlyMovesTheKeys(t *testing.T) {
+	m, f := deskModel()
+	onDeskAs(m, "a1", "@1")
+	m.pinned = map[string]bool{"a1": true}
+	onDeskAs(m, "a2", "@1") // following, and not Enter's to move
+	onDeskAs(m, "a3", "@1")
+	selectAgent(t, m, "egdir")
+	press(m, "enter")
+	if got := strings.Join(f.methods(), " "); got != "desk.pull" {
+		t.Fatalf("calls: %s", got)
+	}
+	c, _ := f.last("desk.pull")
+	if p := c.params.(proto.DeskParams); !p.Select || p.Follow {
+		t.Fatalf("enter: %+v", p)
+	}
+}
+
+// Enter before the rest ended pulls now, in place of the following pane,
+// and the tick that was running comes to nothing.
+func TestEnterBeforeTheRestPullsAndCancelsTheTick(t *testing.T) {
+	m, f := deskModel()
+	onDeskAs(m, "a1", "@1")
+	rowBefore(t, m, "egdir")
+	tick := moveDown(m)
+	press(m, "enter")
+	if got := strings.Join(f.methods(), " "); got != "desk.pull desk.release" {
+		t.Fatalf("calls: %s", got)
+	}
+	f.calls = nil
+	run(m, tick)
+	if len(f.calls) != 0 {
+		t.Fatalf("the tick ran after Enter: %v", f.methods())
+	}
+}
+
+// p pins: a pinned pane stays through selection changes and Enter, and
+// only P or desk.clear lets it go. The bar tells them apart.
+func TestPinSurvivesSelectionAndEnter(t *testing.T) {
+	m, f := deskModel()
+	selectAgent(t, m, "fix-login")
+	press(m, "p")
+	if c, ok := f.last("desk.pull"); !ok || c.params.(proto.DeskParams).Follow {
+		t.Fatalf("p: %v", f.methods())
+	}
+	onDeskAs(m, "a1", "@1")
+	onDeskAs(m, "a2", "@1")
+	f.calls = nil
+	bar := func(name string) string {
+		selectAgent(t, m, name)
+		return strings.TrimLeft(ansi.Strip(m.renderAgent(m.selected(), 40, false, false)), " ")[:3]
+	}
+	if got := bar("fix-login"); got != "▌" {
+		t.Fatalf("pinned bar: %q", got)
+	}
+	if got := bar("fix-login-sh"); got != "▏" {
+		t.Fatalf("following bar: %q", got)
+	}
+	selectAgent(t, m, "egdir")
+	press(m, "enter")
+	for _, c := range f.calls {
+		if c.method == "desk.release" && c.params.(proto.DeskParams).Agent == "a1" {
+			t.Fatalf("Enter released the pin: %v", f.methods())
+		}
+	}
+	selectAgent(t, m, "fix-login")
+	f.calls = nil
+	press(m, "P")
+	if c, ok := f.last("desk.release"); !ok || c.params.(proto.DeskParams).Agent != "a1" {
+		t.Fatalf("P: %v", f.methods())
+	}
+	if _, pinned := m.pinned["a1"]; pinned {
+		t.Fatal("P kept the pin")
+	}
+}
+
+// desk.clear lets the pins go too.
+func TestDeskClearForgetsPins(t *testing.T) {
+	m, _ := deskModel()
+	onDeskAs(m, "a1", "@1")
+	m.pinned = map[string]bool{"a1": true}
+	m.clearDeskCmds("")
+	if len(m.pinned) != 0 {
+		t.Fatalf("pins after clear: %v", m.pinned)
+	}
+}
+
+// A pin goes when its pane left the desk by another road.
+func TestPinIsForgottenWithItsPane(t *testing.T) {
+	m, _ := deskModel()
+	m.pinned = map[string]bool{"a1": false}
+	m.rebuild()
+	if _, ok := m.pinned["a1"]; !ok {
+		t.Fatal("a pin on its way was dropped before its pane arrived")
+	}
+	onDeskAs(m, "a1", "@1")
+	if !m.pinned["a1"] {
+		t.Fatal("the pin did not see its pane")
+	}
+	onDeskAs(m, "a1", "")
+	if _, ok := m.pinned["a1"]; ok {
+		t.Fatal("the pin outlived its pane")
+	}
+}
+
+// followBox rests on the box's egdir and returns the pull, not yet run.
+func followBox(t *testing.T, m *Model) tea.Cmd {
+	t.Helper()
+	m.settleDelay = time.Millisecond
+	selectAgent(t, m, "egdir")
+	cmd := m.follow()
+	if cmd == nil {
+		t.Fatal("no pull for a box agent")
+	}
+	if _, coming := m.coming["a3"]; !coming {
+		t.Fatal("the row does not say it is coming")
+	}
+	if !strings.Contains(ansi.Strip(m.renderAgent(m.selected(), 40, false, false)), "┆") {
+		t.Fatal("no coming mark on the row")
+	}
+	return cmd
+}
+
+// A cursor that moved on before the box answered: no pane, the viewer goes.
+func TestABoxPullIsCancelledWhenTheCursorMoves(t *testing.T) {
+	m, f := boxDeskModel()
+	pull := followBox(t, m)
+	moveDown(m)
+	if _, coming := m.coming["a3"]; coming {
+		t.Fatal("still marked coming after the cursor moved on")
+	}
+	run(m, pull)
+	if _, ok := f.last("desk.pull"); ok {
+		t.Fatalf("a cancelled pull opened a pane: %v", f.methods())
+	}
+	if c, ok := f.last("focus.release"); !ok || c.params.(proto.ReleaseParams).Session != "eg-v1" {
+		t.Fatalf("the viewer was not released: %v", f.methods())
+	}
+	if p, _ := f.last("agent.focus"); !p.params.(proto.FocusParams).Follow {
+		t.Fatal("a following pull acknowledged the box's agent")
+	}
+}
+
+// A pane that arrives after the cursor moved on closes as it opens.
+func TestALateBoxPaneIsReleased(t *testing.T) {
+	m, f := boxDeskModel()
+	pull := followBox(t, m)
+	arrived := pull() // the box answered, the pane is open
+	if _, ok := f.last("desk.pull"); !ok {
+		t.Fatalf("no pane: %v", f.methods())
+	}
+	moveDown(m)
+	f.replies["desk.release"] = func(_, out any) error {
+		*out.(*proto.DeskResult) = proto.DeskResult{Session: "eg-v1"}
+		return nil
+	}
+	_, cmd := m.Update(arrived)
+	run(m, cmd)
+	c, ok := f.last("desk.release")
+	if !ok || c.params.(proto.DeskParams).Remote == nil || c.params.(proto.DeskParams).Remote.Agent != "a3" {
+		t.Fatalf("the late pane stayed: %v", f.methods())
+	}
+	if c, ok := f.last("focus.release"); !ok || c.params.(proto.ReleaseParams).Session != "eg-v1" {
+		t.Fatalf("the viewer stayed: %v", f.methods())
+	}
+	if len(m.remoteDesk) != 0 {
+		t.Fatalf("still recorded: %v", m.remoteDesk)
+	}
+}
+
+// A box pane that arrives with the cursor still on it replaces the local
+// pane that was following, and only then.
+func TestABoxPaneReplacesTheFollowingPaneWhenItIsUp(t *testing.T) {
+	m, f := boxDeskModel()
+	m.envs[0].state.Agents = []proto.AgentView{m.envs[1].state.Agents[0]}
+	m.envs[0].state.Agents[0].ID, m.envs[0].state.Agents[0].Desk = "here", "@1"
+	m.rebuild()
+	pull := followBox(t, m)
+	arrived := pull()
+	if _, ok := f.last("desk.release"); ok {
+		t.Fatalf("the desk emptied before the pane was up: %v", f.methods())
+	}
+	_, cmd := m.Update(arrived)
+	run(m, cmd)
+	c, ok := f.last("desk.release")
+	if !ok || c.params.(proto.DeskParams).Agent != "here" {
+		t.Fatalf("the following pane stayed: %v", f.methods())
+	}
+	if _, coming := m.coming["a3"]; coming {
+		t.Fatal("still coming after it arrived")
+	}
+}
+
+// A box pull that fails says so while the cursor is on it, and clears.
+func TestABoxPullThatFailsEndsTheComingMark(t *testing.T) {
+	m, f := boxDeskModel()
+	f.replies["agent.focus"] = func(_, _ any) error { return errAttach }
+	pull := followBox(t, m)
+	_, cmd := m.Update(pull())
+	run(m, cmd)
+	if _, coming := m.coming["a3"]; coming {
+		t.Fatal("still coming after it failed")
+	}
+	if !strings.Contains(m.errText, "no attach") {
+		t.Fatalf("no error shown: %q", m.errText)
+	}
+}

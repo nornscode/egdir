@@ -176,6 +176,12 @@ type Model struct {
 	dial func(e *env) caller // how a method reaches a host's supervisor; tests swap it
 
 	remoteDesk map[string]proto.DeskRemote // "host/agent" -> a box agent's attach on this desk
+	pinned     map[string]bool             // agent id -> p keeps its pane on the desk; true once seen there
+	coming     map[string]*comingPull      // agent id -> a box's attach on its way to the desk
+
+	settleDelay time.Duration // how long the cursor rests before the desk follows
+	settleSeq   int           // the rest timer that still counts
+	noSettle    bool          // this input already decided the desk
 
 	tunnels map[string]*tunnelState                                 // "host/ws/port" -> the ssh -L t opened, while eg runs
 	forward func(box *remote.Target, port int) (*liveTunnel, error) // how t opens one; tests swap it
@@ -246,6 +252,8 @@ type (
 	remotePulled struct {
 		r     proto.DeskRemote
 		flash string
+		pull  *comingPull
+		how   pullHow
 	}
 	deskListMsg proto.DeskListResult
 )
@@ -302,7 +310,7 @@ func newModel(cfg config.Config) *Model {
 	input.Prompt = "> "
 	input.SetStyles(textinput.DefaultDarkStyles())
 	input.SetVirtualCursor(false)
-	m := &Model{cfg: cfg, keys: bindings(cfg.Keys), line: line, input: input, focus: focusPrompt, dial: dialEnv, forward: forwardSSH}
+	m := &Model{cfg: cfg, keys: bindings(cfg.Keys), line: line, input: input, focus: focusPrompt, dial: dialEnv, forward: forwardSSH, settleDelay: settleDelay}
 	m.line.Focus()
 	return m
 }
@@ -641,6 +649,7 @@ func (m *Model) focusAgent() tea.Cmd {
 	if a == nil || e == nil {
 		return nil
 	}
+	m.holdSettle() // the pane must not move out from under the attach
 	m.lastFocused = a.ID
 	c := m.dial(e)
 	if c == nil {
@@ -1099,15 +1108,13 @@ func (m *Model) enter() tea.Cmd {
 		}
 		return nil
 	}
-	// The desk is the only way to look at an agent: its real pane comes
-	// beside eg with the keys, in place of whatever was there; p is the
-	// key that adds a pane beside the others. Where it cannot come (outside
-	// tmux, inside this machine's container), attach is the handoff.
+	// The desk is the only way to look at an agent. The pane is normally
+	// there already, having followed the cursor, and the keys just move to
+	// it. Where it cannot come (outside tmux, inside this machine's
+	// container), attach is the handoff.
 	if ok, _ := m.deskable(a); ok {
-		if m.onDesk() && !m.atDesk(a) {
-			return tea.Sequence(append(m.clearDeskCmds(""), m.pull(a, true))...)
-		}
-		return m.pull(a, true)
+		m.holdSettle()
+		return m.bring(a, pullHow{keys: true, replace: !m.atDesk(a)})
 	}
 	return m.focusAgent()
 }
@@ -1154,18 +1161,10 @@ func (m *Model) deskEnv() *env {
 	return nil
 }
 
-// pull brings the agent's pane onto the desk; with keys, the keys go with it.
+// pull brings the agent's pane onto the desk beside what is there; with
+// keys, the keys go with it.
 func (m *Model) pull(a *proto.AgentView, keys bool) tea.Cmd {
-	e := m.env()
-	m.lastFocused = a.ID
-	flash := a.Name + " is on the desk"
-	if keys {
-		flash = "keys in " + a.Name + "; prefix+" + m.cfg.Tmux.ReturnKey + " comes back"
-	}
-	if e.Box != nil {
-		return m.pullRemote(e, a, keys, flash)
-	}
-	return m.call(e, "desk.pull", proto.DeskParams{AgentRef: proto.AgentRef{Agent: a.ID}, Client: e.client, Select: keys}, nil, flash)
+	return m.bring(a, pullHow{keys: keys})
 }
 
 // remoteKey names a box agent on the desk.
@@ -1174,7 +1173,7 @@ func remoteKey(host, agent string) string { return host + "/" + agent }
 // pullRemote puts a box's agent on the desk: the box hands out a viewer
 // session as it does for f, and this machine's supervisor opens a desk pane
 // running the ssh attach to it.
-func (m *Model) pullRemote(e *env, a *proto.AgentView, keys bool, flash string) tea.Cmd {
+func (m *Model) pullRemote(e *env, a *proto.AgentView, how pullHow, flash string) tea.Cmd {
 	d := m.deskEnv()
 	boxc, local := m.dial(e), m.dial(d)
 	if boxc == nil || local == nil {
@@ -1182,7 +1181,10 @@ func (m *Model) pullRemote(e *env, a *proto.AgentView, keys bool, flash string) 
 	}
 	if have, ok := m.remoteDesk[remoteKey(e.Name, a.ID)]; ok {
 		// Already on the desk: at most the keys move to it.
-		if !keys {
+		if !how.keys {
+			if how.replace {
+				return m.dropFollowing(a.ID)
+			}
 			return nil
 		}
 		ci := d.client
@@ -1195,50 +1197,87 @@ func (m *Model) pullRemote(e *env, a *proto.AgentView, keys bool, flash string) 
 			return flashMsg(flash)
 		}
 	}
+	if t := m.coming[a.ID]; t != nil {
+		t.keys = t.keys || how.keys // it is on its way; the keys meet it there
+		return nil
+	}
+	t := &comingPull{}
+	if m.coming == nil {
+		m.coming = map[string]*comingPull{}
+	}
+	m.coming[a.ID] = t
 	box, id, name, ci := e.Box, a.ID, a.Name, d.client
 	return func() tea.Msg {
+		failed := func(err error) tea.Msg { return pullFailed{agent: id, pull: t, follow: how.follow, err: err} }
 		var res proto.FocusResult
-		if err := boxc("agent.focus", proto.FocusParams{AgentRef: proto.AgentRef{Agent: id}}, &res); err != nil {
-			return errMsg{err}
+		if err := boxc("agent.focus", proto.FocusParams{AgentRef: proto.AgentRef{Agent: id}, Follow: how.follow}, &res); err != nil {
+			return failed(err)
 		}
 		if len(res.Argv) == 0 || res.Session == "" {
-			return errMsg{fmt.Errorf("%s handed out no attach for %s", e.Name, name)}
+			return failed(fmt.Errorf("%s handed out no attach for %s", e.Name, name))
+		}
+		if t.cancelled.Load() { // the cursor moved on while the box answered
+			_ = boxc("focus.release", proto.ReleaseParams{Session: res.Session}, nil)
+			return failed(nil)
 		}
 		r := proto.DeskRemote{Host: e.Name, Agent: id, Name: name, Session: res.Session, Argv: box.Wrap(res.Argv)}
 		var dr proto.DeskResult
 		sent := r
-		if err := local("desk.pull", proto.DeskParams{Client: ci, Select: keys, Remote: &sent}, &dr); err != nil {
+		if err := local("desk.pull", proto.DeskParams{Client: ci, Select: how.keys, Remote: &sent}, &dr); err != nil {
 			_ = boxc("focus.release", proto.ReleaseParams{Session: res.Session}, nil)
-			return errMsg{err}
+			return failed(err)
 		}
 		if dr.Session != "" { // it was already on the desk; the new viewer is spare
 			_ = boxc("focus.release", proto.ReleaseParams{Session: dr.Session}, nil)
 			r.Session = ""
 		}
 		r.Argv = nil
-		return remotePulled{r: r, flash: flash}
+		return remotePulled{r: r, flash: flash, pull: t, how: how}
 	}
 }
 
 // releaseRemote closes a box agent's desk pane and drops its viewer on the box.
 func (m *Model) releaseRemote(e *env, a *proto.AgentView) tea.Cmd {
+	return m.releaseBox(e.Name, a.ID, a.Name+" is off the desk", false)
+}
+
+// releaseBox closes the pane of a box's agent by its host and id; a
+// following one goes quietly and spreads what stays. okf is the flash.
+func (m *Model) releaseBox(host, id, okf string, follow bool) tea.Cmd {
 	d := m.deskEnv()
+	if d == nil {
+		return nil
+	}
+	var e *env
+	for _, x := range m.envs {
+		if x.Name == host {
+			e = x
+		}
+	}
 	boxc, local := m.dial(e), m.dial(d)
 	if local == nil {
+		if follow {
+			return nil
+		}
 		return func() tea.Msg { return errMsg{fmt.Errorf("this machine's supervisor is unreachable")} }
 	}
-	key := remoteKey(e.Name, a.ID)
-	delete(m.remoteDesk, key)
-	ci, host, id, name := d.client, e.Name, a.ID, a.Name
+	delete(m.remoteDesk, remoteKey(host, id))
+	ci := d.client
 	return func() tea.Msg {
 		var dr proto.DeskResult
-		if err := local("desk.release", proto.DeskParams{Client: ci, Remote: &proto.DeskRemote{Host: host, Agent: id}}, &dr); err != nil {
+		if err := local("desk.release", proto.DeskParams{Client: ci, Remote: &proto.DeskRemote{Host: host, Agent: id}, Follow: follow}, &dr); err != nil {
+			if follow {
+				return nil
+			}
 			return errMsg{err}
 		}
 		if boxc != nil && dr.Session != "" {
 			_ = boxc("focus.release", proto.ReleaseParams{Session: dr.Session}, nil)
 		}
-		return flashMsg(name + " is off the desk")
+		if okf == "" {
+			return nil
+		}
+		return flashMsg(okf)
 	}
 }
 
@@ -1699,7 +1738,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.setFlash(e.Name + ": " + word)
 		return m, tea.Batch(m.reloadEnv(e, false), m.listenEnv(e))
 	case tea.MouseClickMsg:
-		return m.click(msg.Mouse())
+		return m.settling(func() (tea.Model, tea.Cmd) { return m.click(msg.Mouse()) })
 	case tea.PasteMsg:
 		if m.popupDir != "" {
 			appendAhead(m.popupDir, strings.ReplaceAll(msg.Content, "\n", " "))
@@ -1732,18 +1771,23 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.reapTunnels()
 		return m, tea.Batch(tick(), m.syncRemoteDesk())
 	case remotePulled:
-		if m.remoteDesk == nil {
-			m.remoteDesk = map[string]proto.DeskRemote{}
+		return m, m.remoteArrived(msg)
+	case deskPulled:
+		if msg.flash != "" {
+			m.setFlash(msg.flash)
 		}
-		key := remoteKey(msg.r.Host, msg.r.Agent)
-		if have, ok := m.remoteDesk[key]; ok && msg.r.Session == "" {
-			msg.r.Session = have.Session
+		if msg.replace {
+			return m, m.dropFollowing(msg.agent)
 		}
-		if msg.r.Session != "" {
-			m.remoteDesk[key] = msg.r
-		}
-		m.setFlash(msg.flash)
 		return m, nil
+	case pullFailed:
+		m.pullEnded(msg)
+		return m, nil
+	case settleMsg:
+		if int(msg) != m.settleSeq {
+			return m, nil
+		}
+		return m, m.follow()
 	case deskListMsg:
 		return m, m.adoptRemoteDesk(msg.Remote)
 	case execMsg:
@@ -1783,7 +1827,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			appendAhead(m.popupDir, msg.Text)
 			return m, nil
 		}
-		return m.key(msg)
+		return m.settling(func() (tea.Model, tea.Cmd) { return m.key(msg) })
 	}
 	return m, nil
 }
@@ -1809,6 +1853,7 @@ func (m *Model) adoptRemoteDesk(on []proto.DeskRemote) tea.Cmd {
 			}
 		}
 	}
+	m.prunePins()
 	return tea.Batch(cmds...)
 }
 
@@ -2479,6 +2524,7 @@ func (m *Model) adopt() {
 	if len(m.rows) == 0 && m.focus != focusPrompt {
 		m.setFocus(focusPrompt)
 	}
+	m.prunePins()
 }
 
 // rowKey identifies a row across rebuilds.
@@ -2898,10 +2944,11 @@ func (m *Model) review() tea.Cmd {
 		m.setFlash(th.Name + " is in review; " + why)
 		return nil
 	}
+	m.holdSettle()
 	var steps []tea.Cmd
-	if a := m.threadAgent(m.env(), th); a != nil && a.Desk == "" {
+	if a := m.threadAgent(m.env(), th); a != nil {
 		if ok, _ := m.deskable(a); ok {
-			steps = append(steps, m.pull(a, false))
+			steps = append(steps, m.bring(a, pullHow{replace: true}))
 		}
 	}
 	return tea.Sequence(append(steps, m.openDiff(th))...)
