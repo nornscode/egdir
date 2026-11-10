@@ -17,9 +17,6 @@ import (
 	"github.com/nornscode/egdir/internal/proto"
 )
 
-// shellWindow is the name of a thread's shell window.
-func shellWindow(thread string) string { return thread + "-sh" }
-
 // ThreadShell opens the thread's shell if it has none running, and returns
 // its window either way.
 func (s *Service) ThreadShell(ctx context.Context, p proto.ThreadShellParams) (proto.AgentView, *proto.Error) {
@@ -47,7 +44,7 @@ func (s *Service) ThreadShell(ctx context.Context, p proto.ThreadShellParams) (p
 		return proto.AgentView{}, &proto.Error{Code: proto.ErrNotFound, Message: "workspace of thread " + t.Name + " is gone"}
 	}
 	ws := *w
-	name := shellWindow(th.Name)
+	name := threadShellName(th.Name)
 	for _, a := range s.agents {
 		if a.WorkspaceID == ws.ID && a.Name == name && (a.Lifecycle == model.LifecycleLive || a.Lifecycle == model.LifecycleShell) {
 			v := s.view(a)
@@ -57,22 +54,7 @@ func (s *Service) ThreadShell(ctx context.Context, p proto.ThreadShellParams) (p
 	}
 	s.mu.Unlock()
 
-	profile := "shell"
-	if prof, ok := s.cfg.Profiles[profile]; !ok || len(prof.Command) > 0 {
-		profile = ""
-		for _, n := range s.cfg.ProfileNames() {
-			if len(s.cfg.Profiles[n].Command) == 0 {
-				profile = n
-				break
-			}
-		}
-		if profile == "" {
-			return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: "no shell profile: add [profiles.shell] with command = [] to eg.toml"}
-		}
-	}
-	env := s.threadShellEnv(ws, th)
-	env["EGDIR_THREAD"] = th.ID
-	return s.Launch(ctx, proto.LaunchParams{Workspace: ws.ID, Name: name, Profile: profile, Dir: pathpkg.Join(th.Dir, th.Components[0]), Env: env})
+	return s.openThreadShell(ctx, ws.ID, th.Name, th.ID, pathpkg.Join(th.Dir, th.Components[0]))
 }
 
 // threadShellEnv is what the services a thread owns were started with,
