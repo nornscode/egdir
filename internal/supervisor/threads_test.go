@@ -104,6 +104,13 @@ func TestThreadOpensJoinsAndCloses(t *testing.T) {
 	if perr != nil || a.ThreadID != v.ID || a.Dir != wt || a.Lifecycle != model.LifecycleLive {
 		t.Fatalf("agent: %v %+v", perr, a)
 	}
+	// The pane runs tmux's shell for a moment before the profile's command
+	// replaces it; wait for that, then check what a reconcile makes of it.
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if svc.Reconcile(ctx); strings.HasPrefix(func() string { a, _ := svc.Agent("main/fix-login"); return a.Command }(), "python3") {
+			break
+		}
+	}
 	svc.Reconcile(ctx)
 	if a, _ = svc.Agent("main/fix-login"); a.ThreadID != v.ID || a.Dir != wt || a.Lifecycle != model.LifecycleLive || !strings.HasPrefix(a.Command, "python3") {
 		t.Fatalf("agent after reconcile: %+v", a)

@@ -293,6 +293,9 @@ func (m *Model) renderThread(r row, w int, selected bool) string {
 		age = model.FormatAge(time.Since(th.CreatedAt))
 	}
 	name := th.Name
+	if len(th.PRs) > 0 {
+		name += " ↗"
+	}
 	if r.header == "folded" {
 		name, what = "▸ "+name, fmt.Sprintf("%d windows", th.Agents)
 	}
@@ -426,21 +429,45 @@ func (m *Model) renderEnv(e *env, w int, selected bool) string {
 
 // renderItem draws a server or tunnel row.
 func (m *Model) renderItem(it *item, w int, selected bool) string {
-	var plain string
+	// A service or server is "pad ⇄ name  right": the right side (port,
+	// ready mark, and the tunnel's local port) is laid out first, so a narrow
+	// list cuts the name, never the port.
+	pad, name, right := "   ", "", ""
 	switch it.kind {
+	case "service":
+		s := it.own
+		if it.thread != "" {
+			pad = "     "
+		}
+		mark := "○" // ready has not answered
+		if s.Ready {
+			mark = "●"
+		}
+		name, right = s.Component, fmt.Sprintf(":%d %s", s.Port, mark)
 	case "server":
 		svc := it.service
-		label := fmt.Sprintf(":%d", svc.Port)
+		name, right = svc.Proc, fmt.Sprintf(":%d", svc.Port)
+		if name == "" {
+			name = "?"
+		}
 		if svc.HostPort > 0 {
-			label += fmt.Sprintf("→%d", svc.HostPort)
+			right += fmt.Sprintf("→%d", svc.HostPort)
 		}
-		proc := svc.Proc
-		if proc == "" {
-			proc = "?"
+	}
+	if ts := m.rowTunnel(it); ts != nil {
+		if ts.open == nil {
+			right += " ⇢…"
+		} else {
+			right += fmt.Sprintf(" ⇢:%d", ts.open.local)
 		}
-		plain = fmt.Sprintf("   ⇄ %-14s %s", ansi.Truncate(proc, 14, "…"), label)
-	case "tunnel":
+	}
+	var plain string
+	if it.kind == "tunnel" {
 		plain = "   ⇅ " + ansi.Truncate(strings.TrimPrefix(it.tunnel.Command, "ssh "), w-6, "…")
+	} else {
+		nameW := max(4, min(14, w-ansi.StringWidth(pad)-2-1-ansi.StringWidth(right)))
+		name = ansi.Truncate(name, nameW, "…")
+		plain = pad + "⇄ " + name + strings.Repeat(" ", max(0, nameW-ansi.StringWidth(name))) + " " + right
 	}
 	plain = ansi.Truncate(plain, w, "…")
 	if selected {
@@ -775,8 +802,27 @@ func (m *Model) viewItem(it *item, w, h int) string {
 		if len(tn.Ports) > 0 {
 			lines = append(lines, fmt.Sprintf(" ports     %v", tn.Ports))
 		}
+	case "service":
+		s := it.own
+		owner := it.wsName + "'s"
+		if it.thread != "" {
+			owner = "thread " + it.thread + "'s own"
+		}
+		lines = append(lines, bold.Render(fmt.Sprintf(" %s  service on :%d", itemLabel(it), s.Port)), " "+owner+" copy of "+s.Component, " window    "+s.Window)
+		if s.Ready {
+			lines = append(lines, " ready     answers")
+		} else {
+			lines = append(lines, " ready     not answering")
+		}
 	}
-	lines = append(lines, "", dim.Render(" observed, not managed: eg lists what is listening and what forwards; it does not start or stop these yet"))
+	if ts := m.rowTunnel(it); ts != nil && ts.open != nil {
+		lines = append(lines, fmt.Sprintf(" tunnel    localhost:%d here (%s closes it)", ts.open.local, m.cfg.KeyFor("service.tunnel")))
+	} else if ok, _ := canTunnel(m); ok && (it.kind == "service" || it.kind == "server") {
+		lines = append(lines, dim.Render(" "+m.cfg.KeyFor("service.tunnel")+" tunnels it here with ssh -L"))
+	}
+	if it.kind != "service" {
+		lines = append(lines, "", dim.Render(" observed, not managed: eg lists what is listening and what forwards; it does not start or stop these yet"))
+	}
 	return fit(lines, w, h)
 }
 
