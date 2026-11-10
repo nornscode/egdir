@@ -136,6 +136,9 @@ func (m *Model) viewHeader() string {
 	if n > 0 {
 		left += "  " + attnSt.Render(fmt.Sprintf("%d need you", n))
 	}
+	if r := len(m.reviewHits()); r > 0 {
+		left += "  " + bold.Render(fmt.Sprintf("%d to review", r))
+	}
 	if m.attentionOnly {
 		left += dim.Render("  [attention only]")
 	}
@@ -278,6 +281,15 @@ func (m *Model) renderThread(r row, w int, selected bool) string {
 	what := string(th.Activity)
 	if th.Activity == model.ActivityUnknown {
 		what = ""
+	}
+	if th.Review {
+		mark, what = "»", "review"
+		if th.Held {
+			what = "held"
+			if th.Note != "" {
+				what += ": " + th.Note
+			}
+		}
 	}
 	switch {
 	case th.Ask != nil && th.Ask.Kind == "permission":

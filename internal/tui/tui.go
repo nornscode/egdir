@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -57,6 +58,8 @@ const (
 	promptThreadProject // a thread on main needs a project before it can open
 	promptStopWorkspace
 	promptRmWorkspace
+	promptComment // a review comment for the thread's agent
+	promptHold    // a note to hold the thread in review with
 )
 
 // transcriptLimit is how much of a conversation is asked for on select.
@@ -757,12 +760,33 @@ func (m *Model) submitLine() tea.Cmd {
 	}
 	m.line.SetValue("")
 	if rest, ok := strings.CutPrefix(text, ":"); ok {
-		return m.openPalette(strings.TrimSpace(rest))
+		rest = strings.TrimSpace(rest)
+		// Review's two commands take the rest of the line.
+		if verb, arg, _ := strings.Cut(rest, " "); verb == "comment" || verb == "hold" {
+			th := m.reviewThread()
+			if th == nil {
+				return func() tea.Msg { return errMsg{fmt.Errorf(":%s needs a thread selected", verb)} }
+			}
+			if verb == "hold" {
+				return m.hold(m.env(), th, strings.TrimSpace(arg))
+			}
+			if strings.TrimSpace(arg) == "" {
+				return m.openPrompt(promptComment)
+			}
+			return m.comment(m.env(), th, arg)
+		}
+		return m.openPalette(rest)
 	}
 	if isPath(text) || isGitURL(text) {
 		return m.newWorkspaceFrom(text)
 	}
 	e := m.env()
+	// A line to a thread in review is a comment on its diff: it marks the
+	// diff seen, and may start with the file:line it is about.
+	if th := m.reviewThread(); th != nil && th.Review && m.target() != nil {
+		m.lastFocused = m.target().ID
+		return m.comment(e, th, text)
+	}
 	if a := m.target(); a != nil {
 		m.lastFocused = a.ID
 		return m.call(e, "agent.send", proto.SendParams{AgentRef: proto.AgentRef{Agent: a.ID}, Text: text}, nil, "")
@@ -1873,6 +1897,12 @@ func (m *Model) openPrompt(kind promptKind) tea.Cmd {
 		th := m.selectedThread()
 		m.input.Prompt = "close thread " + th.Name + "? its windows close and its worktrees go; the branch stays. "
 		m.input.Placeholder = "y to close, anything else keeps it"
+	case promptComment:
+		m.input.Prompt = "comment on " + m.reviewThread().Name + ": "
+		m.input.Placeholder = "[file:line] what to change    e.g. demo/store.go:42 keep the old name"
+	case promptHold:
+		m.input.Prompt = "hold " + m.reviewThread().Name + " in review: "
+		m.input.Placeholder = "a note for when you come back"
 	case promptThreadProject:
 		m.input.Prompt = "project for this thread: "
 		m.input.Placeholder = "a checkout under " + m.cfg.Paths.Projects + ", e.g. egdir; several: egdir norns"
@@ -1937,6 +1967,16 @@ func (m *Model) submitPrompt(text string) tea.Cmd {
 			return nil
 		}
 		return m.call(e, "workspace.rm", proto.WorkspaceRef{Workspace: ws.ID}, nil, ws.Name+" forgotten")
+	case promptComment:
+		if th := m.reviewThread(); th != nil {
+			return m.comment(e, th, text)
+		}
+		return nil
+	case promptHold:
+		if th := m.reviewThread(); th != nil {
+			return m.hold(e, th, text)
+		}
+		return nil
 	case promptThreadProject:
 		text := m.pendingText
 		m.pendingText = ""
@@ -2454,13 +2494,13 @@ func isAgent(a proto.AgentView) bool {
 
 // attentionHits lists what needs a person, in the order n visits it:
 // threads first, in list order across every host, then windows
-// outside any thread.
+// outside any thread. A thread in review is the other queue's (r).
 func (m *Model) attentionHits() []row {
 	var threads, loose []row
 	for _, e := range m.envs {
 		for _, r := range m.envRowsUnfolded(e) {
 			switch {
-			case r.thread != nil && r.thread.Attention != model.AttentionNone:
+			case r.thread != nil && r.thread.Attention != model.AttentionNone && !r.thread.Review:
 				threads = append(threads, r)
 			case r.agent != nil && !r.indent && r.agent.Attention != model.AttentionNone:
 				loose = append(loose, r)
@@ -2471,6 +2511,136 @@ func (m *Model) attentionHits() []row {
 }
 
 func (m *Model) attentionCount() int { return len(m.attentionHits()) }
+
+// reviewHits lists the threads in review, in list order across every host.
+func (m *Model) reviewHits() []row {
+	var out []row
+	for _, e := range m.envs {
+		for _, r := range m.envRowsUnfolded(e) {
+			if r.thread != nil && r.thread.Review {
+				out = append(out, r)
+			}
+		}
+	}
+	return out
+}
+
+// nextReview moves to the next thread in review after the cursor, wrapping
+// around and unfolding what hides it, and returns it.
+func (m *Model) nextReview() *proto.ThreadView {
+	hits := m.reviewHits()
+	if len(hits) == 0 {
+		return nil
+	}
+	start := 0
+	for i, h := range hits {
+		if rowKey(h) == m.selKey {
+			start = i + 1
+			break
+		}
+	}
+	h := hits[start%len(hits)]
+	h.env.collapsed = false
+	if m.folded != nil {
+		delete(m.folded, h.env.Name+"/"+m.rowWorkspace(h))
+	}
+	m.selKey = rowKey(h)
+	m.rebuild()
+	return h.thread
+}
+
+// reviewThread is the thread a review key acts on: the thread under the
+// cursor, or the thread of the selected window.
+func (m *Model) reviewThread() *proto.ThreadView {
+	if th := m.selectedThread(); th != nil {
+		return th
+	}
+	a, e := m.selected(), m.env()
+	if a == nil || e == nil || a.ThreadID == "" {
+		return nil
+	}
+	for i := range e.state.Threads {
+		if e.state.Threads[i].ID == a.ThreadID {
+			return &e.state.Threads[i]
+		}
+	}
+	return nil
+}
+
+// diffable says whether a thread's diff can open as a desk pane here.
+func (m *Model) diffable(th *proto.ThreadView) (bool, string) {
+	e := m.env()
+	switch {
+	case th == nil:
+		return false, "no thread selected"
+	case e == nil || e.Box != nil:
+		return false, "the desk is this machine's; eg thread diff " + th.Name + " prints it"
+	case e.client.Overview == "":
+		return false, "the diff opens on the desk, eg's own tmux window; run eg inside tmux, or eg thread diff " + th.Name
+	case m.workspaceKind(e, th.WorkspaceID) == "managed":
+		return false, th.Name + " lives inside a container; eg thread diff " + th.Name + " prints it"
+	}
+	return true, ""
+}
+
+// openDiff puts the thread's diff in a pane on the desk.
+func (m *Model) openDiff(th *proto.ThreadView) tea.Cmd {
+	e := m.env()
+	return m.call(e, "desk.diff", proto.DeskDiffParams{ThreadDiffParams: proto.ThreadDiffParams{ThreadRef: proto.ThreadRef{Thread: th.ID}}, Client: e.client}, nil, "the diff of "+th.Name+" is on the desk")
+}
+
+// review is r: the next thread in review, its agent pulled onto the desk and
+// its diff beside it.
+func (m *Model) review() tea.Cmd {
+	th := m.nextReview()
+	if th == nil {
+		return nil
+	}
+	if ok, why := m.diffable(th); !ok {
+		m.flash, m.flashAt = th.Name+" is in review; "+why, time.Now()
+		return nil
+	}
+	var steps []tea.Cmd
+	if a := m.threadAgent(m.env(), th); a != nil && a.Desk == "" {
+		if ok, _ := m.deskable(a); ok {
+			steps = append(steps, m.pull(a, false))
+		}
+	}
+	return tea.Sequence(append(steps, m.openDiff(th))...)
+}
+
+// comment sends a review comment: "file:line text" names where.
+func (m *Model) comment(e *env, th *proto.ThreadView, text string) tea.Cmd {
+	file, line, rest := parseComment(text)
+	p := proto.ThreadCommentParams{ThreadRef: proto.ThreadRef{Thread: th.ID}, File: file, Line: line, Text: rest}
+	return m.call(e, "thread.comment", p, nil, "comment sent to "+th.Name)
+}
+
+// hold keeps a thread in review with a note.
+func (m *Model) hold(e *env, th *proto.ThreadView, note string) tea.Cmd {
+	return m.call(e, "thread.hold", proto.ThreadHoldParams{ThreadRef: proto.ThreadRef{Thread: th.ID}, Note: note}, nil, th.Name+" held in review")
+}
+
+// parseComment splits a leading "file:line" or "file:" off a comment.
+func parseComment(text string) (file string, line int, rest string) {
+	text = strings.TrimSpace(text)
+	first, after, ok := strings.Cut(text, " ")
+	if !ok || strings.TrimSpace(after) == "" || strings.Contains(first, "://") {
+		return "", 0, text
+	}
+	name, num, found := strings.Cut(first, ":")
+	if !found || name == "" || !strings.ContainsAny(name, "./") {
+		return "", 0, text
+	}
+	if num != "" {
+		n, err := strconv.Atoi(num)
+		if err != nil || n <= 0 {
+			return "", 0, text
+		}
+		line = n
+	}
+	return name, line, strings.TrimSpace(after)
+}
 
 // nextAttention moves to the next thread, then window, that needs a person,
 // wrapping around; a folded host or workspace is unfolded to show it.

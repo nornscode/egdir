@@ -447,6 +447,30 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 		return s.ThreadPR(ctx, p)
 	case "thread.list":
 		return s.Threads(ctx)
+	case "thread.diff":
+		p, perr := decode[proto.ThreadDiffParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.ThreadDiff(ctx, p)
+	case "thread.comment":
+		p, perr := decode[proto.ThreadCommentParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.ThreadComment(ctx, p)
+	case "thread.hold":
+		p, perr := decode[proto.ThreadHoldParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.ThreadHold(ctx, p)
+	case "desk.diff":
+		p, perr := decode[proto.DeskDiffParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.DeskDiff(ctx, p)
 	case "transcript.read":
 		p, perr := decode[proto.TranscriptParams](req.Params)
 		if perr != nil {

@@ -831,3 +831,34 @@ func TestWorkspaceRmNamesTheKeptVolume(t *testing.T) {
 		t.Fatalf("rm printed %q", buf.String())
 	}
 }
+
+// A thread in review leaves the blocked queue for the review queue.
+func TestAttentionKeepsReviewApart(t *testing.T) {
+	pinNow(t)
+	st := fakeState()
+	for i := range st.Threads {
+		if st.Threads[i].Name == "migrate" {
+			st.Threads[i].Review = true
+		}
+	}
+	if got := rowNames(attentionRows(st)); strings.Contains(got, "migrate") {
+		t.Fatalf("a thread in review is still blocked: %q", got)
+	}
+	if got := rowNames(reviewRows(st)); got != "norns-dev/migrate" {
+		t.Fatalf("review queue %q", got)
+	}
+}
+
+func TestCommentParams(t *testing.T) {
+	p, err := commentParams([]string{"fix", "demo/a.go:12", "rename", "it"})
+	if err != nil || p.Thread != "fix" || p.File != "demo/a.go" || p.Line != 12 || p.Text != "rename it" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	p, _ = commentParams([]string{"fix", "looks", "good"})
+	if p.File != "" || p.Text != "looks good" {
+		t.Fatalf("%+v", p)
+	}
+	if _, err := commentParams([]string{"fix"}); err == nil {
+		t.Fatal("a comment needs text")
+	}
+}

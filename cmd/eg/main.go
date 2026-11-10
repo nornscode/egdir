@@ -41,6 +41,10 @@
 //	                        run the thread's own copy of services, on its own port and cloned databases
 //	eg tunnel WORKSPACE/COMPONENT | THREAD
 //	                        carry a service's port on its host to this machine with ssh -L
+//	eg thread diff THREAD [--full]
+//	eg thread comment THREAD [FILE:LINE] TEXT...
+//	eg thread hold THREAD [NOTE...]
+//	eg desk diff THREAD     the thread's diff in a pane on the desk
 package main
 
 import (
@@ -753,14 +757,34 @@ func cmdAttention(ctx context.Context, c *client.Client) error {
 	if err != nil {
 		return err
 	}
-	rows := attentionRows(st)
-	if len(rows) == 0 {
+	rows, review := attentionRows(st), reviewRows(st)
+	if len(rows) == 0 && len(review) == 0 {
 		fmt.Fprintln(stdout, "nobody needs you")
 		return nil
 	}
 	windows, running := printRows(stdout, rows)
+	if len(review) > 0 {
+		if len(rows) > 0 {
+			fmt.Fprintln(stdout)
+		}
+		fmt.Fprintln(stdout, "to review")
+		w, r := printRows(stdout, review)
+		windows, running = windows+w, running+r
+	}
 	footer(stdout, st.Host, windows, running)
 	return nil
+}
+
+// reviewRows is the other queue (docs/desk.md): threads whose agent stopped
+// with a diff that moved since it was last reviewed, or that are held.
+func reviewRows(st proto.State) []lsRow {
+	var rows []lsRow
+	for i := range st.Threads {
+		if t := &st.Threads[i]; t.Open() && t.Review {
+			rows = append(rows, lsRow{thread: t, where: threadWorkspace(*t)})
+		}
+	}
+	return rows
 }
 
 // attentionRows is the queue: threads that need a person first, the one
@@ -789,6 +813,9 @@ func attentionRows(st proto.State) []lsRow {
 			loose = append(loose, a)
 			continue
 		}
+		if t.Review {
+			continue // the review queue's
+		}
 		q := byThread[t.ID]
 		if q == nil {
 			q = &queued{thread: t}
@@ -800,7 +827,7 @@ func attentionRows(st proto.State) []lsRow {
 	// A thread whose rollup needs a person while none of its windows does
 	// should not happen, but the queue is the place to notice it.
 	for _, t := range open {
-		if t.Attention != model.AttentionNone && byThread[t.ID] == nil {
+		if t.Attention != model.AttentionNone && !t.Review && byThread[t.ID] == nil {
 			byThread[t.ID] = &queued{thread: t}
 			threads = append(threads, byThread[t.ID])
 		}
@@ -847,7 +874,7 @@ func clientInfo(cfg config.Config) proto.ClientInfo {
 // clears the desk (docs/desk.md).
 func cmdDesk(ctx context.Context, cfg config.Config, c *client.Client, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: eg desk pull AGENT | release AGENT | clear")
+		return fmt.Errorf("usage: eg desk pull AGENT | release AGENT | clear | diff THREAD")
 	}
 	ci := clientInfo(cfg)
 	switch args[0] {
@@ -863,8 +890,13 @@ func cmdDesk(ctx context.Context, cfg config.Config, c *client.Client, args []st
 		return nil
 	case "clear":
 		return c.Call(ctx, "desk.clear", proto.DeskClearParams{Client: ci}, nil)
+	case "diff":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: eg desk diff THREAD")
+		}
+		return c.Call(ctx, "desk.diff", proto.DeskDiffParams{ThreadDiffParams: proto.ThreadDiffParams{ThreadRef: proto.ThreadRef{Thread: args[1]}}, Client: ci}, nil)
 	}
-	return fmt.Errorf("usage: eg desk pull AGENT | release AGENT | clear")
+	return fmt.Errorf("usage: eg desk pull AGENT | release AGENT | clear | diff THREAD")
 }
 
 func cmdFocus(ctx context.Context, c *client.Client, args []string) error {
@@ -1346,8 +1378,63 @@ func cmdThread(ctx context.Context, c *client.Client, args []string) error {
 		return cmdThreadPR(ctx, c, rest)
 	case "serve":
 		return cmdThreadServe(ctx, c, rest)
+	case "diff":
+		return cmdThreadDiff(ctx, c, rest)
+	case "comment":
+		return cmdThreadComment(ctx, c, rest)
+	case "hold":
+		return cmdThreadHold(ctx, c, rest)
 	}
 	return fmt.Errorf("unknown thread command %q; eg thread", sub)
+}
+
+// cmdThreadDiff prints a thread's diff: since the review mark, or against
+// main with --full or when it has none.
+func cmdThreadDiff(ctx context.Context, c *client.Client, args []string) error {
+	full := slices.Contains(args, "--full")
+	args = slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--full" })
+	if len(args) != 1 {
+		return fmt.Errorf("usage: eg thread diff THREAD [--full]")
+	}
+	var res proto.ThreadDiffResult
+	if err := c.Call(ctx, "thread.diff", proto.ThreadDiffParams{ThreadRef: proto.ThreadRef{Thread: args[0]}, Full: full}, &res); err != nil {
+		return err
+	}
+	fmt.Fprint(stdout, res.Text)
+	return nil
+}
+
+// commentParams parses eg thread comment THREAD [FILE:LINE] TEXT...
+func commentParams(args []string) (proto.ThreadCommentParams, error) {
+	if len(args) < 2 {
+		return proto.ThreadCommentParams{}, fmt.Errorf("usage: eg thread comment THREAD [FILE:LINE] TEXT...")
+	}
+	p := proto.ThreadCommentParams{ThreadRef: proto.ThreadRef{Thread: args[0]}}
+	rest := args[1:]
+	if file, num, ok := strings.Cut(rest[0], ":"); ok && len(rest) > 1 && file != "" {
+		if n, err := strconv.Atoi(num); err == nil && n > 0 {
+			p.File, p.Line, rest = file, n, rest[1:]
+		} else if num == "" {
+			p.File, rest = file, rest[1:]
+		}
+	}
+	p.Text = strings.Join(rest, " ")
+	return p, nil
+}
+
+func cmdThreadComment(ctx context.Context, c *client.Client, args []string) error {
+	p, err := commentParams(args)
+	if err != nil {
+		return err
+	}
+	return c.Call(ctx, "thread.comment", p, nil)
+}
+
+func cmdThreadHold(ctx context.Context, c *client.Client, args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: eg thread hold THREAD [NOTE...]")
+	}
+	return c.Call(ctx, "thread.hold", proto.ThreadHoldParams{ThreadRef: proto.ThreadRef{Thread: args[0]}, Note: strings.Join(args[1:], " ")}, nil)
 }
 
 // multi collects a repeatable flag (-p a -p b, or -p a,b).
@@ -1487,6 +1574,10 @@ func threadState(t proto.ThreadView) string {
 	switch {
 	case !t.Open():
 		return string(model.ActivityDone)
+	case t.Review && t.Held:
+		return "held"
+	case t.Review:
+		return "review"
 	case t.Activity == "":
 		return string(model.ActivityUnknown)
 	}
@@ -1769,6 +1860,13 @@ const threadUsage = `eg thread: one piece of work inside a workspace, on its own
                             the worktree, in a window THREAD-COMPONENT, on a port from the counter,
                             with each database its env names cloned from <db>_template as
                             <db>_THREAD. close stops them and drops the clones
+  eg thread diff THREAD [--full]
+                            its diff since you last reviewed it (--full: against main), every
+                            repository's paths under its name, uncommitted changes included
+  eg thread comment THREAD [FILE:LINE] TEXT...
+                            send a review comment to its agent; the diff counts as reviewed
+  eg thread hold THREAD [NOTE...]
+                            keep it in review with a note; the diff counts as reviewed
 
 -r names a repository in the workspace folder; without it a thread takes every repository
 there, except on main, whose folder is all of ~/projects, where -r is required. In a managed
@@ -1820,6 +1918,7 @@ const usage = `eg: egdir's agent harness
   eg back [TTY]           return a tmux client to its overview (prefix+g); on the desk, to eg's pane
   eg desk pull AGENT      pull the agent's pane onto the desk in this window, beside eg
   eg desk release AGENT   give the pane its own window back; eg desk clear releases them all
+  eg desk diff THREAD     the thread's diff in a pane on the desk, through [defaults] pager
   eg launch NAME [-p PROFILE] [-w WORKSPACE] [-d DIR] [-- extra args]
   eg resume NAME          launch NAME again, continuing its last session
   eg workspace new NAME [--dir DIR] [URL|PATH...]
