@@ -78,7 +78,8 @@ What follows from this:
   workspace. A sentence with a workspace selected starts a thread in it.
   A sentence with a thread selected goes to that thread's agent. A line
   starting with `:` runs a command, the same commands the palette and the
-  CLI know. The footer names two keys, `?` and `q`, and never more;
+  CLI know. The footer names `?` and `q`, and at most three keys that
+  apply to the selected row;
   every other key is behind `?`.
 - **A feature earns its place by being caused by use.** The machine
   stats, the graphs, and the per-container CPU were removed on
