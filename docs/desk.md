@@ -1,7 +1,7 @@
 # The desk: the plan
 
 Status: in progress again, 2026-11-10: A, B, C, G, H, D, E, F are on main;
-I and the heartbeat are open as threads on the box. Each slice says below what was built where it differs from the plan.
+I and J are open as threads on the box; the heartbeat is merged. Each slice says below what was built where it differs from the plan.
 The
 reasoning is in [direction.md](direction.md) and in
 [landscape.md](landscape.md): "Do not build or compete with a
@@ -280,6 +280,24 @@ Decided 2026-11-10, after a day on the desk at 48 columns:
   keys that matter for the selected row, chosen by the rule help uses,
   so the common ones are visible without opening anything.
 
+### The desk follows the selection
+
+Decided 2026-11-10. Moving the cursor is looking, so the pane beside eg
+shows what the cursor is on without a keypress:
+
+- When the cursor rests on an agent or a shell for a moment (about 200
+  ms, so holding `j` does not churn tmux), its pane replaces the one on
+  the desk, keys staying in eg. On a thread row it is the thread's
+  agent. On a workspace, host, or folded row the desk keeps what it has.
+- Enter then only moves the keys into the pane that is already there.
+- `p` pins: a pinned pane stays through selection changes and Enter, and
+  only `P` or `desk.clear` releases it. The bar at the row's left shows
+  pinned and following panes differently.
+- A box agent follows the same way, through its ssh attach, which takes
+  about a second; the row is shown as coming until the pane is up, and a
+  cursor that has moved on by then cancels it.
+- `w`'s column and `desk_width` are unchanged.
+
 ## Slices
 
 ### A. The desk
@@ -402,6 +420,16 @@ line, the error block and `:messages`, the contextual footer. Files:
 `docs/eg.md` (the prompt and key sections). Tests: the error block wraps
 and holds, `:messages` keeps twenty, the footer's keys follow the
 selection; the popups themselves only where a test can run tmux.
+
+### J. The desk follows the selection
+
+The section above. Files: `internal/tui` (afterMove, a settle tick, the
+pin set, pull and release for local and remote panes, the row bar),
+`internal/supervisor/desk.go` only if replacing needs a method that
+releases every unpinned pane in one call, `docs/eg.md` (the desk
+section and the key table). Tests: the settle tick, no pull while the
+cursor keeps moving, a pinned pane surviving a selection change and
+Enter, a box pane cancelled when the cursor moves on.
 
 ## Merge order
 
