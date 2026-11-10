@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"os"
 	"os/exec"
@@ -25,7 +26,9 @@ func testServer(t *testing.T) tmux.Server {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not installed")
 	}
-	srv := tmux.Server{SocketName: "eg-test-" + strings.ReplaceAll(t.Name(), "/", "-")}
+	// The pid keeps two test runs on one host (two threads' worktrees) off
+	// each other's servers: each kills its server before and after.
+	srv := tmux.Server{SocketName: fmt.Sprintf("eg-test-%s-%d", strings.ReplaceAll(t.Name(), "/", "-"), os.Getpid())}
 	ctx := context.Background()
 	_, _ = (tmux.ExecRunner{}).Run(ctx, srv.Argv("kill-server"))
 	t.Cleanup(func() { _, _ = (tmux.ExecRunner{}).Run(ctx, srv.Argv("kill-server")) })
@@ -159,7 +162,22 @@ func TestLifecycleEndToEnd(t *testing.T) {
 	if err := svc2.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// A pane resumed just before may still show its shell for a moment.
 	state2 := svc2.State()
+	for i := 0; i < 30; i++ {
+		live := 0
+		for _, a := range state2.Agents {
+			if a.Lifecycle == model.LifecycleLive {
+				live++
+			}
+		}
+		if live == len(state2.Agents) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+		svc2.Reconcile(ctx)
+		state2 = svc2.State()
+	}
 	if len(state2.Agents) != 2 {
 		t.Fatalf("after restart: %d agents", len(state2.Agents))
 	}

@@ -104,7 +104,15 @@ func TestThreadOpensJoinsAndCloses(t *testing.T) {
 	if perr != nil || a.ThreadID != v.ID || a.Dir != wt || a.Lifecycle != model.LifecycleLive {
 		t.Fatalf("agent: %v %+v", perr, a)
 	}
-	svc.Reconcile(ctx)
+	// tmux names the pane's command from its foreground process, which is
+	// the shell or tmux itself for the moment before the exec lands.
+	for i := 0; i < 30; i++ {
+		svc.Reconcile(ctx)
+		if a, _ = svc.Agent("main/fix-login"); strings.HasPrefix(a.Command, "python3") {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	if a, _ = svc.Agent("main/fix-login"); a.ThreadID != v.ID || a.Dir != wt || a.Lifecycle != model.LifecycleLive || !strings.HasPrefix(a.Command, "python3") {
 		t.Fatalf("agent after reconcile: %+v", a)
 	}
