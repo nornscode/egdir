@@ -88,6 +88,30 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual(doc["volumes"]["home"]["name"], "h")
 
 
+class SecretTests(unittest.TestCase):
+    def test_component_env_fills_from_the_secrets_file_and_the_compose_file_never_sees_it(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "env"
+            path.write_text("# the box's secrets\nexport API_KEY='k-123'\nDB_HOST=should-lose\n\nPLAIN=yes\n")
+            record = {"name": "demo", "id": "egdir-ws-demo-1", "container": "c", "network": "n", "volumes": ["c", "h", "d"],
+                      "manifest": r.validate_recipe(recipe(components={
+                          "web": {"run": "serve", "port": 4000, "env": {"KEY": "${API_KEY}", "HOST": "${DB_HOST}", "P": "${PLAIN}"}}}))}
+            with patch.object(r, "SECRETS", path):
+                common = r.substitution_env(record, "pw")
+                env = r.component_env(record, "web", common)
+                self.assertEqual((env["KEY"], env["HOST"], env["P"], env["PORT"]), ("k-123", "db", "yes", "4000"))
+                doc = json.dumps(r.compose_document(record))
+                self.assertNotIn("k-123", doc)
+                self.assertNotIn("API_KEY", doc)
+                record["manifest"]["components"]["web"]["env"]["MISSING"] = "${NOPE}"
+                with self.assertRaises(ValueError) as caught:
+                    r.component_env(record, "web", common)
+                self.assertIn("unknown $NOPE", str(caught.exception))
+                self.assertNotIn("k-123", str(caught.exception))
+            with patch.object(r, "SECRETS", Path(temp) / "absent"):
+                self.assertEqual(r.host_secrets(), {})
+
+
 class StateTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

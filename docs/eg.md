@@ -204,8 +204,9 @@ reasons.
   `setup`, and waits for `ready` (`--wait`). `PORT` comes from one counter
   per host starting at `[ports] base` (4000); the recipe's `port` is taken
   when free. `env` fills `${NAME}` from `~/.config/egdir/env` on that host
-  and `${DB_URL_<db>}`, `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`
-  from the workspace's Postgres; the values reach the process and nothing
+  (the managed runtime reads the box's copy for a container) and
+  `${DB_URL_<db>}`, `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD` from
+  the workspace's Postgres; the values reach the process and nothing
   else. The Postgres is a container `egdir-ws-NAME-db` with the runtime's
   image and label on a named volume, or, with `[defaults] postgres` set,
   that server with the databases named `NAME_<db>`. After setup each

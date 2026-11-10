@@ -28,6 +28,10 @@ ROOT = Path(__file__).resolve().parents[1]
 STATE = Path(os.environ.get("EGDIR_STATE", str(Path.home() / ".local/state/egdir/workspaces")))
 # Thread records sit beside the workspace records; the eg supervisor writes them.
 THREADS = Path(os.environ.get("EGDIR_THREADS", str(STATE.parent / "threads")))
+# The box's secrets: what ${NAME} in a component's env is filled from, the
+# same file eg workspace up reads on a host. Values go only into the env
+# files inside the container, never into a record or the compose file.
+SECRETS = Path(os.environ.get("EGDIR_SECRETS", str(Path.home() / ".config/egdir/env")))
 INCOMING = ROOT / "incoming"
 OUTGOING = ROOT / "outgoing"
 RECIPES = ROOT / "runtime/recipes"
@@ -333,6 +337,30 @@ def common_env(record, password):
     return env
 
 
+def host_secrets():
+    """KEY=VALUE lines of SECRETS (an optional export prefix, quotes, # comments), or nothing when the file is missing."""
+    values = {}
+    try:
+        text = SECRETS.read_text()
+    except OSError:
+        return values
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("export "):
+            line = line[len("export "):].strip()
+        if not line or line.startswith("#"):
+            continue
+        key, sep, value = line.partition("=")
+        if sep:
+            values[key.strip()] = value.strip().strip("'\"")
+    return values
+
+
+def substitution_env(record, password):
+    """What ${NAME} resolves against: the secrets, then the database variables, which win."""
+    return {**host_secrets(), **common_env(record, password)}
+
+
 def component_env(record, cname, common):
     component = components(record)[cname]
     env = {}
@@ -342,7 +370,8 @@ def component_env(record, cname, common):
         try:
             env[key] = string.Template(value).substitute(common)
         except KeyError as error:
-            raise ValueError(f"component {cname}: env {key} references unknown ${error.args[0]}") from None
+            raise ValueError(f"component {cname}: env {key} references unknown ${error.args[0]}"
+                             f" (not a database variable and not in {SECRETS})") from None
         except ValueError:
             raise ValueError(f"component {cname}: env {key} has a malformed $ reference; write $$ for a literal $") from None
     return env
@@ -353,7 +382,7 @@ def env_file(cname):
 
 
 def write_env_files(record):
-    common = common_env(record, secret(record)["db_password"])
+    common = substitution_env(record, secret(record)["db_password"])
     for cname in components(record):
         content = "".join(f"{key}={shlex.quote(value)}\n" for key, value in component_env(record, cname, common).items())
         run("docker", "exec", "-i", "-u", "workspace", record["container"], "sh", "-c",
