@@ -391,6 +391,18 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 			return nil, perr
 		}
 		return s.RemoveWorkspace(ctx, p)
+	case "workspace.up":
+		p, perr := decode[proto.WorkspaceUpParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.UpWorkspace(ctx, p)
+	case "workspace.down":
+		p, perr := decode[proto.WorkspaceDownParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.DownWorkspace(ctx, p)
 	case "event.report":
 		p, perr := decode[proto.ReportParams](req.Params)
 		if perr != nil {

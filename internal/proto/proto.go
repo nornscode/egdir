@@ -312,16 +312,15 @@ type WorkspaceNewParams struct {
 }
 
 // Services. See docs/services.md. A component with a run command is a
-// service of its workspace; workspace.up runs it in a window named after it,
-// workspace.down stops it, and workspace.snapshot refreshes each database's
-// template from the live database. All three return the workspace with its
-// Services.
+// service of its workspace; workspace.up runs it in a window named after it
+// and workspace.down stops it. Both return the workspace with its Services.
 
 // WorkspaceUpParams starts services: the named Components, or every
 // component with a run command when none are named.
 type WorkspaceUpParams struct {
 	WorkspaceRef
 	Components []string `json:"components,omitempty"`
+	Wait       int      `json:"wait,omitempty"` // seconds to wait for the ready checks; 0 is two minutes, negative not at all
 }
 
 // WorkspaceDownParams stops services: the named Components, or every running
@@ -329,12 +328,6 @@ type WorkspaceUpParams struct {
 type WorkspaceDownParams struct {
 	WorkspaceRef
 	Components []string `json:"components,omitempty"`
-}
-
-// WorkspaceSnapshotParams refreshes every <db>_template of the workspace
-// from its live database, stopping the services for the seconds that takes.
-type WorkspaceSnapshotParams struct {
-	WorkspaceRef
 }
 
 // Threads. See docs/threads.md.

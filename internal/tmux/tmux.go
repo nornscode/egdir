@@ -101,6 +101,9 @@ type Pane struct {
 	Name   string // @eg_name
 	Hold   bool   // @eg_hold
 	IsDesk bool   // @eg_desk: eg's own pane
+	// Service is the component a workspace service's window runs, from the
+	// window option @eg_service (docs/services.md): its log, not an agent.
+	Service string
 }
 
 // sep separates fields in list formats. Tabs and control characters come out
@@ -109,7 +112,7 @@ const sep = "|||"
 
 const paneFormat = "#{session_name}" + sep + "#{window_id}" + sep + "#{window_name}" + sep + "#{pane_id}" + sep +
 	"#{pane_index}" + sep + "#{pane_current_command}" + sep + "#{pane_current_path}" + sep + "#{pane_pid}" + sep + "#{window_activity}" + sep + "#{window_index}" + sep + "#{pane_dead}" + sep + "#{pid}" + sep + "#{pane_tty}" +
-	sep + "#{@eg_home}" + sep + "#{@eg_name}" + sep + "#{@eg_hold}" + sep + "#{@eg_desk}"
+	sep + "#{@eg_home}" + sep + "#{@eg_name}" + sep + "#{@eg_hold}" + sep + "#{@eg_desk}" + sep + "#{@eg_service}"
 
 // Panes lists every pane of one session. A missing session is not an error:
 // it returns no panes and ok=false.
@@ -132,7 +135,7 @@ func ParsePanes(out string) []Pane {
 	var panes []Pane
 	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		f := strings.Split(line, sep)
-		if len(f) != 13 && len(f) != 17 { // 13: output recorded before the desk marks
+		if len(f) != 13 && len(f) != 17 && len(f) != 18 { // 13: output recorded before the desk marks, 17 before the service mark
 			continue
 		}
 		idx, _ := strconv.Atoi(f[4])
@@ -140,8 +143,11 @@ func ParsePanes(out string) []Pane {
 		act, _ := strconv.ParseInt(f[8], 10, 64)
 		widx, _ := strconv.Atoi(f[9])
 		p := Pane{Session: f[0], WindowID: f[1], WindowName: f[2], PaneID: f[3], PaneIndex: idx, Command: f[5], Path: f[6], PID: pid, WindowIdx: widx, Dead: f[10] == "1", ServerPID: f[11], TTY: f[12]}
-		if len(f) == 17 {
+		if len(f) >= 17 {
 			p.Home, p.Name, p.Hold, p.IsDesk = f[13], f[14], f[15] != "", f[16] != ""
+		}
+		if len(f) == 18 {
+			p.Service = f[17]
 		}
 		if act > 0 {
 			p.Activity = time.Unix(act, 0)
