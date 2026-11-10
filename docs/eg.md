@@ -498,7 +498,11 @@ Activity comes from the agent. `egdir-notify`, the Claude Code hook, writes
 socket, with a half-second limit and silence on failure, so the hook never
 slows Claude. The supervisor reads the files too, inside containers as well,
 and drops duplicates by (workspace, window, time, event). A late event is
-kept as history but never moves an agent backwards.
+kept as history but never moves an agent backwards. `PostToolUse` is a
+heartbeat, not an event: the hook writes the time to `events/<window>.beat`,
+the supervisor reads it on the same poll, and it counts as a hook event for
+the stuck rule below and nowhere else. It leaves no event row, state,
+attention, line in `eg log`, or notification to Fulla.
 
 A hook inside a container has no route to Fulla, so the supervisor forwards
 those workspaces' `waiting` reports to `EGDIR_NOTIFY_URL` itself, with the
