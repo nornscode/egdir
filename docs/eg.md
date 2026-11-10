@@ -410,7 +410,9 @@ host, or folded row leaves the desk as it is. Only a key or a click
 starts this, so holding `j` moves nothing, and neither does a list that
 rearranges under a resting cursor. A pane that follows acknowledges
 nothing, so passing a waiting agent leaves it for `n`. The new pane
-comes first and the old one leaves after, so eg keeps its width. `enter`
+comes first and the old one leaves after, so eg keeps its width, and a
+released window goes back to its place in its session, so the rows stay
+where they are. `enter`
 then only moves the keys to the pane already there. `p` pins: a pinned
 pane stays through selection changes and `enter`, until `P` or
 `desk.clear`. A diff pane is not following and stays until its pager

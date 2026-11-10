@@ -450,7 +450,11 @@ or more panes do, as `select-layout -E` on a lone pane spreads it
 against eg. Replacing is per pane from the TUI, because pins live there
 and a box's viewer needs its own release, so no new supervisor method.
 Diff panes are not following: `r` opens one and moving the cursor must
-not close it.
+not close it. Release at the end of the session (the Pull and release
+section) did not survive following: every rest rotated the session's
+windows and moved rows under the cursor. A pull now records the panes of
+the windows after it in `@eg_next`, a release goes back before the first
+still there, and an agent away on a desk keeps its place in the list.
 
 ## Merge order
 
