@@ -402,7 +402,72 @@ func insideRightTmux(cfg config.Config) error {
 	} else if _, err := t("new-window", "-n", "eg", "-t", "="+main+":", exe); err != nil {
 		return fmt.Errorf("open eg's window: %w", err)
 	}
+	// This terminal came for eg, so q should give it back: the attach below
+	// keeps this pid, and the TUI detaches a client it finds recorded under
+	// its tty with that pid. A client someone attached by hand has no record.
+	if tty := terminalTTY(); tty != "" {
+		_ = writeOwnClient(ownClientDir(cfg), tty, os.Getpid())
+	}
 	return syscall.Exec(tmuxPath, []string{"tmux", "-L", name, "attach", "-t", "=" + main}, os.Environ())
+}
+
+// terminalTTY is the terminal this process reads from, or "".
+func terminalTTY() string {
+	cmd := exec.Command("tty")
+	cmd.Stdin = os.Stdin
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// ownClientDir holds one file per terminal eg attached itself to, named after
+// the tty and holding the tmux client's pid.
+func ownClientDir(cfg config.Config) string {
+	return filepath.Join(filepath.Dir(cfg.Paths.Socket), "own-client")
+}
+
+func writeOwnClient(dir, tty string, pid int) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, filepath.Base(tty)), []byte(strconv.Itoa(pid)+"\n"), 0o600)
+}
+
+// ownClientPID is the pid recorded for the tty, and whether there is one.
+// The record is removed either way: it is for one quit.
+func ownClientPID(dir, tty string) (int, bool) {
+	path := filepath.Join(dir, filepath.Base(tty))
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, false
+	}
+	_ = os.Remove(path)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	return pid, err == nil
+}
+
+// detachOwnClient, after the TUI quits, detaches the tmux client that eg
+// attached for this terminal, when it is still that client: the recorded
+// pid is the client's pid. The tmux server and every agent stay.
+func detachOwnClient(cfg config.Config) {
+	tty := clientInfo(cfg).TTY
+	if tty == "" || cfg.Tmux.SocketName == "" {
+		return
+	}
+	pid, ok := ownClientPID(ownClientDir(cfg), tty)
+	if !ok {
+		return
+	}
+	t := func(args ...string) ([]byte, error) {
+		return exec.Command("tmux", append([]string{"-L", cfg.Tmux.SocketName}, args...)...).Output()
+	}
+	out, err := t("display-message", "-p", "-t", tty, "#{client_pid}")
+	if err != nil || strings.TrimSpace(string(out)) != strconv.Itoa(pid) {
+		return
+	}
+	_, _ = t("detach-client", "-t", tty)
 }
 
 func runTUI(cfg config.Config) error {
@@ -439,7 +504,9 @@ func runTUI(cfg config.Config) error {
 			}
 		}
 	}()
-	return tui.Run(cfg, hosts)
+	err := tui.Run(cfg, hosts)
+	detachOwnClient(cfg)
+	return err
 }
 
 func simple(ctx context.Context, c *client.Client, method string, args []string, usage string) error {

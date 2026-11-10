@@ -355,7 +355,7 @@ follow it and what each does.
 | `A`            | on a thread, a new agent in it, from a list of profiles when several are configured |
 | `R`            | resume; `workspace.start`, `workspace.stop`, `workspace.rm`, `workspace.up`, `workspace.down`, `workspace.snapshot`, `thread.resume`, `thread.serve`, `thread.pr`, and `view.attention` (only what needs you) have no key and live in the palette |
 | `ctrl+r`       | refresh from tmux now                                     |
-| `q`            | quit; agents keep running                                 |
+| `q`            | quit; agents keep running. From a terminal eg opened its tmux in, quitting also leaves that tmux, so you are back where you started; a client attached by hand stays |
 
 There is no pane mirror, no conversation panel, and the supervisor has
 no screen stream: an agent is its own pane, on the desk or attached. The
