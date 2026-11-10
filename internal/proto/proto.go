@@ -108,6 +108,10 @@ type ThreadView struct {
 	// FailedServices are the thread's own services whose ready answered and
 	// no longer does; any makes the thread failed.
 	FailedServices []string `json:"failed_services,omitempty"`
+	// Review is derived (docs/desk.md): the agent stopped, the thread's diff
+	// against main is not empty, and it moved since the review mark, or the
+	// thread is held.
+	Review bool `json:"review,omitempty"`
 }
 
 // Entry is one line of an agent's conversation, normalized from its
@@ -400,6 +404,43 @@ type ThreadServeParams struct {
 // when it remembers none).
 type ThreadResumeParams struct {
 	ThreadRef
+}
+
+// ThreadDiffParams asks for a thread's diff: since the review mark, or
+// against main when Full or when there is no mark.
+type ThreadDiffParams struct {
+	ThreadRef
+	Full bool `json:"full,omitempty"`
+}
+
+// ThreadDiffResult is the diff as text, every repository's paths prefixed
+// with its name.
+type ThreadDiffResult struct {
+	Text string `json:"text"`
+}
+
+// DeskDiffParams opens a thread's diff in a pane on the caller's desk,
+// through [defaults] pager.
+type DeskDiffParams struct {
+	ThreadDiffParams
+	Client ClientInfo `json:"client"`
+}
+
+// ThreadCommentParams sends a review comment to the thread's agent: the
+// file and line it is about, when given, and the text. It marks what the
+// person saw as reviewed and ends a hold.
+type ThreadCommentParams struct {
+	ThreadRef
+	File string `json:"file,omitempty"`
+	Line int    `json:"line,omitempty"`
+	Text string `json:"text"`
+}
+
+// ThreadHoldParams keeps a thread in review with a note, marking what the
+// person saw as reviewed.
+type ThreadHoldParams struct {
+	ThreadRef
+	Note string `json:"note,omitempty"`
 }
 
 // ThreadPRParams exports a thread as pull requests: in each repository whose

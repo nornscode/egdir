@@ -97,6 +97,7 @@ type Defaults struct {
 	Open       string `toml:"open"`        // command that opens a local directory; {dir} is replaced (default: the OS opener)
 	OpenRemote string `toml:"open_remote"` // command that opens a directory on a box; {host} and {dir} are replaced (default: VS Code over ssh)
 	Postgres   string `toml:"postgres"`    // a postgres:// URL a workspace without Docker creates its databases on; empty means run a container
+	Pager      string `toml:"pager"`       // reads a thread's diff on stdin in its desk pane; empty means delta when installed, else less -R
 }
 
 // Ports is where workspace and thread services listen. One counter per
@@ -125,6 +126,7 @@ var Actions = []string{
 	"desk.pull", "desk.release", "desk.clear",
 	"agent.launch", "agent.resume", "workspace.new", "workspace.start", "workspace.stop", "workspace.rm", "thread.resume", "thread.close", "thread.pr",
 	"service.tunnel",
+	"thread.review", "thread.diff", "thread.comment", "thread.hold",
 	"window.close", "window.shell", "window.rename", "window.move_up", "window.move_down",
 	"prompt.focus", "panel.focus", "list.focus",
 	"view.filter", "view.attention", "view.gone", "view.refresh", "view.list_narrower", "view.list_wider",
@@ -137,10 +139,11 @@ func DefaultKeys() map[string][]string {
 		"nav.page_down": {"ctrl+d", "pgdown"}, "nav.page_up": {"ctrl+u", "pgup"},
 		"agent.enter": {"enter"}, "agent.focus": {"f"}, "agent.last": {"'"}, "agent.next_attention": {"n"},
 		"agent.interrupt": {"x"}, "agent.ack": {"a"}, "desk.pull": {"p"}, "desk.release": {"P"},
+		"thread.review": {"r"}, "thread.diff": {"d"}, "thread.comment": {}, "thread.hold": {},
 		"agent.launch": {"c"}, "agent.resume": {"R"}, "workspace.new": {"C"},
 		"window.close": {"D"}, "window.shell": {"s"}, "window.rename": {"e"}, "window.move_up": {"["}, "window.move_down": {"]"},
 		"prompt.focus": {"i", "m"}, "panel.focus": {"l", "right"}, "list.focus": {"h", "left"},
-		"view.filter": {"/"}, "view.attention": {"A"}, "view.gone": {"."}, "view.refresh": {"r"},
+		"view.filter": {"/"}, "view.attention": {"A"}, "view.gone": {"."}, "view.refresh": {"ctrl+r"},
 		"view.list_narrower": {"shift+left", "<", "H"}, "view.list_wider": {"shift+right", ">", "L"},
 		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "host.toggle": {"tab", "z"}, "open.dir": {"o"},
 		"service.tunnel": {"t"},

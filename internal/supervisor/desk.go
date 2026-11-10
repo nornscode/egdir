@@ -285,6 +285,10 @@ func (s *Service) clearDesk(ctx context.Context, window string) error {
 	s.mu.Unlock()
 	var first error
 	for _, pane := range panes {
+		if pane.Diff != "" {
+			_ = s.local.KillPane(ctx, pane.PaneID) // a diff is eg's own view and leaves with it
+			continue
+		}
 		if pane.Home == "" {
 			continue
 		}

@@ -74,6 +74,14 @@ type Thread struct {
 	PRs         []PR      `json:"prs,omitempty"`     // pull requests thread.pr opened from the branch, one per repository; the row shows ↗
 	CreatedAt   time.Time `json:"created_at"`
 	ClosedAt    time.Time `json:"closed_at,omitempty"`
+
+	// The review mark (docs/desk.md): per repository, the tree a person last
+	// reviewed, worktree changes included; and a hold, which keeps the thread
+	// in review with a note.
+	Reviewed   map[string]string `json:"reviewed,omitempty"`
+	ReviewedAt time.Time         `json:"reviewed_at,omitempty"`
+	Held       bool              `json:"held,omitempty"`
+	Note       string            `json:"note,omitempty"`
 }
 
 // Open says whether the thread still has its worktrees and windows.

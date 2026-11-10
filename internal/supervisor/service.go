@@ -200,6 +200,7 @@ func (s *Service) loop(ctx context.Context) {
 		case <-slow.C:
 			s.reconcileManaged(ctx)
 			s.sweepContainers(ctx)
+			s.pollReviews(ctx)
 			if s.busy() {
 				s.pollSlowStats(ctx)
 			}

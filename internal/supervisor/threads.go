@@ -381,6 +381,7 @@ func (s *Service) threadView(t *model.Thread) proto.ThreadView {
 		v.Waiting = waiting.Observation.Message
 		v.Ask = askOf(*waiting, model.ActivityWaiting)
 	}
+	v.Review = s.inReview(t, v)
 	return v
 }
 
