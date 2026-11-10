@@ -943,6 +943,8 @@ func cmdWorkspace(ctx context.Context, cfg config.Config, c *client.Client, args
 		return cmdWorkspaceAdopt(ctx, cfg, c, rest)
 	case "ls":
 		return cmdWorkspaceLs(ctx, c, rest)
+	case "up", "down":
+		return cmdWorkspaceUpDown(ctx, c, sub, rest)
 	case "start", "stop", "rm":
 		if len(rest) != 1 {
 			return fmt.Errorf("usage: eg workspace %s WORKSPACE", sub)
@@ -962,6 +964,58 @@ func cmdWorkspace(ctx context.Context, cfg config.Config, c *client.Client, args
 		return nil
 	}
 	return fmt.Errorf("unknown workspace command %q; eg workspace", sub)
+}
+
+// cmdWorkspaceUpDown runs workspace.up or workspace.down and prints the
+// workspace's service rows as they then stand.
+func cmdWorkspaceUpDown(ctx context.Context, c *client.Client, sub string, args []string) error {
+	fs := flag.NewFlagSet("workspace "+sub, flag.ContinueOnError)
+	wait := 0
+	if sub == "up" {
+		fs.IntVar(&wait, "wait", 0, "seconds to wait for the ready checks (default 120; -1 not at all)")
+	}
+	if err := fs.Parse(flagsFirst(args)); err != nil {
+		return err
+	}
+	rest := fs.Args()
+	if len(rest) < 1 {
+		return fmt.Errorf("usage: eg workspace %s NAME [COMPONENT...]", sub)
+	}
+	var w model.Workspace
+	var err error
+	if sub == "up" {
+		err = c.Call(ctx, "workspace.up", proto.WorkspaceUpParams{WorkspaceRef: proto.WorkspaceRef{Workspace: rest[0]}, Components: rest[1:], Wait: wait}, &w)
+	} else {
+		err = c.Call(ctx, "workspace.down", proto.WorkspaceDownParams{WorkspaceRef: proto.WorkspaceRef{Workspace: rest[0]}, Components: rest[1:]}, &w)
+	}
+	if err != nil {
+		return err
+	}
+	printServices(stdout, w)
+	return nil
+}
+
+// printServices is one line per running service: component, port, ready,
+// and the window that is its log.
+func printServices(out io.Writer, w model.Workspace) {
+	if len(w.Services) == 0 {
+		fmt.Fprintf(out, "%s runs no services\n", w.Name)
+		return
+	}
+	tw := tabwriter.NewWriter(out, 2, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "SERVICE\tPORT\tREADY\tWINDOW")
+	for _, s := range w.Services {
+		ready := "no"
+		if s.Ready {
+			ready = "yes"
+		}
+		win := "-"
+		if s.Window != "" {
+			win = w.Session + ":" + s.Component
+		}
+		fmt.Fprintf(tw, "%s\t%d\t%s\t%s\n", s.Component, s.Port, ready, win)
+	}
+	tw.Flush()
 }
 
 const workspaceNewUsage = "usage: eg workspace new NAME [--dir DIR] [URL|PATH...]"
@@ -1639,8 +1693,16 @@ const workspaceUsage = `eg workspace: a folder of repositories with a tmux sessi
                             checkouts stay where they are.
   eg workspace ls           every workspace: name, running or stopped, folder
   eg workspace start NAME   open the session again at the folder
-  eg workspace stop NAME    kill the session; the folder and the record stay
-  eg workspace rm NAME      stop it and forget the record; the folder stays
+  eg workspace stop NAME    kill the session and its services, stop its Postgres; the folder and
+                            the record stay
+  eg workspace rm NAME      stop it and forget the record, remove its Postgres container; the folder
+                            and the database volume stay
+  eg workspace up NAME [COMPONENT...] [--wait SECONDS]
+                            run each component of NAME's egdir.json that has a run command (or the
+                            ones named) in a window named after it, on a port from [ports] base up,
+                            with its databases on the workspace's Postgres; waits for ready
+  eg workspace down NAME [COMPONENT...]
+                            stop them; with none named, every service and the Postgres container
 
 eg new is eg workspace new. A workspace is remembered until rm, and listed stopped while its
 session is gone; eg never deletes the folder. Every tmux session on the host is a workspace.

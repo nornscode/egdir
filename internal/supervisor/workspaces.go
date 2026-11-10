@@ -218,9 +218,26 @@ func (s *Service) StopWorkspace(ctx context.Context, p proto.WorkspaceRef) (mode
 	if perr != nil {
 		return model.Workspace{}, perr
 	}
+	return s.stopWorkspace(ctx, w, false)
+}
+
+// stopWorkspace kills the session, and with it every service window, and
+// stops the workspace's Postgres container; remove removes the container
+// too, keeping its volume.
+func (s *Service) stopWorkspace(ctx context.Context, w model.Workspace, remove bool) (model.Workspace, *proto.Error) {
+	svcMu.Lock()
+	s.stopServices(ctx, w, remove)
+	svcMu.Unlock()
 	if !w.Running {
-		return w, nil
+		if len(w.Services) > 0 {
+			w.Services = nil
+			s.mu.Lock()
+			s.putWorkspace(ctx, &w)
+			s.mu.Unlock()
+		}
+		return s.workspaceCopy(w.ID), nil
 	}
+	w.Services = nil
 	if err := s.local.KillSession(ctx, w.Session); err != nil && s.local.HasSession(ctx, w.Session) {
 		return model.Workspace{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 	}
@@ -236,7 +253,13 @@ func (s *Service) StopWorkspace(ctx context.Context, p proto.WorkspaceRef) (mode
 // records, and its thread rows go; the folder and everything in it stay. A
 // session of that name made again is discovered as a new workspace.
 func (s *Service) RemoveWorkspace(ctx context.Context, p proto.WorkspaceRef) (model.Workspace, *proto.Error) {
-	w, perr := s.StopWorkspace(ctx, p)
+	s.mu.Lock()
+	w, perr := s.hostWorkspace(p.Workspace)
+	s.mu.Unlock()
+	if perr != nil {
+		return model.Workspace{}, perr
+	}
+	w, perr = s.stopWorkspace(ctx, w, true)
 	if perr != nil {
 		return model.Workspace{}, perr
 	}
@@ -347,6 +370,7 @@ func (s *Service) reconcileLocal(ctx context.Context) {
 		}
 		// The recipe is read every pass, so a hand edit shows up.
 		s.readRecipeInto(w)
+		s.reconcileServices(ctx, w)
 		// Threads first, so the windows matched below land in them on the same pass.
 		s.reconcileThreads(ctx, w)
 		s.reconcileWorkspace(ctx, w, s.local)
