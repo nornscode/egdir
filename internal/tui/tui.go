@@ -1198,7 +1198,7 @@ func (m *Model) pullRemote(e *env, a *proto.AgentView, keys bool, flash string) 
 	box, id, name, ci := e.Box, a.ID, a.Name, d.client
 	return func() tea.Msg {
 		var res proto.FocusResult
-		if err := boxc("agent.focus", proto.FocusParams{AgentRef: proto.AgentRef{Agent: id}}, &res); err != nil {
+		if err := boxc("agent.focus", proto.FocusParams{AgentRef: proto.AgentRef{Agent: id}, Bare: true}, &res); err != nil {
 			return errMsg{err}
 		}
 		if len(res.Argv) == 0 || res.Session == "" {

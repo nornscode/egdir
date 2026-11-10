@@ -256,6 +256,7 @@ type FocusParams struct {
 	Workspace string     `json:"workspace,omitempty"`
 	Window    string     `json:"window,omitempty"`
 	Client    ClientInfo `json:"client"`
+	Bare      bool       `json:"bare,omitempty"` // the attach is for a desk pane: no status line on the viewer
 }
 
 // FocusResult is the handoff plan. Either the supervisor already switched the
