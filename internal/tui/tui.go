@@ -128,9 +128,10 @@ type conversation struct {
 	key     string // "env/agent" it belongs to
 	entries []proto.Entry
 	loaded  bool
-	err     string // why there is none, when the supervisor said so
-	scroll  int    // first visible line while not following
-	follow  bool   // stay at the end as entries arrive
+	err     string          // why there is none, when the supervisor said so
+	scroll  int             // first visible line while not following
+	follow  bool            // stay at the end as entries arrive
+	open    map[string]bool // subagent folds opened with enter, by key
 }
 
 // peekState is the last lines of a selected shell's pane: a glance, not a mirror.
@@ -1738,6 +1739,16 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.focus == focusPanel && strings.HasPrefix(id, "nav.") {
 		m.scrollPanel(id)
 		return m, nil
+	}
+	// In the panel, enter opens or closes the subagent line it marks.
+	if m.focus == focusPanel && id == "agent.enter" {
+		if key := m.panelFold(); key != "" {
+			if m.conv.open == nil {
+				m.conv.open = map[string]bool{}
+			}
+			m.conv.open[key] = !m.conv.open[key]
+			return m, nil
+		}
 	}
 	for _, a := range m.actions() {
 		if a.ID == id {

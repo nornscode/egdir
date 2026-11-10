@@ -549,13 +549,48 @@ func (m *Model) panelTitle(a *proto.AgentView, extra string) string {
 	return t
 }
 
+// fold is a subagent's line in the rendered conversation: its index and the
+// key enter toggles it by.
+type fold struct {
+	line int
+	key  string
+}
+
 // convLines renders a conversation to lines of width w: a person's lines in
 // the prompt colour, the agent's text wrapped, a tool call dimmed on one
 // line, a result dimmed and cut to two, an open ask in the attention colour.
-func convLines(entries []proto.Entry, w int) []string {
+// A subagent's entries fold under the call that started it, as one line
+// with its name and a count, and unfold in place when open names its key.
+func convLines(entries []proto.Entry, w int, open map[string]bool) ([]string, []fold) {
+	main, groups, names := splitSubagents(entries)
 	var out []string
-	for i, en := range entries {
+	var folds []fold
+	addFold := func(key string) {
+		kids := groups[key]
+		if len(kids) == 0 {
+			return
+		}
+		mark, count := "▸", fmt.Sprintf("%d entries", len(kids))
+		if len(kids) == 1 {
+			count = "1 entry"
+		}
+		if open[key] {
+			mark = "▾"
+		}
+		folds = append(folds, fold{line: len(out), key: key})
+		out = append(out, dim.Render(ansi.Truncate("   "+mark+" "+names[key]+" · "+count, w, "…")))
+		if open[key] {
+			inner, _ := convLines(kids, w-5, nil)
+			for _, l := range inner {
+				out = append(out, dim.Render("   │ ")+l)
+			}
+		}
+	}
+	for i, en := range main {
+		entries := main
 		switch en.Role {
+		case "fold":
+			addFold(en.Call)
 		case "user":
 			if i > 0 {
 				out = append(out, "")
@@ -580,6 +615,9 @@ func convLines(entries []proto.Entry, w int) []string {
 				line += "  " + strings.Join(strings.Fields(en.Arg), " ")
 			}
 			out = append(out, dim.Render(ansi.Truncate(line, w, "…")))
+			if en.Subagent != "" {
+				addFold(en.Call)
+			}
 		case "result":
 			lines := wrap(en.Text, w-3)
 			if len(lines) > 2 {
@@ -599,7 +637,49 @@ func convLines(entries []proto.Entry, w int) []string {
 			}
 		}
 	}
-	return out
+	return out, folds
+}
+
+// splitSubagents separates a subagent's entries from the main conversation.
+// Each goes to the call it names, else to the latest subagent call before
+// it; one whose call is not held is shown at its own place, as a fold with
+// no call line. The kept entries lose their marks, so they render plainly
+// inside the fold.
+func splitSubagents(entries []proto.Entry) (main []proto.Entry, groups map[string][]proto.Entry, names map[string]string) {
+	groups, names = map[string][]proto.Entry{}, map[string]string{}
+	calls := map[string]bool{}
+	for _, en := range entries {
+		if en.Side == "" && en.Role == "tool" && en.Subagent != "" && en.Call != "" {
+			calls[en.Call] = true
+		}
+	}
+	last := ""
+	for _, en := range entries {
+		if en.Side == "" {
+			if en.Role == "tool" && en.Subagent != "" && en.Call != "" {
+				last, names[en.Call] = en.Call, en.Subagent
+			}
+			main = append(main, en)
+			continue
+		}
+		key := en.Parent
+		switch {
+		case key != "" && calls[key]:
+		case key == "" && last != "":
+			key = last
+		default:
+			if key == "" {
+				key = "side:" + en.Side
+			}
+			if _, ok := groups[key]; !ok {
+				main = append(main, proto.Entry{Role: "fold", Call: key})
+				names[key] = "subagent"
+			}
+		}
+		en.Side, en.Parent, en.Subagent = "", "", ""
+		groups[key] = append(groups[key], en)
+	}
+	return main, groups, names
 }
 
 // wrap breaks text to lines no wider than w, keeping its own line breaks.
@@ -625,7 +705,8 @@ func (m *Model) convStart(total, body int) int {
 // the following; reaching the end again, or G, resumes it.
 func (m *Model) scrollPanel(id string) {
 	body := m.panelHeight() - 2 // the title and the blank line under it
-	total := len(convLines(m.conv.entries, m.panelWidth()))
+	lines, _ := convLines(m.conv.entries, m.panelWidth(), m.conv.open)
+	total := len(lines)
 	maxStart := max(0, total-body)
 	cur := m.convStart(total, body)
 	switch id {
@@ -662,11 +743,43 @@ func (m *Model) viewConversation(a *proto.AgentView, w, h int) string {
 	case len(m.conv.entries) == 0:
 		text = []string{dim.Render(" nothing yet")}
 	default:
-		text = convLines(m.conv.entries, w)
+		var folds []fold
+		text, folds = convLines(m.conv.entries, w, m.conv.open)
 		start := m.convStart(len(text), body)
+		// With the keys in the panel, the lowest subagent line in view is the
+		// one enter opens, and it is marked.
+		if m.focus == focusPanel {
+			if f, ok := markedFold(folds, start, body); ok {
+				plain := ansi.Strip(text[f.line])
+				text[f.line] = cursorSt.Render(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
+			}
+		}
 		text = text[start:min(len(text), start+body)]
 	}
 	return fit(append(lines, text...), w, h)
+}
+
+// markedFold is the lowest fold within the body lines from start.
+func markedFold(folds []fold, start, body int) (fold, bool) {
+	for i := len(folds) - 1; i >= 0; i-- {
+		if f := folds[i]; f.line >= start && f.line < start+body {
+			return f, true
+		}
+	}
+	return fold{}, false
+}
+
+// panelFold is the key of the subagent line enter would toggle, or "".
+func (m *Model) panelFold() string {
+	if !m.conv.loaded || m.conv.err != "" {
+		return ""
+	}
+	body := m.panelHeight() - 2
+	text, folds := convLines(m.conv.entries, m.panelWidth(), m.conv.open)
+	if f, ok := markedFold(folds, m.convStart(len(text), body), body); ok {
+		return f.key
+	}
+	return ""
 }
 
 // viewPeek is a shell's panel: the last lines of its pane, refreshed each tick.

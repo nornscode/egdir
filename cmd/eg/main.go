@@ -1697,6 +1697,9 @@ func printTranscript(ctx context.Context, c *client.Client, ref proto.AgentRef, 
 //	10:38 ask  permission Bash rm -rf build
 func printEntries(w io.Writer, entries []proto.Entry, width int) {
 	for _, e := range entries {
+		if e.Side != "" {
+			continue // a subagent's line; the conversation panel folds them
+		}
 		fmt.Fprintln(w, cut(entryLine(e), width))
 	}
 }
