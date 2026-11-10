@@ -1,6 +1,6 @@
 # Services, databases, tunnels, and the box's main: the plan
 
-Status: in progress, 2026-10-31; slice A is on main; B, D, and E are open as threads `svc-B`, `svc-D`, `svc-E`. Phase 3,
+Status: in progress, 2026-11-10; A, B, D, and E are on main; C is open as thread `svc-C` on the box, F follows it. Phase 3,
 after [threads.md](threads.md) and
 [hosts-and-workspaces.md](hosts-and-workspaces.md). Every decision below
 was settled in a design review the same day. Terms are in
