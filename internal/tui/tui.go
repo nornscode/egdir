@@ -215,9 +215,14 @@ type (
 	}
 	redialNow struct{ env int } // dial a host that has no connection yet, quietly
 	flashMsg  string
-	errMsg    struct{ err error }
-	tickMsg   time.Time
-	execMsg   struct {
+	// shellOpened is a thread's shell, open, for its keys.
+	shellOpened struct {
+		env   int
+		agent proto.AgentView
+	}
+	errMsg  struct{ err error }
+	tickMsg time.Time
+	execMsg struct {
 		env int
 		res proto.FocusResult
 	}
@@ -1361,6 +1366,52 @@ func (m *Model) newShell() tea.Cmd {
 	}
 }
 
+// threadShell opens the selected thread's shell if need be; once it is
+// there, it comes onto the desk with the keys in it (shellOpened).
+func (m *Model) threadShell() tea.Cmd {
+	th := m.selectedThread()
+	if th == nil {
+		return nil
+	}
+	e := m.env()
+	c := m.dial(e)
+	if c == nil {
+		return func() tea.Msg { return errMsg{fmt.Errorf("%s is unreachable", e.Name)} }
+	}
+	return func() tea.Msg {
+		var a proto.AgentView
+		if err := c("thread.shell", proto.ThreadShellParams{ThreadRef: proto.ThreadRef{Thread: th.ID}}, &a); err != nil {
+			return errMsg{err}
+		}
+		return shellOpened{env: e.idx, agent: a}
+	}
+}
+
+// shellOpened puts the keys in a thread's shell: pulled onto the desk
+// where it can be, else attached.
+func (m *Model) shellOpened(msg shellOpened) tea.Cmd {
+	if msg.env < 0 || msg.env >= len(m.envs) {
+		return nil
+	}
+	e := m.envs[msg.env]
+	m.applyEvent(e, proto.Event{Type: "agent.changed", Agent: &msg.agent})
+	m.rebuild()
+	m.selectID(msg.agent.ID)
+	a := m.selected()
+	if a == nil || a.ID != msg.agent.ID {
+		// Its row is folded among the thread's shells: the cursor stays,
+		// and the pane still comes.
+		a = &msg.agent
+	}
+	if ok, _ := m.deskable(a); ok {
+		return m.pull(a, true)
+	}
+	if m.selected() != nil && m.selected().ID == a.ID {
+		return m.focusAgent()
+	}
+	return func() tea.Msg { return flashMsg(a.Name + " is open; f on its row attaches") }
+}
+
 // moveWindow swaps the selected window with its neighbour d places along.
 func (m *Model) moveWindow(d int) tea.Cmd {
 	a := m.selected()
@@ -1631,6 +1682,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case flashMsg:
 		m.flash, m.flashAt = string(msg), time.Now()
 		return m, nil
+	case shellOpened:
+		return m, m.shellOpened(msg)
 	case tunnelMsg:
 		return m, m.tunnelOpened(msg)
 	case errMsg:

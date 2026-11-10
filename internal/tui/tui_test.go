@@ -1957,3 +1957,39 @@ func TestTIsTheThreadOnAWorkspaceAndTheTunnelOnAService(t *testing.T) {
 		t.Fatalf("t on a workspace: mode %v prompt %v", m.mode, m.prompt)
 	}
 }
+
+// s on a thread opens its shell, or finds it, and pulls it onto the desk
+// with the keys; c stays a new shell named shell.
+func TestSOpensTheThreadsShellOnTheDesk(t *testing.T) {
+	m, f := testModel(mixedState())
+	m.envs[0].client = proto.ClientInfo{TTY: "/dev/pts/1", Overview: "@1", Pane: "%1"}
+	f.replies["thread.shell"] = func(params, out any) error {
+		*out.(*proto.AgentView) = proto.AgentView{Agent: model.Agent{ID: "a9", WorkspaceID: "main", ThreadID: "th1", Name: "fix-login-sh", PaneID: "%9", Lifecycle: model.LifecycleShell}, Workspace: "main"}
+		return nil
+	}
+	press(m, "esc")
+	for i, r := range m.rows {
+		if r.thread != nil {
+			m.cursor = i
+			m.afterMove()
+		}
+	}
+	press(m, "s")
+	c, ok := f.last("thread.shell")
+	if !ok || c.params.(proto.ThreadShellParams).Thread != "th1" {
+		t.Fatalf("s on a thread: %v", f.methods())
+	}
+	if c, ok = f.last("desk.pull"); !ok || c.params.(proto.DeskParams).Agent != "a9" || !c.params.(proto.DeskParams).Select {
+		t.Fatalf("the shell comes onto the desk with the keys: %v", f.methods())
+	}
+	// Not on a thread, s says so and does nothing.
+	m.selectID("a3")
+	f.calls = nil
+	press(m, "s")
+	if len(f.calls) != 0 || !strings.Contains(m.flash, "no thread selected") {
+		t.Fatalf("s off a thread: %v %q", f.methods(), m.flash)
+	}
+	if m.keysFor("shell.new") != "c" || m.keysFor("thread.shell") != "s" {
+		t.Fatalf("keys: shell.new %q thread.shell %q", m.keysFor("shell.new"), m.keysFor("thread.shell"))
+	}
+}
