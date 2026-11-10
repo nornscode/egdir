@@ -391,7 +391,14 @@ func bindings(keys map[string][]string) map[string]string {
 func (m *Model) paletteItems(query string) []Action {
 	all := m.actions()
 	if query == "" {
-		return all
+		// Opened blank, the palette is what applies now; typing finds the rest.
+		var now []Action
+		for _, a := range all {
+			if ok, _ := a.Enabled(m); ok {
+				now = append(now, a)
+			}
+		}
+		return now
 	}
 	q := strings.ToLower(query)
 	type scored struct {

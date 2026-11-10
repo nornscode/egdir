@@ -549,9 +549,16 @@ func (m *Model) viewPalette(h int) string {
 }
 
 func (m *Model) viewHelp(h int) string {
+	// Only the keys that apply to what is selected now; the rest appear
+	// when their row is selected, and the palette lists them all.
 	ids := make([]string, 0, len(m.cfg.Keys))
 	titles := map[string]string{}
+	elsewhere := 0
 	for _, a := range m.actions() {
+		if ok, _ := a.Enabled(m); !ok {
+			elsewhere++
+			continue
+		}
 		titles[a.ID] = a.Title
 		ids = append(ids, a.ID)
 	}
@@ -564,6 +571,9 @@ func (m *Model) viewHelp(h int) string {
 	b.WriteString(bold.Render(" keys") + dim.Render("  (edit [keys] in "+config.Path()+")") + "\n\n")
 	for _, id := range ids {
 		b.WriteString(fmt.Sprintf(" %-16s %-*s %s\n", m.keysFor(id), titleW, ansi.Truncate(titles[id], titleW, "…"), dim.Render(id)))
+	}
+	if elsewhere > 0 {
+		b.WriteString(dim.Render(fmt.Sprintf(" %d more apply to other rows; : lists every command", elsewhere)) + "\n")
 	}
 	b.WriteString("\n" + bold.Render(" the prompt") + "\n")
 	b.WriteString(" " + m.keysFor("prompt.focus") + " focuses it. What Enter does depends on the line and the selection:\n")

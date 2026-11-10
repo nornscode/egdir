@@ -922,8 +922,14 @@ func TestModesAndPalette(t *testing.T) {
 	m := mixedModel()
 	press(m, "esc")
 	press(m, ":")
-	if m.mode != modePalette || len(m.palette) != len(m.actions()) {
-		t.Fatalf("palette: mode %v items %d", m.mode, len(m.palette))
+	applicable := 0
+	for _, a := range m.actions() {
+		if ok, _ := a.Enabled(m); ok {
+			applicable++
+		}
+	}
+	if m.mode != modePalette || len(m.palette) != applicable {
+		t.Fatalf("palette: mode %v items %d, want the %d that apply", m.mode, len(m.palette), applicable)
 	}
 	for _, r := range "interr" {
 		press(m, string(r))
@@ -1756,5 +1762,49 @@ func TestHeaderAndHostRowSayOnlyWhatMatters(t *testing.T) {
 	m.rebuild()
 	if l := strings.TrimSpace(view(m)[0]); l != "▾ box" {
 		t.Fatalf("a host row is its name: %q", l)
+	}
+}
+
+// Help and the blank palette show only the keys that apply to the
+// selection; typing in the palette still finds the rest.
+func TestHelpAndPaletteAreContextual(t *testing.T) {
+	m, _ := testModel(mixedState())
+	press(m, "esc")
+	var on, off string
+	for _, a := range m.actions() {
+		ok, _ := a.Enabled(m)
+		if ok && on == "" && m.keysFor(a.ID) != "" {
+			on = a.ID
+		}
+		if !ok && off == "" {
+			off = a.ID
+		}
+	}
+	if on == "" || off == "" {
+		t.Skipf("need one enabled and one disabled action, got %q %q", on, off)
+	}
+	press(m, "?")
+	text := ansi.Strip(m.viewHelp(400)) // the whole page, not the screenful
+	if !strings.Contains(text, on) {
+		t.Fatalf("help lacks the applicable %s", on)
+	}
+	if strings.Contains(text, off) {
+		t.Fatalf("help lists %s, which does not apply here", off)
+	}
+	if !strings.Contains(text, "more apply to other rows") {
+		t.Fatal("help does not say that other keys exist")
+	}
+	press(m, "esc")
+	for _, a := range m.paletteItems("") {
+		if a.ID == off {
+			t.Fatalf("the blank palette lists %s", off)
+		}
+	}
+	found := false
+	for _, a := range m.paletteItems(off) {
+		found = found || a.ID == off
+	}
+	if !found {
+		t.Fatalf("typing %q in the palette does not find it", off)
 	}
 }
