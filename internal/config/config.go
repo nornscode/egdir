@@ -128,8 +128,8 @@ var Actions = []string{
 	"service.tunnel",
 	"thread.review", "thread.diff", "thread.comment", "thread.hold",
 	"window.close", "window.shell", "window.rename", "window.move_up", "window.move_down",
-	"prompt.focus", "panel.focus", "list.focus",
-	"view.filter", "view.attention", "view.gone", "view.refresh", "view.list_narrower", "view.list_wider",
+	"prompt.focus",
+	"view.filter", "view.attention", "view.gone", "view.refresh",
 	"palette.open", "help.toggle", "app.quit", "host.toggle", "open.dir",
 }
 
@@ -142,9 +142,8 @@ func DefaultKeys() map[string][]string {
 		"thread.review": {"r"}, "thread.diff": {"d"}, "thread.comment": {}, "thread.hold": {},
 		"agent.launch": {"c"}, "agent.resume": {"R"}, "workspace.new": {"C"},
 		"window.close": {"D"}, "window.shell": {"s"}, "window.rename": {"e"}, "window.move_up": {"["}, "window.move_down": {"]"},
-		"prompt.focus": {"i", "m"}, "panel.focus": {"l", "right"}, "list.focus": {"h", "left"},
-		"view.filter": {"/"}, "view.attention": {"A"}, "view.gone": {"."}, "view.refresh": {"ctrl+r"},
-		"view.list_narrower": {"shift+left", "<", "H"}, "view.list_wider": {"shift+right", ">", "L"},
+		"prompt.focus": {"i", "m"},
+		"view.filter":  {"/"}, "view.attention": {"A"}, "view.gone": {"."}, "view.refresh": {"ctrl+r"},
 		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "host.toggle": {"tab", "z"}, "open.dir": {"o"},
 		"service.tunnel": {"t"},
 	}
@@ -248,6 +247,14 @@ func legacy(cfg *Config, f Config, meta toml.MetaData) []string {
 			cfg.Keys[now] = keys
 			delete(cfg.Keys, old)
 			warns = append(warns, "[keys] "+old+" is now "+now)
+		}
+	}
+	// The conversation panel left the TUI (docs/desk.md): eg's pane is the
+	// list alone, so nothing scrolls a panel or sizes the list against one.
+	for _, old := range []string{"panel.focus", "list.focus", "view.list_narrower", "view.list_wider"} {
+		if _, ok := f.Keys[old]; ok {
+			delete(cfg.Keys, old)
+			warns = append(warns, "[keys] "+old+" is gone with the conversation panel; remove it (eg log prints a conversation)")
 		}
 	}
 	return warns

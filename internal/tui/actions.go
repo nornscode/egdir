@@ -122,16 +122,9 @@ func (m *Model) actions() []Action {
 		{"nav.bottom", "Go to bottom", always, func(m *Model) tea.Cmd { m.moveTo(len(m.rows) - 1); return nil }},
 		{"nav.page_down", "Page down", always, func(m *Model) tea.Cmd { m.move(m.bodyHeight() / 2); return nil }},
 		{"nav.page_up", "Page up", always, func(m *Model) tea.Cmd { m.move(-m.bodyHeight() / 2); return nil }},
-		{"agent.enter", "Enter: attach to a shell, or to an agent whose question is answered in its pane; type to any other agent; fold a heading", needsRows, (*Model).enter},
+		{"agent.enter", "Enter: put the keys in the agent's real pane, pulled onto the desk beside eg (attach where it cannot be pulled); start or resume a thread with no agent; fold a heading", needsRows, (*Model).enter},
 		{"agent.focus", "Attach: hand this whole terminal to the agent's pane; on the desk, zoom its pane", needsWindow, (*Model).focusAgent},
 		{"prompt.focus", "Type at the prompt: Enter sends to the selected agent, or starts a thread", always, func(m *Model) tea.Cmd { return m.setFocus(focusPrompt) }},
-		{"panel.focus", "Read the conversation: the keys scroll the panel", func(m *Model) (bool, string) {
-			if m.panelWidth() <= 0 {
-				return false, "the terminal is too narrow for a panel"
-			}
-			return needsTarget(m)
-		}, func(m *Model) tea.Cmd { return m.setFocus(focusPanel) }},
-		{"list.focus", "Back to the list", always, func(m *Model) tea.Cmd { return m.setFocus(focusList) }},
 		{"host.toggle", "Fold or unfold this level: the host, workspace, or thread under the cursor (on a window, what holds it)", needsRows, (*Model).toggleEnv},
 		{"agent.last", "Attach to the agent you were in last", func(m *Model) (bool, string) {
 			if m.lastFocused == "" {
@@ -363,8 +356,6 @@ func (m *Model) actions() []Action {
 			return nil
 		}},
 		{"view.refresh", "Refresh from tmux now", always, func(m *Model) tea.Cmd { return m.reload(true) }},
-		{"view.list_narrower", "Narrow the list (shift+left; drag the divider with the mouse, too)", always, func(m *Model) tea.Cmd { return m.setListWidth(m.listWidth() - 4) }},
-		{"view.list_wider", "Widen the list (shift+right)", always, func(m *Model) tea.Cmd { return m.setListWidth(m.listWidth() + 4) }},
 		{"palette.open", "Command palette", always, func(m *Model) tea.Cmd { return m.openPalette("") }},
 		{"help.toggle", "Help", always, func(m *Model) tea.Cmd {
 			if m.mode == modeHelp {

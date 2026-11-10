@@ -1,5 +1,6 @@
-// Package tui is the overview: a prompt, and above it the threads and
-// windows that exist, with the selected agent's conversation beside them.
+// Package tui is eg's pane on the desk: a prompt, and above it the threads
+// and windows that exist. An agent is looked at in its own pane, pulled in
+// beside this one; eg draws no second view of it.
 // It keeps presentation state only; the supervisor owns the facts and
 // streams changes to it. Nothing is drawn that a person or an agent did not
 // cause: an empty box is a prompt and nothing else.
@@ -44,7 +45,6 @@ type focus int
 
 const (
 	focusList   focus = iota
-	focusPanel        // the conversation scrolls
 	focusPrompt       // keys are text for the prompt line
 )
 
@@ -62,9 +62,6 @@ const (
 	promptComment // a review comment for the thread's agent
 	promptHold    // a note to hold the thread in review with
 )
-
-// transcriptLimit is how much of a conversation is asked for on select.
-const transcriptLimit = 200
 
 // Host is one place agents live, with its own supervisor: this machine or a
 // box over ssh. The TUI shows them all, each under its name. A box arrives
@@ -127,23 +124,6 @@ func (r row) selectable() bool {
 // caller sends one method to a supervisor. nil means unreachable.
 type caller func(method string, params, out any) error
 
-// conversation is the selected agent's transcript as the panel shows it.
-type conversation struct {
-	key     string // "env/agent" it belongs to
-	entries []proto.Entry
-	loaded  bool
-	err     string          // why there is none, when the supervisor said so
-	scroll  int             // first visible line while not following
-	follow  bool            // stay at the end as entries arrive
-	open    map[string]bool // subagent folds opened with enter, by key
-}
-
-// peekState is the last lines of a selected shell's pane: a glance, not a mirror.
-type peekState struct {
-	key  string
-	text string
-}
-
 type Model struct {
 	cfg  config.Config
 	envs []*env
@@ -172,13 +152,6 @@ type Model struct {
 	prompt     promptKind
 	paletteIdx int
 	palette    []Action
-
-	conv conversation
-	peek peekState
-
-	listPref int  // list width the person chose (keys or drag); 0 is automatic
-	dragging bool // the divider is being dragged
-	listW    int  // width of the list column at last render
 
 	dial func(e *env) caller // how a method reaches a host's supervisor; tests swap it
 
@@ -232,21 +205,11 @@ type (
 		c   *client.Client
 		err error
 	}
-	redialNow     struct{ env int } // dial a host that has no connection yet, quietly
-	transcriptMsg struct {
-		key string
-		res proto.TranscriptResult
-		err error
-	}
-	peekMsg struct {
-		key  string
-		text string
-		err  error
-	}
-	flashMsg string
-	errMsg   struct{ err error }
-	tickMsg  time.Time
-	execMsg  struct {
+	redialNow struct{ env int } // dial a host that has no connection yet, quietly
+	flashMsg  string
+	errMsg    struct{ err error }
+	tickMsg   time.Time
+	execMsg   struct {
 		env int
 		res proto.FocusResult
 	}
@@ -266,7 +229,6 @@ type (
 // supervisor; one that is unreachable is shown as such and redialed.
 func Run(cfg config.Config, envs []Host) error {
 	m := newModel(cfg)
-	m.listPref = loadPrefs().ListWidth
 	for i, e := range envs {
 		ev := &env{Host: e, idx: i}
 		if e.Box == nil {
@@ -436,48 +398,9 @@ func (m *Model) listenEnv(e *env) tea.Cmd {
 	}
 }
 
-// listWidth is the list column; the rest of the width is the panel.
-func (m *Model) listWidth() int {
-	if m.width < 100 {
-		return m.width
-	}
-	if m.listPref > 0 {
-		return max(20, min(m.listPref, m.width-40))
-	}
-	return min(31, m.width/3) // 30 for the rows, one for the gutter
-}
-
-// setListWidth changes the list width and keeps it on disk.
-func (m *Model) setListWidth(w int) tea.Cmd {
-	m.listPref = max(20, min(w, m.width-40))
-	savePrefs(prefs{ListWidth: m.listPref})
-	return nil
-}
-
-// prefs are the small things the TUI remembers between runs.
-type prefs struct {
-	ListWidth int `json:"list_width,omitempty"`
-}
-
-func prefsPath() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local/state/egdir/tui.json")
-}
-
-func loadPrefs() prefs {
-	var p prefs
-	if b, err := os.ReadFile(prefsPath()); err == nil {
-		_ = json.Unmarshal(b, &p)
-	}
-	return p
-}
-
-func savePrefs(p prefs) {
-	_ = os.MkdirAll(filepath.Dir(prefsPath()), 0o700)
-	if b, err := json.Marshal(p); err == nil {
-		_ = os.WriteFile(prefsPath(), b, 0o600)
-	}
-}
+// listWidth is the list: eg's pane, less two columns of air before the
+// border of the pane beside it on the desk.
+func (m *Model) listWidth() int { return max(10, m.width-2) }
 
 // Selection.
 
@@ -653,69 +576,6 @@ func (m *Model) setFocus(f focus) tea.Cmd {
 	}
 	m.line.Blur()
 	return nil
-}
-
-// sync makes the panel show the target: a conversation read when the
-// selection moved to another agent, a glance when it is a shell. Called
-// after anything that can move the selection, so nothing is asked for twice.
-func (m *Model) sync() tea.Cmd {
-	e, a := m.env(), m.target()
-	if a == nil || e == nil {
-		m.conv, m.peek = conversation{}, peekState{}
-		return nil
-	}
-	key := e.Name + "/" + a.ID
-	if m.isShell(a) {
-		m.conv = conversation{}
-		if m.peek.key == key {
-			return nil
-		}
-		m.peek = peekState{key: key}
-		return m.peekCmd(e, a, key)
-	}
-	m.peek = peekState{}
-	if m.conv.key == key {
-		return nil
-	}
-	m.conv = conversation{key: key, follow: true}
-	c := m.dial(e)
-	if c == nil {
-		m.conv.loaded, m.conv.err = true, e.Name+" is unreachable"
-		return nil
-	}
-	id := a.ID
-	return func() tea.Msg {
-		var res proto.TranscriptResult
-		err := c("transcript.read", proto.TranscriptParams{AgentRef: proto.AgentRef{Agent: id}, Limit: transcriptLimit}, &res)
-		return transcriptMsg{key, res, err}
-	}
-}
-
-// peekCmd asks for the last lines of a shell's pane, as many as the panel holds.
-func (m *Model) peekCmd(e *env, a *proto.AgentView, key string) tea.Cmd {
-	c := m.dial(e)
-	if c == nil {
-		return nil
-	}
-	id, lines := a.ID, max(5, m.panelHeight())
-	return func() tea.Msg {
-		var res proto.PeekResult
-		err := c("agent.peek", proto.PeekParams{AgentRef: proto.AgentRef{Agent: id}, Lines: lines}, &res)
-		return peekMsg{key, res.Text, err}
-	}
-}
-
-// peekIfShell refreshes the glance on each tick while a shell stays selected.
-func (m *Model) peekIfShell() tea.Cmd {
-	e, a := m.env(), m.target()
-	if e == nil || a == nil || !m.isShell(a) {
-		return nil
-	}
-	key := e.Name + "/" + a.ID
-	if m.peek.key != key {
-		return nil
-	}
-	return m.peekCmd(e, a, key)
 }
 
 // Calls.
@@ -1191,13 +1051,13 @@ func (m *Model) enter() tea.Cmd {
 		}
 		return nil
 	}
-	if m.isShell(a) || (a.Ask != nil && a.Ask.Kind != "permission") {
-		if ok, _ := m.deskable(a); ok {
-			return m.pull(a, true)
-		}
-		return m.focusAgent()
+	// The desk is the only way to look at an agent: its real pane comes
+	// beside eg with the keys. Where it cannot come (outside tmux, inside
+	// this machine's container), attach is the handoff.
+	if ok, _ := m.deskable(a); ok {
+		return m.pull(a, true)
 	}
-	return m.setFocus(focusPrompt)
+	return m.focusAgent()
 }
 
 // deskable says whether an agent can be pulled onto this desk: eg runs
@@ -1657,7 +1517,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.envs[msg.env].Err = ""
 		}
 		m.rebuild()
-		return m, m.sync()
+		return m, nil
 	case eventMsg:
 		if msg.env >= len(m.envs) {
 			return m, nil
@@ -1671,49 +1531,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, m.listenEnv(e)
 		case "transcript":
-			if ev.Agent != nil && m.conv.key == e.Name+"/"+ev.Agent.ID {
-				m.appendEntries(ev.Entries)
-			}
-			return m, m.listenEnv(e)
+			return m, m.listenEnv(e) // eg log reads conversations; the TUI does not
 		}
 		m.applyEvent(e, ev)
 		if ev.Type == "resync" {
 			return m, tea.Batch(m.reloadEnv(e, false), m.listenEnv(e))
 		}
-		return m, tea.Batch(m.listenEnv(e), m.sync())
-	case transcriptMsg:
-		if msg.key != m.conv.key {
-			return m, nil
-		}
-		m.conv.loaded = true
-		if msg.err != nil {
-			m.conv.err = msg.err.Error()
-			return m, nil
-		}
-		// Entries pushed while the read was in flight stay, after the read's tail.
-		seen := map[string]bool{}
-		for _, en := range msg.res.Entries {
-			if en.ID != "" {
-				seen[en.ID] = true
-			}
-		}
-		pushed := m.conv.entries
-		m.conv.entries = msg.res.Entries
-		for _, en := range pushed {
-			if en.ID == "" || !seen[en.ID] {
-				m.conv.entries = append(m.conv.entries, en)
-			}
-		}
-		return m, nil
-	case peekMsg:
-		if msg.key == m.peek.key {
-			if msg.err != nil {
-				m.peek.text = "(" + msg.err.Error() + ")"
-			} else {
-				m.peek.text = msg.text
-			}
-		}
-		return m, nil
+		return m, m.listenEnv(e)
 	case disconnect:
 		if msg.env >= len(m.envs) {
 			return m, nil
@@ -1759,40 +1583,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			word = "connected"
 		}
 		e.Client, e.Err = msg.c, ""
-		m.conv, m.peek = conversation{}, peekState{} // read again over the new connection
 		m.flash, m.flashAt = e.Name+": "+word, time.Now()
 		return m, tea.Batch(m.reloadEnv(e, false), m.listenEnv(e))
-	case tea.MouseWheelMsg:
-		// The wheel over the panel scrolls the conversation, three lines a notch.
-		mo := msg.Mouse()
-		if mo.X > m.listW && m.inBody(mo.Y) {
-			id := "nav.down"
-			if mo.Button == tea.MouseWheelUp {
-				id = "nav.up"
-			}
-			for i := 0; i < 3; i++ {
-				m.scrollPanel(id)
-			}
-		}
-		return m, nil
 	case tea.MouseClickMsg:
-		mo := msg.Mouse()
-		if mo.Button == tea.MouseLeft && m.width >= 100 && (mo.X == m.listWidth() || mo.X == m.listWidth()-1) && m.inBody(mo.Y) {
-			m.dragging = true // the divider: drag to resize the list
-			return m, nil
-		}
-		return m.click(mo)
-	case tea.MouseMotionMsg:
-		if m.dragging {
-			m.listPref = max(20, min(msg.Mouse().X, m.width-40))
-		}
-		return m, nil
-	case tea.MouseReleaseMsg:
-		if m.dragging {
-			m.dragging = false
-			return m, m.setListWidth(msg.Mouse().X)
-		}
-		return m, nil
+		return m.click(msg.Mouse())
 	case tea.PasteMsg:
 		if m.mode == modeNav && m.focus == focusPrompt {
 			m.line.SetValue(m.line.Value() + strings.ReplaceAll(msg.Content, "\n", " "))
@@ -1809,7 +1603,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tickMsg:
 		m.reapTunnels()
-		return m, tea.Batch(tick(), m.peekIfShell(), m.syncRemoteDesk())
+		return m, tea.Batch(tick(), m.syncRemoteDesk())
 	case remotePulled:
 		if m.remoteDesk == nil {
 			m.remoteDesk = map[string]proto.DeskRemote{}
@@ -1886,26 +1680,6 @@ func (m *Model) adoptRemoteDesk(on []proto.DeskRemote) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// appendEntries adds pushed lines to the conversation, skipping ones already
-// held by id, and keeps the panel at the end while it follows.
-func (m *Model) appendEntries(entries []proto.Entry) {
-	have := map[string]bool{}
-	for _, en := range m.conv.entries {
-		if en.ID != "" {
-			have[en.ID] = true
-		}
-	}
-	for _, en := range entries {
-		if en.ID != "" && have[en.ID] {
-			continue
-		}
-		m.conv.entries = append(m.conv.entries, en)
-	}
-	if n := len(m.conv.entries); n > 5*transcriptLimit {
-		m.conv.entries = append([]proto.Entry{}, m.conv.entries[n-5*transcriptLimit:]...)
-	}
-}
-
 func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	k := msg.String()
 	switch m.mode {
@@ -1919,7 +1693,7 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case "esc":
 			m.filter, m.mode = "", modeNav
 			m.rebuild()
-			return m, m.sync()
+			return m, nil
 		case "enter":
 			m.mode = modeNav
 			return m, nil
@@ -1928,7 +1702,7 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.input, cmd = m.input.Update(msg)
 		m.filter = m.input.Value()
 		m.rebuild()
-		return m, tea.Batch(cmd, m.sync())
+		return m, cmd
 	case modePalette:
 		switch k {
 		case "esc":
@@ -1952,7 +1726,7 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 					m.flash, m.flashAt = a.Title+": "+why, time.Now()
 					return m, nil
 				}
-				return m, tea.Batch(a.Run(m), m.sync())
+				return m, a.Run(m)
 			}
 			return m, nil
 		}
@@ -1983,7 +1757,7 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	// A digit picks a host: 1 is the first group, and so on.
 	if len(k) == 1 && k[0] >= '1' && k[0] <= '9' && m.pendingKey == "" {
-		return m, tea.Batch(m.pickEnv(int(k[0]-'1')), m.sync())
+		return m, m.pickEnv(int(k[0] - '1'))
 	}
 	// Two-key chords ("g g") wait for their second key.
 	if m.pendingKey != "" {
@@ -2003,24 +1777,7 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			// Escape then a key, faster than the terminal distinguishes: treat as the key.
 			return m.key(tea.KeyPressMsg{Code: msg.Code, Text: strings.TrimPrefix(k, "alt+")})
 		}
-		if k == "esc" && m.focus == focusPanel {
-			return m, m.setFocus(focusList)
-		}
 		return m, nil
-	}
-	if m.focus == focusPanel && strings.HasPrefix(id, "nav.") {
-		m.scrollPanel(id)
-		return m, nil
-	}
-	// In the panel, enter opens or closes the subagent line it marks.
-	if m.focus == focusPanel && id == "agent.enter" {
-		if key := m.panelFold(); key != "" {
-			if m.conv.open == nil {
-				m.conv.open = map[string]bool{}
-			}
-			m.conv.open[key] = !m.conv.open[key]
-			return m, nil
-		}
 	}
 	for _, a := range m.actions() {
 		if a.ID == id {
@@ -2028,7 +1785,7 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m.flash, m.flashAt = a.Title+": "+why, time.Now()
 				return m, nil
 			}
-			return m, tea.Batch(a.Run(m), m.sync())
+			return m, a.Run(m)
 		}
 	}
 	return m, nil
@@ -2051,7 +1808,7 @@ func (m *Model) promptKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.setFocus(focusList)
 	case "enter":
-		return m, tea.Batch(m.submitLine(), m.sync())
+		return m, m.submitLine()
 	case "up", "down":
 		// Up above the first row selects nothing, so a line can start a
 		// thread in the only workspace even when every row is a thread.
@@ -2066,7 +1823,7 @@ func (m *Model) promptKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		default:
 			m.move(1)
 		}
-		return m, m.sync()
+		return m, nil
 	case "?":
 		if m.line.Value() == "" {
 			m.mode = modeHelp
@@ -2245,7 +2002,8 @@ func extrasEqual(a, b map[string]proto.Extras) bool {
 	return string(x) == string(y)
 }
 
-// click selects a row, focuses the panel, or focuses the prompt, by where it lands.
+// click selects a row, or focuses the prompt, by where it lands; a click
+// on the selected heading folds it.
 func (m *Model) click(mo tea.Mouse) (tea.Model, tea.Cmd) {
 	if m.mode != modeNav || mo.Button != tea.MouseLeft {
 		return m, nil
@@ -2256,25 +2014,14 @@ func (m *Model) click(mo tea.Mouse) (tea.Model, tea.Cmd) {
 	if !m.inBody(mo.Y) {
 		return m, nil
 	}
-	listW := m.listWidth()
-	if mo.X < listW {
-		row := mo.Y - m.bodyTop() + m.scroll()
-		if row >= 0 && row < len(m.rows) && m.rows[row].selectable() {
-			r := m.rows[row]
-			if row == m.cursor && (r.envHeader || r.wsID != "" || r.thread != nil) {
-				return m, tea.Batch(m.toggleEnv(), m.sync()) // clicking a selected header folds it
-			}
-			m.cursor = row
-			m.afterMove()
-			if m.focus == focusPanel {
-				m.setFocus(focusList)
-			}
-			return m, m.sync()
+	row := mo.Y - m.bodyTop() + m.scroll()
+	if row >= 0 && row < len(m.rows) && m.rows[row].selectable() {
+		r := m.rows[row]
+		if row == m.cursor && (r.envHeader || r.wsID != "" || r.thread != nil) {
+			return m, m.toggleEnv()
 		}
-		return m, nil
-	}
-	if listW < m.width && m.target() != nil {
-		return m, m.setFocus(focusPanel)
+		m.cursor = row
+		m.afterMove()
 	}
 	return m, nil
 }

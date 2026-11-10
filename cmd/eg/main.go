@@ -77,6 +77,7 @@ import (
 	"github.com/nornscode/egdir/internal/store"
 	"github.com/nornscode/egdir/internal/supervisor"
 	"github.com/nornscode/egdir/internal/tmux"
+	"github.com/nornscode/egdir/internal/transcript"
 	"github.com/nornscode/egdir/internal/tui"
 )
 
@@ -1811,19 +1812,21 @@ func askLine(a proto.Ask) string {
 const logDefault = 40
 
 func cmdLog(ctx context.Context, c *client.Client, args []string) error {
+	args, open := cutFlag(args, "-a")
 	if len(args) < 1 || len(args) > 2 {
-		return fmt.Errorf("usage: eg log AGENT [N]")
+		return fmt.Errorf("usage: eg log AGENT [N] [-a]")
 	}
 	n, err := limitArg(args, 1)
 	if err != nil {
 		return err
 	}
-	return printTranscript(ctx, c, proto.AgentRef{Agent: args[0]}, n)
+	return printTranscript(ctx, c, proto.AgentRef{Agent: args[0]}, n, open)
 }
 
 func cmdThreadLog(ctx context.Context, c *client.Client, args []string) error {
+	args, open := cutFlag(args, "-a")
 	if len(args) < 1 || len(args) > 2 {
-		return fmt.Errorf("usage: eg thread log THREAD [N]")
+		return fmt.Errorf("usage: eg thread log THREAD [N] [-a]")
 	}
 	n, err := limitArg(args, 1)
 	if err != nil {
@@ -1841,7 +1844,21 @@ func cmdThreadLog(ctx context.Context, c *client.Client, args []string) error {
 	if !ok {
 		return fmt.Errorf("thread %s/%s has no agent window to read", threadWorkspace(t), t.Name)
 	}
-	return printTranscript(ctx, c, proto.AgentRef{Agent: a.ID}, n)
+	return printTranscript(ctx, c, proto.AgentRef{Agent: a.ID}, n, open)
+}
+
+// cutFlag takes flag out of args, wherever it is, and says whether it was there.
+func cutFlag(args []string, flag string) ([]string, bool) {
+	var out []string
+	found := false
+	for _, a := range args {
+		if a == flag {
+			found = true
+			continue
+		}
+		out = append(out, a)
+	}
+	return out, found
 }
 
 // limitArg is args[i] as a count, or the default when absent.
@@ -1856,7 +1873,7 @@ func limitArg(args []string, i int) (int, error) {
 	return n, nil
 }
 
-func printTranscript(ctx context.Context, c *client.Client, ref proto.AgentRef, limit int) error {
+func printTranscript(ctx context.Context, c *client.Client, ref proto.AgentRef, limit int, open bool) error {
 	var res proto.TranscriptResult
 	if err := c.Call(ctx, "transcript.read", proto.TranscriptParams{AgentRef: ref, Limit: limit}, &res); err != nil {
 		return err
@@ -1865,21 +1882,47 @@ func printTranscript(ctx context.Context, c *client.Client, ref proto.AgentRef, 
 		fmt.Println("nothing in the conversation yet")
 		return nil
 	}
-	printEntries(os.Stdout, res.Entries, termWidth())
+	printEntries(os.Stdout, res.Entries, termWidth(), open)
 	return nil
 }
 
-// printEntries writes one line per entry, cut to width columns:
+// printEntries writes one line per entry, cut to width columns. A
+// subagent's lines fold under the call that started it, as one line with
+// its name and a count; open prints them there instead, set in:
 //
 //	10:36 assistant  Hello. I'm here…
-//	10:37 tool  Bash go test ./...
+//	10:37 tool  Agent find the key
+//	      ▸ Explore · 14 entries
 //	10:38 ask  permission Bash rm -rf build
-func printEntries(w io.Writer, entries []proto.Entry, width int) {
-	for _, e := range entries {
-		if e.Side != "" {
-			continue // a subagent's line; the conversation panel folds them
+func printEntries(w io.Writer, entries []proto.Entry, width int, open bool) {
+	f := transcript.Fold(entries)
+	fold := func(key string) {
+		kids := f.Groups[key]
+		if len(kids) == 0 {
+			return
+		}
+		if !open {
+			count := fmt.Sprintf("%d entries", len(kids))
+			if len(kids) == 1 {
+				count = "1 entry"
+			}
+			fmt.Fprintln(w, cut("      ▸ "+f.Names[key]+" · "+count, width))
+			return
+		}
+		fmt.Fprintln(w, cut("      ▾ "+f.Names[key], width))
+		for _, k := range kids {
+			fmt.Fprintln(w, cut("      │ "+entryLine(k), width))
+		}
+	}
+	for _, e := range f.Main {
+		if e.Role == transcript.RoleFold {
+			fold(e.Call)
+			continue
 		}
 		fmt.Fprintln(w, cut(entryLine(e), width))
+		if e.Role == transcript.RoleTool && e.Subagent != "" {
+			fold(e.Call)
+		}
 	}
 }
 
@@ -1940,7 +1983,7 @@ const threadUsage = `eg thread: one piece of work inside a workspace, on its own
   eg thread resume THREAD   start its workspace if it is stopped and resume its agent's conversation
   eg thread ls [-a]         open threads with their rolled-up state (-a: closed ones too)
   eg thread show THREAD     one thread in detail, with its windows
-  eg thread log THREAD [N]  the last N entries of its agent's conversation (default 40)
+  eg thread log THREAD [N] [-a]  the last N entries of its agent's conversation (default 40)
   eg thread close THREAD    close it: its windows and worktrees go, the branch and transcript stay
   eg thread pr THREAD       in each repository its branch changed, push the branch and open a draft
                             pull request with gh against the default branch, titled THREAD, the
@@ -2003,7 +2046,8 @@ const usage = `eg: egdir's agent harness
   eg daemon               run the supervisor in the foreground
   eg ls [-a] [--json]     workspaces, threads, and windows with state (-a: every host)
   eg show AGENT           one agent in detail, with recent events
-  eg log AGENT [N]        the last N entries of the agent's conversation (default 40)
+  eg log AGENT [N] [-a]   the last N entries of the agent's conversation (default 40);
+                          a subagent's lines fold under its call, -a prints them
   eg attention            threads and agents that need a person
   eg focus AGENT          hand this terminal (or tmux client) to the agent
   eg back [TTY]           return a tmux client to its overview (prefix+g); on the desk, to eg's pane

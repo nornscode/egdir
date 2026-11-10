@@ -131,6 +131,15 @@ host = "me@box"
 		t.Fatal("env.toggle should not survive as an action")
 	}
 
+	// The panel's keys are gone with it; an old file still loads.
+	cfg, err = LoadFile(write(t, "[keys]\n\"panel.focus\" = [\"l\"]\n\"view.list_wider\" = [\">\"]\n"))
+	if err != nil || len(cfg.Warnings) != 2 || !strings.Contains(cfg.Warnings[0], "gone with the conversation panel") {
+		t.Fatal(err, cfg.Warnings)
+	}
+	if _, kept := cfg.Keys["panel.focus"]; kept {
+		t.Fatal("panel.focus survived")
+	}
+
 	cfg, err = LoadFile(write(t, "[remote]\nhost = \"me@box\"\n"))
 	if err != nil || len(cfg.Warnings) != 1 || !strings.Contains(cfg.Warnings[0], "[hosts.box]") {
 		t.Fatal(err, cfg.Warnings)

@@ -479,7 +479,7 @@ func TestEntriesOnePerLine(t *testing.T) {
 		{Role: "user", Text: "fix it"},
 	}
 	var buf bytes.Buffer
-	printEntries(&buf, entries, 60)
+	printEntries(&buf, entries, 60, false)
 	want := strings.Join([]string{
 		"10:36 assistant  Hello. I'm here to help with the login flo…",
 		"10:37 tool  Bash go test ./...",
@@ -495,6 +495,40 @@ func TestEntriesOnePerLine(t *testing.T) {
 	}
 	if got := cut("short", 0); got != "short" {
 		t.Fatalf("width 0 leaves it: %q", got)
+	}
+}
+
+// A subagent's lines fold under the call that started it, in eg log too;
+// -a prints them there, set in.
+func TestLogFoldsSubagents(t *testing.T) {
+	entries := []proto.Entry{
+		{Role: "user", Text: "find the key"},
+		{Role: "tool", Tool: "Agent", Arg: "find the key", Call: "toolu_a", Subagent: "Explore"},
+		{Role: "user", Text: "Search for the dedupe key.", Side: "a1b2", Parent: "toolu_a"},
+		{Role: "tool", Tool: "Grep", Arg: "dedupe", Side: "a1b2", Parent: "toolu_a"},
+		{Role: "assistant", Text: "It is in store.go."},
+		{Role: "assistant", Text: "early", Side: "a9", Parent: "toolu_gone"},
+	}
+	var buf bytes.Buffer
+	printEntries(&buf, entries, 80, false)
+	want := strings.Join([]string{
+		"--:-- user  find the key",
+		"--:-- tool  Agent find the key",
+		"      ▸ Explore · 2 entries",
+		"--:-- assistant  It is in store.go.",
+		"      ▸ subagent · 1 entry",
+		"",
+	}, "\n")
+	if got := buf.String(); got != want {
+		t.Fatalf("folded:\n%s\nwant:\n%s", got, want)
+	}
+	buf.Reset()
+	printEntries(&buf, entries, 80, true)
+	if got := buf.String(); !strings.Contains(got, "      ▾ Explore\n      │ --:-- user  Search for the dedupe key.\n      │ --:-- tool  Grep dedupe\n") {
+		t.Fatalf("open:\n%s", got)
+	}
+	if args, ok := cutFlag([]string{"-a", "egdir", "5"}, "-a"); !ok || len(args) != 2 {
+		t.Fatalf("cutFlag: %v %v", args, ok)
 	}
 }
 

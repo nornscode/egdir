@@ -68,7 +68,6 @@ func testModel(st proto.State) (*Model, *fake) {
 	m.envs = []*env{{Host: Host{Name: "box"}}}
 	m.envs[0].state = st
 	m.rebuild()
-	run(m, m.sync())
 	return m, f
 }
 
@@ -689,114 +688,6 @@ func TestPromptSendsToTheSelectedAgentOrThread(t *testing.T) {
 	}
 }
 
-func TestSelectingAnAgentReadsItsConversation(t *testing.T) {
-	m, f := testModel(mixedState())
-	f.replies["transcript.read"] = func(params, out any) error {
-		*out.(*proto.TranscriptResult) = proto.TranscriptResult{Entries: []proto.Entry{
-			{ID: "u1", Role: "user", Text: "fix the login"},
-			{ID: "t1", Role: "tool", Tool: "Bash", Arg: "go test ./..."},
-			{ID: "r1", Role: "result", Text: "ok\nok\nok\nok"},
-			{ID: "s1", Role: "assistant", Text: "Done. The login form now validates."},
-		}, Complete: true}
-		return nil
-	}
-	m.selectID("a1")
-	run(m, m.sync())
-	c, ok := f.last("transcript.read")
-	if !ok || c.params.(proto.TranscriptParams).Agent != "a1" || c.params.(proto.TranscriptParams).Limit != 200 {
-		t.Fatalf("read: %+v", c)
-	}
-	if !m.conv.loaded || len(m.conv.entries) != 4 {
-		t.Fatalf("conv %+v", m.conv)
-	}
-	text := ansi.Strip(m.View().Content)
-	for _, want := range []string{"> fix the login", "Bash  go test ./...", "Done. The login form"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("panel lacks %q:\n%s", want, text)
-		}
-	}
-	if strings.Count(text, "ok") > 2 {
-		t.Fatal("a result is cut to two lines")
-	}
-	// Pushed entries append, once each; another agent's do not.
-	m.Update(eventMsg{0, proto.Event{Type: "transcript", Agent: &proto.AgentView{Agent: model.Agent{ID: "a1"}}, Entries: []proto.Entry{{ID: "s2", Role: "assistant", Text: "Anything else?"}, {ID: "s1", Role: "assistant", Text: "dup"}}}})
-	m.Update(eventMsg{0, proto.Event{Type: "transcript", Agent: &proto.AgentView{Agent: model.Agent{ID: "a3"}}, Entries: []proto.Entry{{ID: "x", Role: "assistant", Text: "not mine"}}}})
-	if len(m.conv.entries) != 5 || m.conv.entries[4].ID != "s2" {
-		t.Fatalf("after pushes: %+v", m.conv.entries)
-	}
-	// The supervisor saying "not implemented" degrades to a line, not a crash.
-	f.replies["transcript.read"] = func(params, out any) error {
-		return &proto.Error{Code: proto.ErrUnavailable, Message: "not implemented"}
-	}
-	m.selectID("a3")
-	run(m, m.sync())
-	if !strings.Contains(ansi.Strip(m.View().Content), "no conversation: unavailable: not implemented") {
-		t.Fatal("an unavailable transcript should say so in the panel")
-	}
-}
-
-func TestConversationScrollBounds(t *testing.T) {
-	m, _ := testModel(mixedState())
-	m.selectID("a1")
-	run(m, m.sync())
-	var entries []proto.Entry
-	for i := 0; i < 60; i++ {
-		entries = append(entries, proto.Entry{Role: "assistant", Text: "line"})
-	}
-	m.conv.entries, m.conv.loaded = entries, true
-	body := m.panelHeight() - 2
-	maxStart := 60 - body
-	press(m, "l")
-	if m.focus != focusPanel {
-		t.Fatalf("l focuses the panel, got %v", m.focus)
-	}
-	if m.convStart(60, body) != maxStart {
-		t.Fatal("following means the end is shown")
-	}
-	before := m.cursor
-	press(m, "k")
-	if m.cursor != before {
-		t.Fatal("k in the panel must not move the list")
-	}
-	if m.conv.follow || m.conv.scroll != maxStart-1 {
-		t.Fatalf("k: follow %v scroll %d", m.conv.follow, m.conv.scroll)
-	}
-	press(m, "ctrl+u")
-	press(m, "g")
-	press(m, "g")
-	if m.conv.scroll != 0 {
-		t.Fatalf("g g should reach the top, got %d", m.conv.scroll)
-	}
-	press(m, "ctrl+u")
-	if m.conv.scroll != 0 {
-		t.Fatal("scrolling above the top stays at 0")
-	}
-	press(m, "G")
-	if !m.conv.follow || m.conv.scroll != maxStart {
-		t.Fatalf("G follows again: %+v", m.conv)
-	}
-	press(m, "j")
-	if !m.conv.follow {
-		t.Fatal("j past the end keeps following")
-	}
-	press(m, "h")
-	if m.focus != focusList {
-		t.Fatal("h returns the keys to the list")
-	}
-	// Moving to a shell drops the conversation; coming back reads it again, following.
-	press(m, "l")
-	press(m, "k")
-	press(m, "h")
-	press(m, "j")
-	if a := m.selected(); a == nil || a.ID != "a2" || m.conv.key != "" || m.peek.key != "box/a2" {
-		t.Fatalf("on the shell: %+v conv %q peek %q", a, m.conv.key, m.peek.key)
-	}
-	press(m, "k")
-	if m.conv.key != "box/a1" || !m.conv.follow {
-		t.Fatalf("back on a1: %+v", m.conv)
-	}
-}
-
 func TestNextAttentionVisitsThreadsThenLooseAgents(t *testing.T) {
 	st := mixedState()
 	st.Threads[0].Activity, st.Threads[0].Attention, st.Threads[0].Waiting = model.ActivityWaiting, model.AttentionWaiting, "Allow Bash?"
@@ -896,51 +787,44 @@ func TestQuestionAskSaysEnterAndEnterAttaches(t *testing.T) {
 	if _, ok := f.last("agent.send"); ok {
 		t.Fatal("digits answer only permission asks")
 	}
-	// Without an ask, Enter on an agent types to it.
-	m.envs[0].state.Agents[0].Ask = nil
-	m.selectID("a1")
-	press(m, "enter")
-	if m.focus != focusPrompt {
-		t.Fatal("enter on an agent focuses the prompt")
-	}
 }
 
-func TestShellRowPeeksAndEnterAttaches(t *testing.T) {
+// The desk is the only mode: Enter on any agent or shell pulls its real
+// pane beside eg with the keys; with no desk (outside tmux) it attaches.
+// Nothing reads a conversation or peeks at a pane.
+func TestEnterPullsAnyAgentOntoTheDesk(t *testing.T) {
 	m, f := testModel(mixedState())
-	f.replies["agent.peek"] = func(params, out any) error {
-		*out.(*proto.PeekResult) = proto.PeekResult{Text: "$ ls\nmain.go  go.mod\n$ \n"}
-		return nil
-	}
-	before := len(f.calls)
-	m.selectID("a2")
-	run(m, m.sync())
-	c, ok := f.last("agent.peek")
-	if !ok || c.params.(proto.PeekParams).Agent != "a2" || c.params.(proto.PeekParams).Lines < 5 {
-		t.Fatalf("peek: %+v (%v)", c, f.methods())
-	}
-	for _, c := range f.calls[before:] {
-		if c.method == "transcript.read" {
-			t.Fatal("a shell has no transcript to read")
+	m.envs[0].client = proto.ClientInfo{TTY: "/dev/pts/1", Overview: "@1", Pane: "%1"}
+	for _, id := range []string{"a1", "a2", "a3"} {
+		for i := range m.envs[0].state.Agents {
+			m.envs[0].state.Agents[i].PaneID = "%" + m.envs[0].state.Agents[i].ID
+		}
+		m.rebuild()
+		m.selectID(id)
+		f.calls = nil
+		press(m, "esc")
+		press(m, "enter")
+		c, ok := f.last("desk.pull")
+		if !ok || c.params.(proto.DeskParams).Agent != id || !c.params.(proto.DeskParams).Select {
+			t.Fatalf("enter on %s: %v", id, f.methods())
+		}
+		for _, c := range f.calls {
+			if c.method == "transcript.read" || c.method == "agent.peek" {
+				t.Fatalf("enter on %s asked for %s", id, c.method)
+			}
 		}
 	}
-	text := ansi.Strip(m.View().Content)
-	if !strings.Contains(text, "main.go  go.mod") || !strings.Contains(text, "shell") {
-		t.Fatalf("peek not rendered:\n%s", text)
-	}
-	n := len(f.calls)
-	run(m, m.peekIfShell())
-	if len(f.calls) != n+1 || f.calls[n].method != "agent.peek" {
-		t.Fatal("each tick peeks again while the shell stays selected")
-	}
-	press(m, "esc")
+	// A container agent on this machine cannot come; enter attaches.
+	m.selectID("a4")
 	press(m, "enter")
 	if _, ok := f.last("agent.focus"); !ok {
-		t.Fatal("enter on a shell attaches")
+		t.Fatalf("enter on a container agent: %v", f.methods())
 	}
-	m.selectID("a1")
-	run(m, m.sync())
-	if m.peek.key != "" {
-		t.Fatal("leaving the shell drops the glance")
+	// eg's pane is the list, the prompt, and the footer: one column, no divider.
+	for _, l := range view(m) {
+		if strings.Contains(l, "│") {
+			t.Fatalf("a panel divider is drawn: %q", l)
+		}
 	}
 }
 
@@ -1193,7 +1077,7 @@ func TestServersAndTunnelsAreRowsAndGoneIsHidden(t *testing.T) {
 			m.afterMove()
 		}
 	}
-	if m.selected() != nil || m.selectedItem() == nil || !strings.Contains(m.viewPanel(80, 10), "server on :4000") {
+	if m.selected() != nil || m.selectedItem() == nil {
 		t.Fatal("server item detail")
 	}
 }
@@ -1523,64 +1407,6 @@ func TestThreadServeActionAndTheFailedMark(t *testing.T) {
 	}
 }
 
-// A subagent's entries show as one line under the call that started it;
-// enter in the panel opens it in place, and enter again closes it.
-func TestSubagentFoldsUnderItsCall(t *testing.T) {
-	m, _ := testModel(mixedState())
-	m.selectID("a1")
-	run(m, m.sync())
-	m.conv.entries = []proto.Entry{
-		{ID: "u1", Role: "user", Text: "find the key"},
-		{ID: "t1", Role: "tool", Tool: "Agent", Arg: "find the key", Call: "toolu_a", Subagent: "Explore"},
-		{ID: "r1", Role: "result", Text: "It is in store.go.", Call: "toolu_a"},
-		{ID: "s1", Role: "user", Text: "Search for the dedupe key.", Side: "a1b2", Parent: "toolu_a"},
-		{ID: "s2", Role: "tool", Tool: "Grep", Arg: "dedupe", Side: "a1b2", Parent: "toolu_a"},
-		{ID: "a2", Role: "assistant", Text: "It is in store.go."},
-	}
-	m.conv.loaded = true
-	view := func() string { return ansi.Strip(m.View().Content) }
-	if v := view(); !strings.Contains(v, "▸ Explore · 2 entries") || strings.Contains(v, "Search for the dedupe key.") {
-		t.Fatalf("folded:\n%s", v)
-	}
-	// Enter on the list still does what it did; in the panel it opens the fold.
-	press(m, "l")
-	if m.panelFold() != "toolu_a" {
-		t.Fatalf("marked fold: %q", m.panelFold())
-	}
-	press(m, "enter")
-	v := view()
-	if !strings.Contains(v, "▾ Explore · 2 entries") || !strings.Contains(v, "│ > Search for the dedupe key.") || !strings.Contains(v, "│  Grep  dedupe") {
-		t.Fatalf("unfolded:\n%s", v)
-	}
-	if strings.Index(v, "▾ Explore") > strings.Index(v, "Search for the dedupe") {
-		t.Fatal("the subagent's lines must sit under its line")
-	}
-	press(m, "enter")
-	if v := view(); !strings.Contains(v, "▸ Explore") || strings.Contains(v, "Search for the dedupe key.") {
-		t.Fatalf("folded again:\n%s", v)
-	}
-}
-
-// Subagent lines whose call is not held, or that name none, still fold.
-func TestOrphanSubagentLinesFold(t *testing.T) {
-	main, groups, _ := splitSubagents([]proto.Entry{
-		{ID: "s1", Role: "assistant", Text: "early", Side: "a9", Parent: "toolu_gone"},
-		{ID: "u1", Role: "user", Text: "hi"},
-		{ID: "t1", Role: "tool", Tool: "Task", Call: "toolu_b", Subagent: "agent"},
-		{ID: "s2", Role: "assistant", Text: "inline", Side: "-"},
-	})
-	if len(main) != 3 || main[0].Role != "fold" || main[0].Call != "toolu_gone" {
-		t.Fatalf("main: %+v", main)
-	}
-	if len(groups["toolu_gone"]) != 1 || len(groups["toolu_b"]) != 1 || groups["toolu_b"][0].Side != "" {
-		t.Fatalf("groups: %+v", groups)
-	}
-	lines, folds := convLines([]proto.Entry{{Role: "fold", Call: "x"}}, 40, nil)
-	if len(lines) != 0 || len(folds) != 0 {
-		t.Fatal("an empty fold draws nothing")
-	}
-}
-
 // reviewState is mixedState with fix-login stopped and in review, and a
 // second thread that is blocked.
 func reviewState() proto.State {
@@ -1699,7 +1525,6 @@ func TestHeldThreadShowsNote(t *testing.T) {
 	st := reviewState()
 	st.Threads[0].Held, st.Threads[0].Note = true, "after the design review"
 	m, _ := testModel(st)
-	m.listPref = 70
 	if v := ansi.Strip(m.View().Content); !strings.Contains(v, "held: after the design review") {
 		t.Fatalf("held row:\n%s", v)
 	}
@@ -1710,7 +1535,6 @@ func TestPlannedThreadRowAndEnter(t *testing.T) {
 	st := mixedState()
 	st.Threads = append(st.Threads, proto.ThreadView{Thread: model.Thread{ID: "th2", WorkspaceID: "main", Name: "tidy", Planned: true, Prompt: "tidy the store", Components: []string{"egdir"}, CreatedAt: time.Now()}, Workspace: "main"})
 	m, f := testModel(st)
-	m.listPref = 70
 	for i, r := range m.rows {
 		if r.thread != nil && r.thread.ID == "th2" {
 			m.moveTo(i)
@@ -1720,7 +1544,7 @@ func TestPlannedThreadRowAndEnter(t *testing.T) {
 		t.Fatalf("selected: %+v", m.rows[m.cursor])
 	}
 	v := ansi.Strip(m.View().Content)
-	if !strings.Contains(v, "◌ tidy") || !strings.Contains(v, "tidy the store") || !strings.Contains(v, "enter starts it") {
+	if !strings.Contains(v, "◌ tidy") || !strings.Contains(v, "tidy the store") {
 		t.Fatalf("planned row and panel:\n%s", v)
 	}
 	press(m, "enter")
