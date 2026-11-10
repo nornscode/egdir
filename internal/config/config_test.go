@@ -200,3 +200,17 @@ func TestSharedKeysValidate(t *testing.T) {
 		t.Fatal("a key shared by actions for the same row should be refused")
 	}
 }
+
+func TestStuckAfter(t *testing.T) {
+	if d := Default().Supervisor.StuckAfter.Duration; d != 20*time.Minute {
+		t.Fatalf("default stuck_after %v", d)
+	}
+	p := filepath.Join(t.TempDir(), "eg.toml")
+	if err := os.WriteFile(p, []byte("[supervisor]\nstuck_after = \"45m\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(p)
+	if err != nil || cfg.Supervisor.StuckAfter.Duration != 45*time.Minute {
+		t.Fatalf("stuck_after from the file: %v %v", cfg.Supervisor.StuckAfter, err)
+	}
+}

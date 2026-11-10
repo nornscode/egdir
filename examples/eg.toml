@@ -15,6 +15,7 @@ log        = "~/.local/state/egdir/eg.log"
 poll        = "2s"   # how often the local tmux is read
 containers  = "6s"   # how often managed containers are read (docker exec is slower)
 stale_after = "10m"  # a "working" report older than this shows as working? (stale)
+stuck_after = "20m"  # working with no hook event this long is failed, "no event for 20m"; "0s" never
 forget_gone_after = "168h"  # a window gone this long is dropped from the list; "0s" keeps it forever
 idle_exit = "15m"    # an on-demand daemon (not the box's service) exits after this long with nobody connected
 
