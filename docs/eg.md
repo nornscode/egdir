@@ -291,13 +291,20 @@ On the box the default server is eg's, so nothing is set there.
 ## Managing windows
 
 A workspace's windows are tmux windows, and eg opens, renames, moves and
-closes them: `c` (or `s`) opens a shell named `shell`, asking nothing, in
+closes them: `c` opens a shell named `shell`, asking nothing, in
 the selected thread's worktree or else the selected workspace's folder
 (`shell2` when the name is taken), `e` renames, `[` and `]` swap the
-window with its neighbour, and `D` closes it after a `y`. Agents come only
-from threads: `A` on one, or a line typed at it (Making things, in
-order, below); `eg launch NAME -w main` is the one way to open an agent
-outside a thread, on the box's `main`. The list follows tmux's window order, so a moved window's row
+window with its neighbour, and `D` closes it after a `y`. `s` on a
+thread is its own shell, one window `<thread>-sh` in its first worktree,
+the same one `t` opens: opened when it is missing, pulled onto the desk
+with the keys every time, so the tests you run before shipping run beside
+the agent. When the thread owns services (`eg thread serve`) the shell
+starts with what they were given: `PORT_<COMPONENT>` for each, `PORT`
+when there is one, the `DB_*` settings, `DB_URL_<db>` for each clone, and
+the components' own env. A shell opened before the services keeps the
+environment it had. Agents come only from threads: `A` on one, or a line
+typed at it (Making things, in order, below); `eg launch NAME -w main` is
+the one way to open an agent outside a thread, on the box's `main`. The list follows tmux's window order, so a moved window's row
 moves with it. The CLI has the same verbs: `eg launch`, `eg rename`, `eg
 move` and `eg kill`.
 
@@ -329,7 +336,8 @@ by name with its keys, and an action that does not apply says why.
 | `p`, `P`       | pull the agent's pane onto the desk beside eg; release it to its own window (`desk.clear` in the palette releases them all) |
 | `1` `2` `3`, `y` `n` | answer an open permission ask (shown above the prompt); a digit on an empty prompt line answers too |
 | `tab`, `z`     | fold or unfold this level: the host, workspace, or thread under the cursor (on a window, what holds it) |
-| `c`, `s`       | new shell named `shell` in the selected thread's worktree, else the workspace's folder; asks nothing (`shell.new`) |
+| `c`            | new shell named `shell` in the selected thread's worktree, else the workspace's folder; asks nothing (`shell.new`) |
+| `s`            | the thread's shell, `<thread>-sh` in its first worktree, onto the desk with the keys in it; opened first when it has none, with the ports and database URLs of the services the thread owns (`thread.shell`, `eg thread shell THREAD`) |
 | `e`            | rename the window                                          |
 | `[` `]`        | move the window up or down in its session                 |
 | `D`            | close the window, after a y; a gone window's record is forgotten; on a thread, close the thread; on a workspace's row, stop it (its folder and threads stay) |
