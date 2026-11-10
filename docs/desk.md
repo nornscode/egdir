@@ -187,6 +187,14 @@ splits over eg's buffers; slice A is the frame.
   stuck_after` (default 20 minutes). An API error ends a turn with no
   Stop hook; `AGENTS.md` describes it, and the supervisor should catch
   it and raise attention as `failed`.
+- **Heartbeat** (decided 2026-11-10, after stuck landed): a long turn
+  sends nothing between its prompt and its stop, and today's slice
+  threads worked 20 to 45 minutes on one turn, so stuck alone would mark
+  healthy agents failed. The hook also reports `PostToolUse` as a
+  heartbeat: it refreshes the agent's last-seen time and nothing else.
+  No event row, no state change, no attention, no line in `eg log`.
+  Stuck then means what it says: no tool call and no stop for
+  `stuck_after`.
 
 ### What it is not
 
