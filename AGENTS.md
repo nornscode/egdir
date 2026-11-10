@@ -48,8 +48,9 @@ Everything the CLI does is plain tmux underneath; `tmux list-windows -t main`, `
 `eg` is the Go harness over the same tmux: `eg ls` lists the host's
 workspaces, threads, and windows with their reported state, grouped with a
 heading only where a level has more than one member, `eg attention` the ones
-that need a person, `eg focus AGENT` hands the client to a pane, `eg launch`,
-`eg resume`, `eg interrupt`, `eg send`, `eg peek`, `eg event`, `eg log AGENT`
+that need a person, `eg focus AGENT` hands the client to a pane, `eg launch
+THREAD [-p PROFILE]` adds an agent to a thread (outside one only on the
+box's `main`, with `-w main`), `eg resume`, `eg interrupt`, `eg send`, `eg peek`, `eg event`, `eg log AGENT`
 (its conversation, from the transcript, a subagent's lines folded under its
 call; `-a` prints them). `eg workspace new NAME [--dir DIR]
 [URL|PATH...]` makes a workspace: a folder with each URL cloned and each path
@@ -59,12 +60,15 @@ on the host (a bare REPO is one under `~/projects`) and leaves `main`'s
 windows alone, so new work on that stack is a thread in the new workspace.
 `eg workspace ls|start|stop|rm` list, reopen, kill, and forget them, and
 never delete the folder. `eg thread new NAME [-w WORKSPACE] [-r REPO]...`
-opens a thread (worktrees on one branch, an agent, a window group) over every
-repository in the folder unless `-r` names some; on `main` it is required.
+opens a thread (worktrees on one branch and its shell, `NAME-sh`, with no
+agent) over every repository in the folder unless `-r` names some; on
+`main` it is required. With `-m TEXT` it opens the agent with that brief
+instead; a thread may hold several agents, and its state is the worst of
+theirs.
 `eg thread new NAME -m TEXT --later` plans a thread, a name and a prompt
 with no worktrees or agent yet, and `eg thread start THREAD` opens it.
 `eg thread resume THREAD` starts a stopped workspace and resumes the thread's
-agent; `ls|show|close|log` as before. A thread whose agent stopped with a
+agents; `ls|show|close|log` as before. A thread whose agent stopped with a
 diff that moved since it was last reviewed is in review: `eg attention`
 lists it apart, `eg thread diff THREAD` prints the diff, and `eg thread
 comment THREAD [FILE:LINE] TEXT` and `eg thread hold THREAD [NOTE]` answer
