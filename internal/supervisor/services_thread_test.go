@@ -262,18 +262,33 @@ func TestThreadServe(t *testing.T) {
 		t.Fatalf("t2's window after close t1: %q", out)
 	}
 
-	// down keeps the Postgres while t2 owns a copy; closing t2 then drops its clone.
+	// down keeps the Postgres while t2 owns a copy. t2's directory then
+	// vanishes: the reconcile that closes it stops its copy and drops its
+	// clone, as thread close does.
 	if _, perr := svc.DownWorkspace(ctx, proto.WorkspaceDownParams{WorkspaceRef: proto.WorkspaceRef{Workspace: name}}); perr != nil {
 		t.Fatal(perr)
 	}
 	if state, _ := containerState(ctx, db); state != "running" {
 		t.Fatalf("Postgres %s while t2 serves", state)
 	}
-	if _, perr := svc.ThreadClose(ctx, proto.ThreadCloseParams{ThreadRef: proto.ThreadRef{Thread: t2}}); perr != nil {
-		t.Fatal(perr)
+	if err := os.RemoveAll(filepath.Join(w.Location, "threads", "t2")); err != nil {
+		t.Fatal(err)
+	}
+	svc.Reconcile(ctx)
+	ths, _ := svc.Threads(ctx)
+	for _, th := range ths {
+		if th.ID == t2 && th.Open() {
+			t.Fatal("t2 open after its directory went")
+		}
 	}
 	if strings.Contains(databases(), "\napp_t2\n") {
-		t.Fatal("app_t2 kept after close")
+		t.Fatal("app_t2 kept after t2's directory went")
+	}
+	if out, _ := srv.Display(ctx, "="+name+":", "#{W:#{window_id} }"); strings.Contains(out, r2["api"].Window+" ") {
+		t.Fatalf("t2's window %s still open: %s", r2["api"].Window, out)
+	}
+	if _, err := os.Stat(svc.clonesPath(name, t2)); !os.IsNotExist(err) {
+		t.Fatalf("t2's clone list kept: %v", err)
 	}
 	if all, _ := st.Services(ctx); len(all) != 1 || all[0].Component != dbRow {
 		t.Fatalf("rows at the end: %+v", all)

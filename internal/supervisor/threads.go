@@ -689,15 +689,27 @@ func (s *Service) listThreadDirs(ctx context.Context, w *model.Workspace) (dirs 
 // reconcileThreads brings the rows in line with the threads root: a
 // directory with no row becomes an open thread on branch <name> with its
 // subdirectories as components; a closed row whose directory is back is
-// open again; an open row with no directory is closed.
+// open again; an open row with no directory is closed, and its services
+// stop and its clones drop as `eg thread close` would. Call without s.mu
+// or svcMu held.
 func (s *Service) reconcileThreads(ctx context.Context, w *model.Workspace) {
 	dirs, ok := s.listThreadDirs(ctx, w)
 	if !ok {
 		return
 	}
 	root := s.threadsRoot(w)
+	var closed []string
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer func() {
+		ws := *w
+		s.mu.Unlock()
+		// Outside s.mu: svcMu is taken before it.
+		for _, id := range closed {
+			if s.ownsServices(ctx, ws, id) {
+				s.closeThreadServices(ctx, ws, id)
+			}
+		}
+	}()
 	byName := map[string]*model.Thread{}
 	for _, t := range s.threads {
 		if t.WorkspaceID == w.ID {
@@ -733,6 +745,7 @@ func (s *Service) reconcileThreads(ctx context.Context, w *model.Workspace) {
 			t.ClosedAt = now
 			s.log.Printf("thread %s closed: %s is gone", t.Name, t.Dir)
 			s.putThread(ctx, t)
+			closed = append(closed, t.ID)
 		}
 	}
 }

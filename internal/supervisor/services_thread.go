@@ -297,6 +297,25 @@ func (s *Service) dropThreadService(ctx context.Context, w model.Workspace, row 
 	_ = os.Remove(s.rowEnvPath(w.Name, row))
 }
 
+// ownsServices says whether a thread has anything closeThreadServices
+// would stop or drop, without waiting on svcMu: a reconcile that closes a
+// thread with nothing to clean up does not queue behind a long up.
+func (s *Service) ownsServices(ctx context.Context, w model.Workspace, threadID string) bool {
+	if len(s.clones(w, threadID)) > 0 {
+		return true
+	}
+	rows, err := s.store.Services(ctx)
+	if err != nil {
+		return true
+	}
+	for _, r := range rows {
+		if r.WorkspaceID == w.ID && r.ThreadID == threadID {
+			return true
+		}
+	}
+	return false
+}
+
 // closeThreadServices is what thread.close does to services: every copy the
 // thread owns stops, and every database it cloned is dropped. A Postgres
 // container that is stopped is started for the drop and stopped again.
