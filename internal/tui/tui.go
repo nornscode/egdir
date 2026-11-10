@@ -153,10 +153,12 @@ type Model struct {
 	wide          int    // its width before it folded
 	prefsPath     string // where column and wide are remembered; "" remembers nothing
 	resizePane    func(pane string, width int) error
-	pendingThread string // a thread just asked for; its row is selected when it appears
-	pendingText   string // the first prompt of a thread that still needs its project
-	pendingLater  bool   // and that thread is to be planned, not started
-	pendingName   string // the workspace C is making, or the thread t is, while a second question is open
+	popup         func(client proto.ClientInfo, lines []string) error // help over the whole window; nil draws it in eg's pane
+	windowWidth   func(client proto.ClientInfo) int                   // the client's width, the popup's bound; nil is eg's own
+	pendingThread string                                              // a thread just asked for; its row is selected when it appears
+	pendingText   string                                              // the first prompt of a thread that still needs its project
+	pendingLater  bool                                                // and that thread is to be planned, not started
+	pendingName   string                                              // the workspace C is making, or the thread t is, while a second question is open
 
 	line       textinput.Model // the prompt: the one permanent element
 	input      textinput.Model // the footer line for the filter, the palette, and named prompts
@@ -250,6 +252,8 @@ func Run(cfg config.Config, envs []Host) error {
 	p := readPrefs(m.prefsPath)
 	m.column, m.wide = p.Column, p.Wide
 	m.resizePane = resizeTmux(cfg.Tmux.SocketName)
+	m.popup = popupTmux(cfg.Tmux.SocketName)
+	m.windowWidth = windowWidthTmux(cfg.Tmux.SocketName)
 	for i, e := range envs {
 		ev := &env{Host: e, idx: i}
 		if e.Box == nil {
@@ -1691,6 +1695,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case flashMsg:
 		m.flash, m.flashAt = string(msg), time.Now()
 		return m, nil
+	case helpFallback:
+		m.mode = modeHelp
+		return m, nil
 	case shellOpened:
 		return m, m.shellOpened(msg)
 	case tunnelMsg:
@@ -1937,8 +1944,7 @@ func (m *Model) promptKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "?":
 		if m.line.Value() == "" {
-			m.mode = modeHelp
-			return m, nil
+			return m, m.openHelp()
 		}
 	case "q":
 		if m.line.Value() == "" && len(m.rows) == 0 {

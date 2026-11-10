@@ -552,6 +552,16 @@ func (m *Model) viewPalette(h int) string {
 }
 
 func (m *Model) viewHelp(h int) string {
+	lines := m.helpLines(m.width)
+	for len(lines) < h {
+		lines = append(lines, "")
+	}
+	return strings.Join(lines[:h], "\n")
+}
+
+// helpLines is help laid out for a width: the keys that apply now, the
+// prompt, the desk, and the states.
+func (m *Model) helpLines(width int) []string {
 	// Only the keys that apply to what is selected now; the rest appear
 	// when their row is selected, and the palette lists them all.
 	ids := make([]string, 0, len(m.cfg.Keys))
@@ -569,7 +579,7 @@ func (m *Model) viewHelp(h int) string {
 	for _, id := range ids {
 		idW = max(idW, ansi.StringWidth(id))
 	}
-	titleW := max(20, m.width-1-17-idW-1)
+	titleW := max(20, width-1-17-idW-1)
 	var b strings.Builder
 	b.WriteString(bold.Render(" keys") + dim.Render("  (edit [keys] in "+config.Path()+")") + "\n\n")
 	for _, id := range ids {
@@ -595,11 +605,18 @@ func (m *Model) viewHelp(h int) string {
 	b.WriteString(" " + colors[model.ActivityWorking].Render("● working") + "  " + colors[model.ActivityWaiting].Render("◆ waiting") + "  " +
 		colors[model.ActivityIdle].Render("○ idle") + "  " + colors[model.ActivityFailed].Render("✕ failed") + "  " + dim.Render("$ shell  · done/exited/gone") + "\n")
 	b.WriteString(dim.Render(" ? = reported long ago (not refreshed)   ~ = inferred from tmux, not reported by the agent   ! = needs you") + "\n")
-	lines := strings.Split(b.String(), "\n")
-	for len(lines) < h {
-		lines = append(lines, "")
+	var out []string
+	for _, l := range strings.Split(strings.TrimRight(b.String(), "\n"), "\n") {
+		// Prose wraps to the width, its later lines indented under the first.
+		indent := len(l) - len(strings.TrimLeft(l, " "))
+		for i, w := range strings.Split(ansi.Wrap(l, max(20, width-1-indent-2), ""), "\n") {
+			if i > 0 {
+				w = strings.Repeat(" ", indent+2) + strings.TrimLeft(w, " ")
+			}
+			out = append(out, w)
+		}
 	}
-	return strings.Join(lines[:h], "\n")
+	return out
 }
 
 func (m *Model) viewFooter() string {

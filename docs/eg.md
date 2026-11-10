@@ -319,7 +319,10 @@ no state, and Enter pulls its pane like an agent's.
 ## The keyboard
 
 Navigate mode is the overview. The footer names `?` and `q` and nothing
-else, plus a fresh flash; `?` shows every key; `:` or `ctrl+p` opens the palette, where every action is listed
+else, plus a fresh flash; `?` shows the keys that apply, in a tmux popup
+centred over eg's window as wide as the terminal allows (eg's own pager:
+`j` `k` and space scroll, `q` or `esc` close; drawn in eg's pane under
+`EG_TMUX=no` or where the popup cannot open); `:` or `ctrl+p` opens the palette, where every action is listed
 by name with its keys, and an action that does not apply says why. A key
 that waits for a second one (`g`, for `g g`) shows in the footer what may
 follow it and what each does.
