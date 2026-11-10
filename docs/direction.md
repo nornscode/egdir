@@ -20,8 +20,9 @@ the terminal than open an app.
 
 This page says what "best" means. The plans are [threads.md](threads.md)
 (phase 1, done), [hosts-and-workspaces.md](hosts-and-workspaces.md)
-(phase 2, done), and [services.md](services.md) (phase 3, done but for
-transcript folding).
+(phase 2, done), and [services.md](services.md) (phase 3, done). The
+desk, eg's window with agents' real panes beside it and the review
+queue, is planned in [desk.md](desk.md) and in progress.
 The managed-workspace runtime is in [workspaces.md](workspaces.md) and
 [remote-prototype.md](remote-prototype.md).
 
@@ -351,13 +352,13 @@ screen are the second; owned services and cloned databases the third.
    ports from one counter, `thread serve` gives a thread its own copy on a
    cloned database, `t` and `eg tunnel` carry a port to a laptop, `thread
    pr` opens the drafts, and `workspace adopt` moves a stack out of the
-   box's `main`. Folding subagent lines in the conversation is what is
-   left.
+   box's `main`, and the conversation folds subagent lines under the
+   call that started them.
 1. Install egdir on the workspace box, so `fulla-host` runs there.
 2. Done. Window state from hooks shows in `egdir status`, in `windows`,
    and on the picker rows, and `claude NAME` installs the same hook
-   inside a workspace. Still to do: forward events from inside a
-   workspace to Fulla.
+   inside a workspace; the supervisor forwards the waiting events from
+   inside a workspace to Fulla.
 3. Artifacts as a convention. Research, plan, and review notes live at a
    known path in the workspace, named in the agent's instructions,
    versioned, and exported with the code.

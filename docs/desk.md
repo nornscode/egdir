@@ -1,7 +1,6 @@
 # The desk: the plan
 
-Status: in progress, 2026-11-10. Slice A is on main; slice B is on
-branch `cloud/desk-review`. The
+Status: in progress, 2026-11-10. Slices A and B are on main. The
 reasoning is in [direction.md](direction.md) and in
 [landscape.md](landscape.md): "Do not build or compete with a
 multiplexer." This page is the implementation plan and the brief for

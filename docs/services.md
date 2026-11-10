@@ -1,8 +1,7 @@
 # Services, databases, tunnels, and the box's main: the plan
 
-Status: done, 2026-11-10, but for transcript folding: A to E are built,
-and F's docs, tests, and leftovers. How to use it is under Services in
-[eg.md](eg.md). Phase 3,
+Status: done, 2026-11-10: A to F are built, transcript folding
+included. How to use it is under Services in [eg.md](eg.md). Phase 3,
 after [threads.md](threads.md) and
 [hosts-and-workspaces.md](hosts-and-workspaces.md). Every decision below
 was settled in a design review the same day. Terms are in
@@ -158,7 +157,10 @@ requests.
 
 - Subagent lines (`isSidechain`) are folded under the tool call that
   started them: one line with the subagent's name and a count, Enter
-  on it unfolds. Codex transcripts wait until a Codex profile is in use.
+  on it unfolds. Claude Code writes a subagent to its own file,
+  `<session>/subagents/agent-<id>.jsonl`, read when the call's result
+  names the agent; older versions wrote the lines inline, and both are
+  read. Codex transcripts wait until a Codex profile is in use.
 
 ## Slices
 
@@ -230,7 +232,9 @@ line), `docs/eg.md`, `docs/direction.md` gaps, this page's status.
 
 As built: the docs, the supervisor tests' races, `workspace rm` naming
 the kept volume, and a thread closed by reconcile cleaning up its
-services as `thread close` does. Transcript folding is its own thread.
+services as `thread close` does. Transcript folding landed separately
+(PR 4): a fold keeps a subagent's last 50 entries, and a container's
+subagent files are not read yet.
 
 ## Merge order
 

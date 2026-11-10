@@ -340,7 +340,8 @@ final pass on `docs/eg.md`, `AGENTS.md`, and `direction.md`'s gap 0.
 
 Planned in [hosts-and-workspaces.md](hosts-and-workspaces.md): hosts
 (the rename from environment), workspaces as folders with a session, and
-the blank screen. The items below are phase 3 and follow it.
+the blank screen. The items below are phase 3 and follow it; all of them
+but Codex transcripts are built ([services.md](services.md)).
 
 
 - Owned services: `eg thread serve NAME COMPONENT` runs the recipe's
