@@ -66,6 +66,11 @@ func (s *Service) deskOf(ctx context.Context, c proto.ClientInfo) (window, pane 
 // puts the keys in it.
 func (s *Service) DeskPull(ctx context.Context, p proto.DeskParams) (proto.DeskResult, *proto.Error) {
 	desk, egPane, perr := s.deskOf(ctx, p.Client)
+	if p.Remote != nil {
+		s.log.Printf("desk.pull remote %s/%s onto %s beside %s select=%v follow=%v", p.Remote.Host, p.Remote.Agent, desk, egPane, p.Select, p.Follow)
+	} else {
+		s.log.Printf("desk.pull %s onto %s beside %s select=%v follow=%v", p.Agent, desk, egPane, p.Select, p.Follow)
+	}
 	if perr != nil {
 		return proto.DeskResult{}, perr
 	}
@@ -285,6 +290,11 @@ func (s *Service) restorePlace(ctx context.Context, session, window, next string
 
 // DeskRelease returns the agent's pane to its own window.
 func (s *Service) DeskRelease(ctx context.Context, p proto.DeskParams) (proto.DeskResult, *proto.Error) {
+	if p.Remote != nil {
+		s.log.Printf("desk.release remote %s/%s from %s", p.Remote.Host, p.Remote.Agent, p.Client.Overview)
+	} else {
+		s.log.Printf("desk.release %s from %s follow=%v", p.Agent, p.Client.Overview, p.Follow)
+	}
 	if p.Remote != nil {
 		return s.releaseRemote(ctx, p)
 	}

@@ -32,6 +32,7 @@ func (s *Service) viewerName(key string) string { return "eg-" + key }
 // client itself. From an ordinary terminal it returns argv for the client to
 // exec, and the session to release afterwards.
 func (s *Service) Focus(ctx context.Context, p proto.FocusParams) (proto.FocusResult, *proto.Error) {
+	s.log.Printf("focus %s%s%s client=%q overview=%s bare=%v follow=%v", p.Agent, p.Workspace, p.Window, p.Client.TTY, p.Client.Overview, p.Bare, p.Follow)
 	if p.Agent == "" && p.Window != "" {
 		return s.focusWindow(ctx, p)
 	}
