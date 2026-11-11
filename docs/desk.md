@@ -1,7 +1,7 @@
 # The desk: the plan
 
-Status: in progress again, 2026-11-10: A, B, C, G, H, D, E, F are on main;
-I, J, and the heartbeat are merged; K is open as thread `desk-K` on the box. Each slice says below what was built where it differs from the plan.
+Status: in progress again, 2026-11-11: A, B, C, G, H, D, E, F are on main;
+I, J, and the heartbeat are merged; K is on branch `desk-K`. Each slice says below what was built where it differs from the plan.
 The
 reasoning is in [direction.md](direction.md) and in
 [landscape.md](landscape.md): "Do not build or compete with a
@@ -487,6 +487,30 @@ on the private tmux server: the stage exists after open; eg's width is
 the same before a pull, after it, and after the release; the
 placeholder is back after the last release; a pinned pane and a follow
 split the stage; the list never shows the placeholder.
+
+As built: a pull is `swap-pane` with the placeholder, not a join, so the
+pane takes the stage's place and size in one step and the placeholder,
+now in the pane's old window, is killed. The last release opens the home
+window holding a fresh placeholder and swaps the two, so nothing is
+broken out and split again. A box's attach or a diff runs in the stage's
+own pane (`respawn-pane`), followed by `eg stage --then`, which keeps the
+pane as the stage when it is the last one beside eg and closes it if not,
+so a pager quitting or an ssh ending moves nothing either; a kill or a
+thread close of the last pane respawns it as the stage. The window
+carries `@eg_staged` while eg keeps a stage: the poll puts back a stage
+closed by hand and takes away one whose eg died, and quitting unsets it
+first. From a plain terminal the window opens as the stage and eg splits
+off its left at `desk_width`, and the attach resizes eg in the same
+command, because tmux shares a window's growth between its panes. A
+window that never got a stage, shared or too narrow, behaves as before.
+The TUI asks on its first state rather than its first frame, so a folded
+eg asks at its column's width; the row bar needed nothing. Left: the
+desk following the cursor still joins the new pane under the old one and
+then releases the old one, so the stage's column halves and grows back
+on every follow; swapping the new pane into the old one's place would
+make a follow move nothing. A window that is resized later (attaching
+from a terminal of another size) still shares the change between eg and
+the stage, so eg's width drifts with the terminal there.
 
 ## Merge order
 

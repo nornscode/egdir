@@ -389,14 +389,27 @@ the reasoning). The pane of what the cursor is on comes into the window
 beside eg with `join-pane`, and `break-pane` gives it back.
 The pane keeps its id, so its hooks keep reporting, and two pane options
 (`@eg_home`, `@eg_name`) remember the session and window name it returns
-to. The first pane pulled takes the width beyond `[tmux] desk_width`
-(48 columns); later ones stack under it and are spread evenly. After
-that the layout is yours: prefix and arrows, the mouse, zoom, any
-tmux layout. eg never reapplies one. `w` folds eg's own pane to a
-column as wide as the list's names (24 columns at least, `desk_width` at
-most) and back to the width it had, with `resize-pane`; the choice is
-kept in `tui.json` beside the socket, and while it is folded the desk's
-first pane folds eg again, since tmux sizes eg to `desk_width` then.
+to. eg's window always holds two panes: eg at `[tmux] desk_width` (48
+columns) on the left, and the stage on the right, so nothing moves when
+a pane comes or goes. With nothing on the desk the stage is a blank
+placeholder, `eg stage`, which draws nothing, takes no keys, and is
+marked `@eg_stage` so the list never shows it. A pull swaps the pane into
+the stage's place and size and the placeholder goes; a pinned pane and
+a following one stack in the stage's column and are spread evenly; the
+last pane to leave, by release, kill, `desk.clear`, or its pager or ssh
+ending, leaves the placeholder where it was. eg's width is the same
+before the first pull and after the last release. From a plain terminal
+eg's window opens with the stage already beside it; inside a window of
+its own eg makes the stage on its first draw; a window it shares with
+panes it did not make stays as it is, and pulls there split beside eg as
+before. Quitting eg takes the placeholder with it, a placeholder whose eg
+died goes at the supervisor's next poll, and one closed by hand comes
+back then. After that the layout is yours: prefix and arrows, the mouse,
+zoom, any tmux layout. eg never reapplies one. `w` folds eg's own pane
+to a column as wide as the list's names (24 columns at least,
+`desk_width` at most) and back to the width it had, with `resize-pane`,
+and the stage takes what eg gives up; the choice is kept in `tui.json`
+beside the socket.
 
 Each pulled pane shows its name and state along its top border
 (`norns  waiting !`), written by the supervisor as the agent reports.
