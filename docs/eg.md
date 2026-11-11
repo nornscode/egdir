@@ -124,12 +124,23 @@ working, and new ones go under their workspace's folder.
 ## The prompt and threads
 
 `eg` opens as two lines: a footer that says `?` and `q`, and the prompt.
-Nothing is listed because nothing exists yet. The line typed at the
-prompt, together with what is selected, decides what happens:
+Nothing is listed because nothing exists yet. The prompt talks to the
+selected agent and to nothing else; everything that makes something opens
+the launcher ([Making things, in order](#making-things-in-order)) and
+starts only once its last step is answered. The line typed at the prompt,
+together with what is selected, decides what happens:
 
-- a folder (`/…` or `~/…`) or a git URL (`git@…`, `https://…`, or
-  anything ending in `.git`) makes a workspace named after its last
-  element (`workspace.new`), on the selected row's host, else on this
+- text with an agent selected, or a thread with one, goes to that agent
+  (`agent.send`, the same as `eg send`), whatever it looks like, a path
+  included; a thread with several agents sends to its own-named one, else
+  its first;
+- on a thread with no agent, the line opens the launcher for a new agent
+  in it with the line as the first message, and the prompt says `new
+  agent in NAME >`;
+- with no agent selected, a folder (`/…` or `~/…`) or a git URL
+  (`git@…`, `https://…`, or anything ending in `.git`) opens the launcher
+  for a workspace, named after its last element, with the line as its
+  repositories (`workspace.new`), on the selected row's host, else on this
   machine. A URL is cloned into `<[paths] work>/<name>`. A folder is the
   workspace itself, unless it is a checkout on this machine, which is
   linked into a new folder of its name instead: a workspace is never
@@ -138,18 +149,14 @@ prompt, together with what is selected, decides what happens:
   (`eg-workspace`, marked `@eg_hold`), which the list never shows and a
   release never closes, so the session lives until it is stopped. `c`
   opens a shell when one is wanted;
-- text with an agent selected, or a thread, goes to that agent
-  (`agent.send`, the same as `eg send`); a thread with several agents
-  sends to its own-named one, else its first. On a thread with no agent
-  the line is a new agent's brief (`agent.launch` with the thread, the
-  same as `eg launch THREAD -- TEXT`), and the prompt says `new agent in
-  NAME >`;
 - text with a workspace selected, or one of its windows outside a thread,
-  or with nothing selected and only one workspace, starts a thread there
-  (`thread.new`, named from its first three words: "Fix the login,
-  please" becomes `fix-the-login`). On `main` it asks which checkout under
-  `~/projects` the thread is about first, offering the last focused
-  window's; any other workspace's thread covers the whole folder;
+  or with nothing selected and only one workspace, opens the launcher for
+  a thread there with an agent, the line as its first message and the
+  name filled in from its first three words ("Fix the login, please"
+  becomes `fix-the-login`); `thread.new` runs once the launcher is done.
+  On `main` the launcher also asks which checkouts under `~/projects` the
+  thread is about, offering the last focused window's; any other
+  workspace's thread covers the whole folder;
 - any other text, with no workspace to put a thread in, is an error line
   saying that a folder or URL makes a workspace;
 - a line starting with `:` runs a command, the same ones the palette lists.
@@ -353,7 +360,7 @@ follow it and what each does.
 | key            | action                                                   |
 |----------------|----------------------------------------------------------|
 | `j` `k`        | move (headers are skipped); `g g` `G` top and bottom |
-| `i`, `m`       | type at the prompt: a folder or git URL makes a workspace; text goes to the selected agent or thread, or starts a thread in the selected workspace (on `main` it asks which project first, offering the last focused window's); `:` runs a command; `esc` clears, then returns to the list; up past the first row selects nothing |
+| `i`, `m`       | type at the prompt: text goes to the selected agent or thread's agent; with no agent, a folder or git URL opens the launcher for a workspace, and a sentence the launcher for a thread's or a thread's agent, the sentence its first message; `:` runs a command; `esc` clears, then returns to the list; up past the first row selects nothing |
 | `o`            | open the row's directory outside the terminal: Finder or the file manager on this machine, VS Code over ssh on a box (`[defaults] open` and `open_remote` in eg.toml override; `{dir}` and `{host}` are replaced); nothing can open a directory inside a container |
 | `enter`        | on an agent, a shell, or a thread with an agent, put the keys in its real pane on the desk, pulled first if the cursor's rest has not brought it yet (attach where it cannot be pulled: outside tmux, or inside this machine's container); on a thread with no window, resume it; on a planned thread, start it; on a service row, attach to its window, which is its log; on a stopped workspace, start it; on any other heading, fold or unfold |
 | `f`            | attach: hand this whole terminal to the agent's pane (on a thread, its agent's); on the desk, zoom its pane |
@@ -373,9 +380,9 @@ follow it and what each does.
 | `/`            | filter by workspace, thread, agent, state, directory      |
 | `w`            | on the desk, fold eg's pane to a column as wide as its names, or back to the width it had; remembered |
 | `a`            | acknowledge: clear its attention until it reports again   |
-| `C`            | new workspace: its name, then its repositories (git URLs or checkouts) |
-| `t`            | on a workspace, a new thread from a name: worktrees and its shell, no agent; on a service or listener row on a box, tunnel its port here, and again closes it |
-| `A`            | on a thread, a new agent in it, from a list of profiles when several are configured |
+| `C`            | new workspace, in the launcher: its name, then its repositories (git URLs or checkouts) |
+| `t`            | on a workspace, a new thread in the launcher from a name: worktrees and its shell, no agent; on a service or listener row on a box, tunnel its port here, and again closes it |
+| `A`            | on a thread, a new agent in it, in the launcher: its profile, its model, and an optional first message |
 | `R`            | resume; `workspace.start`, `workspace.stop`, `workspace.rm`, `workspace.up`, `workspace.down`, `workspace.snapshot`, `thread.resume`, `thread.serve`, `thread.pr`, and `view.attention` (only what needs you) have no key and live in the palette |
 | `ctrl+r`       | refresh from tmux now                                     |
 | `q`            | quit; agents keep running. From a terminal eg opened its tmux in, quitting also leaves that tmux, so you are back where you started; a client attached by hand stays |
@@ -499,20 +506,33 @@ review them. Closing a planned thread drops it.
 
 ### Making things, in order
 
-The three nouns are made in three steps, each asking only what it needs.
-`C` makes a workspace in two questions: its name, then its repositories,
-git URLs to clone and paths of checkouts to link in, space separated
-(Enter alone leaves it empty); its folder is `<[paths] work>/<name>`, and
-`eg workspace new --dir` picks another. A bare path or URL at the prompt
-is still the shortcut. `t` on a workspace makes a thread from a name
-alone: the branch, a worktree of every repository (on `main` it asks
-which), and one shell window, `<thread>/shell`, in the first worktree, with
-no agent; `eg thread new NAME` does the same, and with `-m TEXT` (or
-`--profile`) opens the agent with that brief instead. `t` on a service
-row is still its tunnel: the key is for the row it is pressed on. `A` on
-a thread launches an agent in its first worktree, from a list of the
-profiles that run one when more than one is configured, else the
-default; `eg launch THREAD [-p PROFILE] [-m MODEL] [-- TEXT]` is the
+Every act of making opens the launcher, a popup centred over eg's window
+as the palette is (in eg's pane, one question at a time, where no popup
+can open). It asks its steps one after another, the answers so far along
+its top: Enter answers a step and goes on, `esc` goes back one keeping
+what was answered, and `esc` on the first closes it with nothing made. A
+list narrows as you type and offers the default first; a list with one
+choice answers itself and is not shown. Nothing typed as a name is ever
+sent to an agent: only the step called first message is.
+
+`C` makes a workspace in two steps: its name, then its repositories, git
+URLs to clone and paths of checkouts to link in, space separated (Enter
+alone leaves it empty); its folder is `<[paths] work>/<name>`, and `eg
+workspace new --dir` picks another. A path or URL at the prompt opens
+the same steps filled in. `t` on a workspace makes a thread from a name
+alone: the branch, a worktree of every repository (on `main` a second
+step asks which), and one shell window, `<thread>/shell`, in the first
+worktree, with no agent; `eg thread new NAME` does the same, and with
+`-m TEXT` (or `--profile`) opens the agent with that brief instead. `t`
+on a service row is still its tunnel: the key is for the row it is
+pressed on. `A` on a thread launches an agent in its first worktree in
+three steps: its profile, from those configured that run an agent (the
+default first; with one it is not asked); its model, from the profile's
+`models` with its default first, passed to the agent as `--model` (a
+profile without models asks none and passes none); and an optional first
+message, which, left empty, starts the agent with no prompt. A sentence
+typed on a workspace, or on a thread with no agent, opens the same steps
+with the sentence as the first message. `eg launch THREAD [-p PROFILE] [-m MODEL] [-- TEXT]` is the
 same, `-m` reaching the agent as `--model` before the text (without it
 none is passed, and the agent's own default holds). A
 window in a thread is named for what it is, `<thread>/<profile>`:

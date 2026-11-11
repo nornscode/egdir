@@ -52,17 +52,15 @@ const (
 type promptKind int
 
 const (
-	promptNew promptKind = iota
-	promptRename
+	promptRename promptKind = iota
 	promptKill
 	promptCloseThread
 	promptThreadProject // a thread on main needs a project before it can open
 	promptStopWorkspace
 	promptRmWorkspace
-	promptComment    // a review comment for the thread's agent
-	promptHold       // a note to hold the thread in review with
-	promptNewRepos   // C's second question: the repositories of the workspace pendingName
-	promptThreadName // t: a thread from a name alone
+	promptComment // a review comment for the thread's agent
+	promptHold    // a note to hold the thread in review with
+	promptLaunch  // a text step of the launcher, in eg's pane (launcher.go)
 )
 
 // Host is one place agents live, with its own supervisor: this machine or a
@@ -166,7 +164,7 @@ type Model struct {
 	pendingThread string                                                // a thread just asked for; its row is selected when it appears
 	pendingText   string                                                // the first prompt of a thread that still needs its project
 	pendingLater  bool                                                  // and that thread is to be planned, not started
-	pendingName   string                                                // the workspace C is making, or the thread t is, while a second question is open
+	launch        *launcher                                             // the act of making the launcher is asking for (launcher.go)
 
 	line       textinput.Model // the prompt: the one permanent element
 	input      textinput.Model // the footer line for the filter, the palette, and named prompts
@@ -738,9 +736,6 @@ func (m *Model) submitLine() tea.Cmd {
 		}
 		return m.openPalette(rest)
 	}
-	if isPath(text) || isGitURL(text) {
-		return m.newWorkspaceFrom(text)
-	}
 	e := m.env()
 	// A line to a thread in review is a comment on its diff: it marks the
 	// diff seen, and may start with the file:line it is about.
@@ -752,6 +747,11 @@ func (m *Model) submitLine() tea.Cmd {
 		m.lastFocused = a.ID
 		return m.call(e, "agent.send", proto.SendParams{AgentRef: proto.AgentRef{Agent: a.ID}, Text: text}, nil, "")
 	}
+	// No agent to talk to: what the line could make opens in the launcher
+	// with it filled in, and nothing starts until the launcher says so.
+	if isPath(text) || isGitURL(text) {
+		return m.newWorkspaceLauncher(workspaceName(text), text)
+	}
 	if th := m.selectedThread(); th != nil {
 		if th.Planned {
 			return func() tea.Msg { return errMsg{fmt.Errorf("%s is planned; enter starts it", th.Name)} }
@@ -759,10 +759,32 @@ func (m *Model) submitLine() tea.Cmd {
 		if ws := m.selectedWorkspace(); ws != nil && stopped(*ws) {
 			return func() tea.Msg { return errMsg{fmt.Errorf("%s is stopped; enter on %s resumes it", ws.Name, th.Name)} }
 		}
-		// A thread with no agent takes the line as a new agent's brief.
-		return m.launchIn(th, "", text)
+		if ok, why := actionNamed(m, "thread.launch").Enabled(m); !ok {
+			return func() tea.Msg { return errMsg{fmt.Errorf("%s", why)} }
+		}
+		return m.newAgentLauncher(th, text)
 	}
-	return m.startThread(text, false)
+	if ok, why := m.canStartThread(); !ok {
+		return func() tea.Msg { return errMsg{why} }
+	}
+	return m.newThreadLauncher(text)
+}
+
+// canStartThread says whether a thread can start in the workspace the
+// prompt names, and why not.
+func (m *Model) canStartThread() (bool, error) {
+	e, wsID := m.promptWorkspace()
+	ws := m.workspace(e, wsID)
+	if ws == nil {
+		if m.workspaceCount() == 0 {
+			return false, fmt.Errorf("a folder or git URL makes a workspace; a thread needs one")
+		}
+		return false, fmt.Errorf("select a workspace to start a thread in it; a folder or git URL makes a new one")
+	}
+	if stopped(*ws) {
+		return false, fmt.Errorf("%s is stopped; enter on its row starts it", ws.Name)
+	}
+	return true, nil
 }
 
 // startThread starts a thread with text as its first prompt in the
@@ -897,9 +919,8 @@ func expandHome(e *env, path string) string {
 // named after the repository under [paths] work. A folder is the workspace
 // itself, unless it is a checkout on this machine, which is linked into a
 // new folder of its name instead: a workspace is never itself a repository.
-func (m *Model) newWorkspaceFrom(text string) tea.Cmd {
-	e := m.env()
-	p := proto.WorkspaceNewParams{Name: workspaceName(text)}
+func (m *Model) newWorkspaceFrom(e *env, text, name string) tea.Cmd {
+	p := proto.WorkspaceNewParams{Name: name}
 	switch {
 	case isGitURL(text):
 		p.Repos = []string{text}
@@ -1906,7 +1927,7 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case modePalette:
 		switch k {
 		case "esc":
-			m.mode, m.choices = modeNav, nil
+			m.mode, m.choices, m.launch = modeNav, nil, nil
 			return m, nil
 		case "down", "ctrl+n", "tab":
 			if m.paletteIdx < len(m.palette)-1 {
@@ -1934,7 +1955,7 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case modePrompt:
 		switch k {
 		case "esc":
-			m.mode = modeNav
+			m.mode, m.launch = modeNav, nil
 			return m, nil
 		case "enter":
 			m.mode = modeNav
@@ -2128,19 +2149,6 @@ func (m *Model) openPrompt(kind promptKind) tea.Cmd {
 	m.mode, m.prompt = modePrompt, kind
 	m.input.SetValue("")
 	switch kind {
-	case promptNew:
-		host := "this machine"
-		if e := m.env(); e != nil && e.Box != nil {
-			host = e.Name
-		}
-		m.input.Prompt = "new workspace on " + host + ", its name: "
-		m.input.Placeholder = "one word, e.g. norns"
-	case promptNewRepos:
-		m.input.Prompt = "repositories in " + m.pendingName + ": "
-		m.input.Placeholder = "git URLs or checkouts, space separated; enter alone makes it empty"
-	case promptThreadName:
-		m.input.Prompt = "new thread in " + m.promptWorkspaceName() + ", its name: "
-		m.input.Placeholder = "the branch, e.g. fix-login; it opens with a shell, A opens an agent in it"
 	case promptStopWorkspace:
 		ws := m.selectedWorkspace()
 		m.input.Prompt = "stop workspace " + ws.Name + "? its session closes; the folder and its threads stay. "
@@ -2175,11 +2183,10 @@ func (m *Model) openPrompt(kind promptKind) tea.Cmd {
 
 func (m *Model) submitPrompt(text string) tea.Cmd {
 	text = strings.TrimSpace(text)
-	if m.prompt == promptNewRepos {
-		return m.newWorkspaceRepos(text)
+	if m.prompt == promptLaunch {
+		return m.launchAnswer(text)
 	}
 	if text == "" {
-		m.pendingName = ""
 		return nil
 	}
 	f := strings.Fields(text)
@@ -2199,25 +2206,6 @@ func (m *Model) submitPrompt(text string) tea.Cmd {
 			return nil
 		}
 		return m.call(e, "thread.close", proto.ThreadCloseParams{ThreadRef: proto.ThreadRef{Thread: th.ID}}, nil, th.Name+" closed")
-	case promptNew:
-		// The name, then a second question for what goes in it.
-		if len(f) > 1 {
-			return func() tea.Msg {
-				return errMsg{fmt.Errorf("a workspace name is one word; its repositories are the next question")}
-			}
-		}
-		m.pendingName = f[0]
-		return m.openPrompt(promptNewRepos)
-	case promptThreadName:
-		pe, ws := m.promptWorkspace()
-		if ws == "main" {
-			// main's thread needs to know which checkouts it is about.
-			m.pendingName = f[0]
-			return m.openPrompt(promptThreadProject)
-		}
-		p := proto.ThreadNewParams{Workspace: ws, Name: f[0]}
-		m.pendingThread = p.Name
-		return m.call(pe, "thread.new", p, nil, "opened "+p.Name+"; A launches an agent in it")
 	case promptStopWorkspace:
 		ws := m.selectedWorkspace()
 		if !yes || ws == nil {
@@ -2241,14 +2229,9 @@ func (m *Model) submitPrompt(text string) tea.Cmd {
 		}
 		return nil
 	case promptThreadProject:
-		text, later, name := m.pendingText, m.pendingLater, m.pendingName
-		m.pendingText, m.pendingLater, m.pendingName = "", false, ""
+		text, later := m.pendingText, m.pendingLater
+		m.pendingText, m.pendingLater = "", false
 		pe, ws := m.promptWorkspace()
-		if name != "" {
-			p := proto.ThreadNewParams{Workspace: ws, Name: name, Projects: f}
-			m.pendingThread = p.Name
-			return m.call(pe, "thread.new", p, nil, "opened "+p.Name+"; A launches an agent in it")
-		}
 		if text == "" {
 			return nil
 		}
@@ -2257,22 +2240,6 @@ func (m *Model) submitPrompt(text string) tea.Cmd {
 		return m.call(pe, "thread.new", p, nil, threadFlash(p))
 	}
 	return nil
-}
-
-// newWorkspaceRepos is C's second answer: git URLs to clone and paths of
-// checkouts to link in, into the workspace named by the first.
-func (m *Model) newWorkspaceRepos(text string) tea.Cmd {
-	name := m.pendingName
-	m.pendingName = ""
-	if name == "" {
-		return nil
-	}
-	e := m.env()
-	p := proto.WorkspaceNewParams{Name: name}
-	for _, arg := range strings.Fields(text) {
-		p.Repos = append(p.Repos, expandHome(e, arg))
-	}
-	return m.call(e, "workspace.new", p, nil, "workspace "+p.Name+" open")
 }
 
 // agentProfiles are the configured profiles that run an agent, the
@@ -2288,43 +2255,6 @@ func (m *Model) agentProfiles() []string {
 		out = append([]string{m.cfg.Defaults.Profile}, out...)
 	}
 	return out
-}
-
-// launchAgent is A: an agent in the selected thread, its profile picked
-// from a list when more than one is configured.
-func (m *Model) launchAgent() tea.Cmd {
-	th := m.selectedThread()
-	if th == nil {
-		return nil
-	}
-	profiles := m.agentProfiles()
-	if len(profiles) <= 1 {
-		return m.launchIn(th, "", "")
-	}
-	choices := make([]Action, len(profiles))
-	for i, name := range profiles {
-		name := name
-		title := strings.Join(m.cfg.Profiles[name].Command, " ")
-		if name == m.cfg.Defaults.Profile {
-			title += "  (the default)"
-		}
-		choices[i] = Action{ID: name, Title: title, Enabled: always, Run: func(m *Model) tea.Cmd { return m.launchIn(th, name, "") }}
-	}
-	return m.openChoice("agent in "+th.Name+": ", choices)
-}
-
-// launchIn launches an agent in a thread: the profile, or the host's
-// default, with text as its first prompt when there is one.
-func (m *Model) launchIn(th *proto.ThreadView, profile, text string) tea.Cmd {
-	p := proto.LaunchParams{Thread: th.ID, Profile: profile}
-	if text != "" {
-		p.Extra = []string{text}
-	}
-	flash := "an agent in " + th.Name
-	if profile != "" {
-		flash = profile + " in " + th.Name
-	}
-	return m.call(m.env(), "agent.launch", p, nil, flash)
 }
 
 // threadHasWindows says whether a thread has any window open: a shell, a

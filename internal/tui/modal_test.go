@@ -138,25 +138,84 @@ func TestPaletteFallsBackToThePane(t *testing.T) {
 	}
 }
 
-// A profile picker is the palette popup too, picking from its own list.
-func TestChoiceGoesThroughThePopup(t *testing.T) {
+// A is the launcher popup: a profile, the profile's models with the default
+// first, then a first message; esc goes back a step keeping the answers,
+// and the agent starts with all three once the last is answered.
+func TestLauncherGoesThroughThePopup(t *testing.T) {
+	var screens [][]string
 	m, f := popupModel(t, func(p *modal) {
-		if len(p.shown) != 2 || p.req.Prompt != "agent in fix-login: " {
-			t.Fatalf("%q %+v", p.req.Prompt, p.shown)
+		if p.req.Kind != popupLauncher || p.req.Prompt != "new agent in fix-login" || len(p.shown) != 2 || p.shown[0].ID != "claude" {
+			t.Fatalf("%+v %+v", p.req, p.shown)
 		}
-		popupType(p, "codex")
+		screens = append(screens, popupScreen(p))
+		popupPress(p, "enter") // claude
+		if len(p.shown) != 2 || p.shown[0].ID != "claude-opus-5-5" || p.shown[1].ID != "claude-fable-5-2" {
+			t.Fatalf("models: %+v", p.shown)
+		}
+		screens = append(screens, popupScreen(p))
+		popupType(p, "fable")
+		popupPress(p, "enter")
+		popupPress(p, "esc") // back to the model, the answer kept
+		if p.ls.idx != 1 || p.shown[p.idx].ID != "claude-fable-5-2" {
+			t.Fatalf("back: step %d on %+v", p.ls.idx, p.shown[p.idx])
+		}
+		popupPress(p, "enter")
+		screens = append(screens, popupScreen(p))
+		popupType(p, "tidy the store")
 		popupPress(p, "enter")
 	})
-	m.selectID("th1")
-	for _, r := range m.rows {
-		if r.thread != nil {
-			m.moveTo(indexOfThread(m, r.thread.ID))
-		}
-	}
+	m.moveTo(indexOfThread(m, "th1"))
 	press(m, "esc")
 	press(m, "A")
-	if c, ok := f.last("agent.launch"); !ok || c.params.(proto.LaunchParams).Profile != "codex" {
+	c, ok := f.last("agent.launch")
+	if !ok {
 		t.Fatalf("launch: %v", f.methods())
+	}
+	if p := c.params.(proto.LaunchParams); p.Thread != "th1" || p.Profile != "claude" || p.Model != "claude-fable-5-2" || len(p.Extra) != 1 || p.Extra[0] != "tidy the store" {
+		t.Fatalf("launch: %+v", p)
+	}
+	if !strings.Contains(screens[0][1], "profile:") || !strings.Contains(screens[1][0], "new agent in fix-login · claude") ||
+		!strings.Contains(screens[2][0], "claude · claude-fable-5-2") || !strings.Contains(screens[2][1], "first message") ||
+		!strings.Contains(screens[2][len(screens[2])-1], "enter makes it") || !strings.Contains(screens[0][len(screens[0])-1], "enter next") {
+		t.Fatalf("screens: %q", screens)
+	}
+}
+
+// Esc on the first step closes the launcher and nothing is made; a name is
+// never sent to an agent.
+func TestLauncherEscMakesNothing(t *testing.T) {
+	m, f := popupModel(t, func(p *modal) {
+		popupType(p, "demo")
+		popupPress(p, "enter")
+		popupPress(p, "esc")
+		popupPress(p, "esc")
+	})
+	press(m, "esc")
+	press(m, "C")
+	if len(f.calls) != 0 || m.launch != nil {
+		t.Fatalf("esc made something: %v", f.methods())
+	}
+	// A required name left empty says so and stays.
+	m2, f2 := popupModel(t, func(p *modal) {
+		popupPress(p, "enter")
+		if !p.ls.missing || p.ls.idx != 0 || !strings.Contains(popupScreen(p)[len(popupScreen(p))-1], "is needed") {
+			t.Fatalf("empty name: %+v %q", p.ls, popupScreen(p))
+		}
+		popupType(p, "demo")
+		popupPress(p, "enter")
+		popupType(p, "git@github.com:nornscode/norns.git")
+		popupPress(p, "enter")
+	})
+	press(m2, "esc")
+	press(m2, "C")
+	c, ok := f2.last("workspace.new")
+	if p, _ := c.params.(proto.WorkspaceNewParams); !ok || p.Name != "demo" || len(p.Repos) != 1 {
+		t.Fatalf("C: %v %+v", f2.methods(), c)
+	}
+	for _, c := range f2.calls {
+		if c.method == "agent.send" {
+			t.Fatalf("a name went to an agent: %+v", c)
+		}
 	}
 }
 
@@ -273,5 +332,20 @@ func TestKeysWhileThePopupOpensGoToIt(t *testing.T) {
 	}
 	if _, err := os.Stat(opening); !os.IsNotExist(err) {
 		t.Fatalf("left behind: %v", err)
+	}
+}
+
+// The bottom prompt only talks to the selected agent: with one selected, a
+// path is a line for it, not a workspace.
+func TestPromptTalksOnlyToTheSelectedAgent(t *testing.T) {
+	m, f := testModel(mixedState())
+	press(m, "esc")
+	selectAgent(t, m, "egdir")
+	press(m, "i")
+	typeText(m, "/tmp/look-here")
+	press(m, "enter")
+	c, ok := f.last("agent.send")
+	if !ok || c.params.(proto.SendParams).Text != "/tmp/look-here" || m.launch != nil {
+		t.Fatalf("a path to an agent: %v", f.methods())
 	}
 }

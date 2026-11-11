@@ -34,18 +34,20 @@ type popupItem struct {
 type popupReq struct {
 	Kind   string
 	Prompt string
-	Query  string      // palette: the filter it opens with
-	Items  []popupItem // palette
-	Text   string      // editor: the line
-	Cursor int         // editor: where in it, in runes
+	Query  string       // palette: the filter it opens with
+	Items  []popupItem  // palette
+	Text   string       // editor: the line
+	Cursor int          // editor: where in it, in runes
+	Steps  []launchStep // launcher: its questions, in order; Prompt is its title
 }
 
 // popupResult is how it closed. A palette with no ID was dismissed; an
 // editor without Submit hands the line back unsent.
 type popupResult struct {
-	ID     string
-	Text   string
-	Submit bool
+	ID      string
+	Text    string
+	Submit  bool
+	Answers map[string]string // launcher: by step key, with Submit when it was finished
 }
 
 func newPopupDir(req popupReq) (string, error) {
@@ -106,6 +108,7 @@ type modal struct {
 	idx, top      int
 	width, height int
 	closed        bool
+	ls            *launchStepper // the launcher's steps (launcher.go)
 }
 
 func loadModal(dir string) (*modal, error) {
@@ -118,6 +121,13 @@ func loadModal(dir string) (*modal, error) {
 		return nil, err
 	}
 	ahead, _ := os.ReadFile(filepath.Join(dir, "ahead"))
+	if p.req.Kind == popupLauncher {
+		if len(p.req.Steps) == 0 {
+			return nil, fmt.Errorf("a launcher with no steps")
+		}
+		p.startLauncher(string(ahead))
+		return p, nil
+	}
 	if p.req.Kind == popupEditor {
 		p.area = textarea.New()
 		p.area.Prompt = ""
@@ -144,7 +154,12 @@ func loadModal(dir string) (*modal, error) {
 	return p, nil
 }
 
-func (p *modal) Init() tea.Cmd { return nil }
+func (p *modal) Init() tea.Cmd {
+	if p.closed {
+		return tea.Quit // a launcher whose every step answered itself
+	}
+	return nil
+}
 
 // finish leaves the result where eg looks for it and closes the popup.
 func (p *modal) finish(res popupResult) (tea.Model, tea.Cmd) {
@@ -159,6 +174,10 @@ func (p *modal) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		p.width, p.height = msg.Width, msg.Height
+		if p.ls != nil {
+			p.sizeLauncher()
+			return p, nil
+		}
 		if p.req.Kind == popupEditor {
 			p.area.SetWidth(p.width)
 			p.area.SetHeight(max(1, p.height-2))
@@ -170,6 +189,15 @@ func (p *modal) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.PasteMsg:
 		msg.Content = strings.ReplaceAll(msg.Content, "\n", " ")
 		var cmd tea.Cmd
+		if p.ls != nil {
+			if p.req.Steps[p.ls.idx].choice() {
+				p.filter, cmd = p.filter.Update(msg)
+				p.refilterStep()
+			} else {
+				p.area, cmd = p.area.Update(msg)
+			}
+			return p, cmd
+		}
 		if p.req.Kind == popupEditor {
 			p.area, cmd = p.area.Update(msg)
 			return p, cmd
@@ -178,6 +206,9 @@ func (p *modal) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		p.refilter()
 		return p, cmd
 	case tea.KeyPressMsg:
+		if p.ls != nil {
+			return p.launcherKey(msg)
+		}
 		if p.req.Kind == popupEditor {
 			return p.editorKey(msg)
 		}
@@ -246,6 +277,9 @@ func (p *modal) View() tea.View {
 	v.AltScreen = true
 	if p.height == 0 || p.closed {
 		return v
+	}
+	if p.ls != nil {
+		return p.launcherView(v)
 	}
 	if p.req.Kind == popupEditor {
 		v.SetContent(strings.Join([]string{

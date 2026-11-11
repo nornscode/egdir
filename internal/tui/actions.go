@@ -125,7 +125,7 @@ func (m *Model) actions() []Action {
 		{"nav.page_up", "Page up", always, func(m *Model) tea.Cmd { m.move(-m.bodyHeight() / 2); return nil }},
 		{"agent.enter", "Enter: put the keys in the agent's real pane on the desk (attach where it cannot be pulled); start or resume a thread with no agent; fold a heading", needsRows, (*Model).enter},
 		{"agent.focus", "Attach: hand this whole terminal to the agent's pane; on the desk, zoom its pane", needsWindow, (*Model).focusAgent},
-		{"prompt.focus", "Type at the prompt: Enter sends to the selected agent, or starts a thread", always, func(m *Model) tea.Cmd { return m.setFocus(focusPrompt) }},
+		{"prompt.focus", "Type at the prompt: Enter sends to the selected agent; with none, what the line could make opens in the launcher", always, func(m *Model) tea.Cmd { return m.setFocus(focusPrompt) }},
 		{"host.toggle", "Fold or unfold this level: the host, workspace, or thread under the cursor (on a window, what holds it)", needsRows, (*Model).toggleEnv},
 		{"agent.last", "Attach to the agent you were in last", func(m *Model) (bool, string) {
 			if m.lastFocused == "" {
@@ -269,11 +269,11 @@ func (m *Model) actions() []Action {
 			a := m.selected()
 			return m.call(m.env(), "agent.launch", map[string]any{"workspace": a.WorkspaceID, "name": a.Name, "resume": true, "profile": a.Profile}, nil, a.Name+" resumed")
 		}},
-		{"workspace.new", "New workspace: a name, then its repositories, git URLs or checkouts", always, func(m *Model) tea.Cmd { return m.openPrompt(promptNew) }},
-		{"thread.new", "New thread in this workspace from a name: its branch, a worktree of every repository, and a shell; no agent", needsWorkspace, func(m *Model) tea.Cmd {
-			return m.openPrompt(promptThreadName)
+		{"workspace.new", "New workspace, in the launcher: a name, then its repositories, git URLs or checkouts", always, func(m *Model) tea.Cmd { return m.newWorkspaceLauncher("", "") }},
+		{"thread.new", "New thread in this workspace, in the launcher, from a name: its branch, a worktree of every repository, and a shell; no agent", needsWorkspace, func(m *Model) tea.Cmd {
+			return m.newThreadLauncher("")
 		}},
-		{"thread.launch", "New agent in this thread, in its first worktree; picks the profile from a list when several are configured", func(m *Model) (bool, string) {
+		{"thread.launch", "New agent in this thread, in the launcher: its profile, its model, and an optional first message", func(m *Model) (bool, string) {
 			th := m.selectedThread()
 			switch {
 			case th == nil:
@@ -288,7 +288,7 @@ func (m *Model) actions() []Action {
 				return false, "no profile runs an agent"
 			}
 			return true, ""
-		}, (*Model).launchAgent},
+		}, func(m *Model) tea.Cmd { return m.newAgentLauncher(m.selectedThread(), "") }},
 		{"workspace.start", "Start the workspace: open its session at its folder again", func(m *Model) (bool, string) {
 			ws := m.selectedWorkspace()
 			if ws == nil {
@@ -402,6 +402,16 @@ func (m *Model) actions() []Action {
 		}},
 		{"app.quit", "Quit (agents keep running)", always, func(m *Model) tea.Cmd { return m.quit() }},
 	}
+}
+
+// actionNamed is the action of an id, which must be one.
+func actionNamed(m *Model, id string) Action {
+	for _, a := range m.actions() {
+		if a.ID == id {
+			return a
+		}
+	}
+	panic("no action " + id)
 }
 
 // keysFor lists the keys bound to an action, for help and the palette.

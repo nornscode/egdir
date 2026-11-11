@@ -85,6 +85,9 @@ func (m *Model) startModal(req popupReq, actions []Action) tea.Cmd {
 // popupClosed acts on what the popup chose.
 func (m *Model) popupClosed(msg popupDone) tea.Cmd {
 	m.popupDir = ""
+	if msg.req.Kind == popupLauncher {
+		return m.launcherClosed(msg)
+	}
 	if msg.req.Kind == popupEditor {
 		if !msg.ok {
 			return nil // the line never left the prompt
@@ -180,8 +183,11 @@ func modalTmux(socket string) func(client proto.ClientInfo, kind, dir string) er
 			return err
 		}
 		tall := 26
-		if kind == popupEditor {
+		switch kind {
+		case popupEditor:
 			tall = 12
+		case popupLauncher:
+			tall = 14
 		}
 		height := func(wh int) int { return max(8, min(wh-4, tall)) }
 		return displayPopup(socket, client, height, fmt.Sprintf("%q popup %q", self, dir))
