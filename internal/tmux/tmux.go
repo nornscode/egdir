@@ -347,6 +347,22 @@ func (s Server) SetWindowOption(ctx context.Context, window, name, value string)
 }
 
 // HasSession reports whether the session exists.
+// HasWindow says whether session has a window of exactly this name. A
+// display-message against a name tmux does not find answers with the
+// session's current window, so the names are listed and compared.
+func (s Server) HasWindow(ctx context.Context, session, name string) bool {
+	out, err := s.run(ctx, "list-windows", "-t", "="+session+":", "-F", "#{window_name}")
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if line == name {
+			return true
+		}
+	}
+	return false
+}
+
 func (s Server) HasSession(ctx context.Context, session string) bool {
 	_, err := s.run(ctx, "has-session", "-t", "="+session)
 	return err == nil

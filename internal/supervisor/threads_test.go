@@ -189,9 +189,10 @@ func TestThreadOpensJoinsAndCloses(t *testing.T) {
 		t.Fatalf("thread windows left after close: %v", ids)
 	}
 	svc.Reconcile(ctx)
+	// A closed thread leaves no gone agents behind; the thread keeps the session id.
 	for _, name := range []string{"main/fix-login", "main/fix-login-sh"} {
-		if a, _ := svc.Agent(name); a.Lifecycle != model.LifecycleGone || a.ThreadID != "" {
-			t.Fatalf("%s after close: %+v", name, a)
+		if a, perr := svc.Agent(name); perr == nil {
+			t.Fatalf("%s still recorded after close: %+v", name, a)
 		}
 	}
 	if _, perr := svc.ThreadClose(ctx, proto.ThreadCloseParams{ThreadRef: proto.ThreadRef{Thread: "fix-login"}}); perr == nil || perr.Code != proto.ErrUnavailable {

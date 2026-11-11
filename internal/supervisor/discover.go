@@ -495,8 +495,7 @@ func (s *Service) hookFileLive(ctx context.Context, p proto.ReportParams) bool {
 	if live || kind != "host" || session == "" {
 		return true
 	}
-	_, err := s.local.Display(ctx, "="+session+":"+p.Window, "#{window_id}")
-	return err == nil
+	return s.local.HasWindow(ctx, session, p.Window)
 }
 
 // removeHookFiles drops the hook files of an agent that is being forgotten,
