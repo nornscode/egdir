@@ -457,9 +457,63 @@ func (s *Service) pollHookFiles(ctx context.Context) {
 		if json.Unmarshal(data, &h) != nil {
 			continue
 		}
-		if p, ok := h.params(h.Workspace); ok {
-			_ = s.Report(ctx, p)
+		p, ok := h.params(h.Workspace)
+		if !ok {
+			continue
 		}
+		if !s.hookFileLive(ctx, p) {
+			// The window is gone and no agent stands for it: the file would
+			// only make a gone agent again on every poll. Drop it.
+			_ = os.Remove(filepath.Join(s.cfg.Paths.Events, e.Name()))
+			continue
+		}
+		_ = s.Report(ctx, p)
+	}
+}
+
+// hookFileLive says whether a hook file still speaks for something: an agent
+// of that name in its workspace that is not gone, or a tmux window of that
+// name in the workspace's session that discovery has not caught up with.
+// A managed workspace's files are read inside its container and left alone.
+func (s *Service) hookFileLive(ctx context.Context, p proto.ReportParams) bool {
+	s.mu.Lock()
+	w, perr := s.workspace(p.Workspace)
+	live, session, kind := false, "", ""
+	if perr == nil {
+		session, kind = w.Session, w.Kind
+		for _, a := range s.agents {
+			if a.WorkspaceID == w.ID && a.Name == p.Window && a.Lifecycle != model.LifecycleGone {
+				live = true
+				break
+			}
+		}
+	}
+	s.mu.Unlock()
+	if perr != nil {
+		return false
+	}
+	if live || kind != "host" || session == "" {
+		return true
+	}
+	_, err := s.local.Display(ctx, "="+session+":"+p.Window, "#{window_id}")
+	return err == nil
+}
+
+// removeHookFiles drops the hook files of an agent that is being forgotten,
+// when they are its own: the file names only the window, so one written
+// for a window of that name in another session is left alone.
+func (s *Service) removeHookFiles(a *model.Agent, session string) {
+	for _, ext := range []string{".json", ".beat"} {
+		path := filepath.Join(s.cfg.Paths.Events, a.Name+ext)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var h hookFile
+		if ext == ".json" && json.Unmarshal(data, &h) == nil && h.Workspace != "" && h.Workspace != session {
+			continue
+		}
+		_ = os.Remove(path)
 	}
 }
 

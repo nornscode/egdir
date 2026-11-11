@@ -220,6 +220,9 @@ func (s *Service) Forget(ctx context.Context, ref string) *proto.Error {
 	if err := s.store.DeleteAgent(ctx, a.ID); err != nil {
 		return &proto.Error{Code: proto.ErrInternal, Message: err.Error()}
 	}
+	if w := s.workspaces[a.WorkspaceID]; w != nil {
+		s.removeHookFiles(a, w.Session) // or the next poll would make it again
+	}
 	s.hub.Publish(proto.Event{Type: "agent.removed", At: s.now(), Agent: ptr(s.view(a))})
 	return nil
 }

@@ -337,11 +337,24 @@ func (s *Service) ThreadClose(ctx context.Context, p proto.ThreadCloseParams) (p
 	s.rmdir(ctx, w, t.Dir)
 	t.ClosedAt = now
 	s.putThread(ctx, t)
+	// A closed thread leaves no gone agents behind: the thread record keeps
+	// the session id resume needs, and the records would only clutter the
+	// list. One still alive (a kill that failed) is detached instead.
 	for _, a := range s.agents {
-		if a.ThreadID == t.ID {
-			a.ThreadID = ""
-			s.save(ctx, a)
+		if a.ThreadID != t.ID {
+			continue
 		}
+		if a.Lifecycle == model.LifecycleGone {
+			delete(s.agents, a.ID)
+			if err := s.store.DeleteAgent(ctx, a.ID); err != nil {
+				s.log.Printf("close thread %s: forget %s: %v", t.Name, a.Name, err)
+			}
+			s.removeHookFiles(a, w.Session)
+			s.hub.Publish(proto.Event{Type: "agent.removed", At: now, Agent: ptr(s.view(a))})
+			continue
+		}
+		a.ThreadID = ""
+		s.save(ctx, a)
 	}
 	return s.threadView(t), nil
 }
