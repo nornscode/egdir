@@ -205,7 +205,7 @@ func (m *Model) viewList(w, h int) string {
 		case r.thread != nil:
 			lines = append(lines, m.renderThread(r, cw, i == m.cursor))
 		case r.agent != nil:
-			lines = append(lines, m.renderAgent(r.agent, cw, i == m.cursor, r.indent))
+			lines = append(lines, m.renderAgent(r.env, r.agent, cw, i == m.cursor, r.indent))
 		case r.item != nil:
 			lines = append(lines, m.renderItem(r.item, cw, i == m.cursor))
 		case r.spacer:
@@ -356,7 +356,20 @@ func isShellName(name string) bool {
 	return false
 }
 
-func (m *Model) renderAgent(a *proto.AgentView, w int, selected bool, indent bool) string {
+// threadName is the name of the thread with this id on the host, or "".
+func threadName(e *env, id string) string {
+	if e == nil || id == "" {
+		return ""
+	}
+	for _, t := range e.state.Threads {
+		if t.ID == id {
+			return t.Name
+		}
+	}
+	return ""
+}
+
+func (m *Model) renderAgent(e *env, a *proto.AgentView, w int, selected bool, indent bool) string {
 	// The glyph carries working and idle; a word appears only for waiting
 	// and failed. A server shows the port it listens on.
 	st, glyph, state := colors[a.Activity], glyphs[a.Activity], ""
@@ -393,6 +406,24 @@ func (m *Model) renderAgent(a *proto.AgentView, w int, selected bool, indent boo
 	shown := a.Name
 	if a.Lifecycle == model.LifecycleShell && isShellName(shown) {
 		shown = "shell" // a window tmux named after its program, not a name anyone chose
+	}
+	// Under its thread, a window is named for the thread, so the row would
+	// repeat the name above it. It reads as what it is instead: the agent's
+	// profile ("claude", "claude 2"), or "shell".
+	if tn := threadName(e, a.ThreadID); tn != "" && strings.HasPrefix(a.Name, tn) {
+		suffix := strings.TrimPrefix(strings.TrimPrefix(a.Name, tn), "-")
+		switch {
+		case a.Lifecycle == model.LifecycleShell && (suffix == "sh" || suffix == ""):
+			shown = "shell"
+		case a.Lifecycle != model.LifecycleShell:
+			shown = a.Profile
+			if shown == "" {
+				shown = "agent"
+			}
+			if suffix != "" {
+				shown += " " + suffix
+			}
+		}
 	}
 	name := ansi.Truncate(shown, nameW, "…")
 	name += strings.Repeat(" ", nameW-ansi.StringWidth(name))

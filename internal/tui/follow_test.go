@@ -208,7 +208,7 @@ func TestPinSurvivesSelectionAndEnter(t *testing.T) {
 	f.calls = nil
 	bar := func(name string) string {
 		selectAgent(t, m, name)
-		return strings.TrimLeft(ansi.Strip(m.renderAgent(m.selected(), 40, false, false)), " ")[:3]
+		return strings.TrimLeft(ansi.Strip(m.renderAgent(m.env(), m.selected(), 40, false, false)), " ")[:3]
 	}
 	if got := bar("fix-login"); got != "▌" {
 		t.Fatalf("pinned bar: %q", got)
@@ -275,7 +275,7 @@ func followBox(t *testing.T, m *Model) tea.Cmd {
 	if _, coming := m.coming["a3"]; !coming {
 		t.Fatal("the row does not say it is coming")
 	}
-	if !strings.Contains(ansi.Strip(m.renderAgent(m.selected(), 40, false, false)), "┆") {
+	if !strings.Contains(ansi.Strip(m.renderAgent(m.env(), m.selected(), 40, false, false)), "┆") {
 		t.Fatal("no coming mark on the row")
 	}
 	return cmd
