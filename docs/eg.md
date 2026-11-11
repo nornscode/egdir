@@ -188,9 +188,14 @@ what you do next:
   waiting (with what it waits on, on a thread), review, and failed. A
   shell is `$`. The age of the last report stays right-aligned.
 - Listeners nobody declared fold into one dim line, `▸ 6 listening`;
-  Enter unfolds and folds it. Two or more shells in one place fold into
-  `▸ 2 shells` the same way; one shell is a row, and a shell that needs
-  you or is on the desk stays one.
+  Enter unfolds and folds it. Two or more shells outside any thread fold
+  into `▸ 2 shells` the same way; one shell is a row, and a shell that
+  needs you or is on the desk stays one. Shells under a thread never
+  fold.
+- Under a thread come its agents, then its shells, each in the order they
+  were made: the record's age to the second, then the place eg gave the
+  window when it first saw it. A pull, a release, or a follow changes no
+  row's place, however tmux renumbers the windows they pass through.
 - Gone windows are not listed at all; `eg ls -a` lists them and `eg
   forget` drops them.
 
@@ -328,8 +333,9 @@ when there is one, the `DB_*` settings, `DB_URL_<db>` for each clone, and
 the components' own env. A shell opened before the services keeps the
 environment it had. Agents come only from threads: `A` on one, or a line
 typed at it (Making things, in order, below); `eg launch NAME -w main` is
-the one way to open an agent outside a thread, on the box's `main`. The list follows tmux's window order, so a moved window's row
-moves with it. The CLI has the same verbs: `eg launch`, `eg rename`, `eg
+the one way to open an agent outside a thread, on the box's `main`. The
+list keeps the order windows were made in, so `[` and `]` move a window
+in its tmux session and not its row. The CLI has the same verbs: `eg launch`, `eg rename`, `eg
 move` and `eg kill`.
 
 ## What else it shows
@@ -438,9 +444,11 @@ beside eg and the keys stay in eg: the one that was following becomes
 the stage for a moment, in place, and the new one swaps into it, so only
 the pane's content changes and the stage's column and any pins keep
 their shape. A thread's row follows to its agent. A rest on a row with
-nothing to show, a workspace, a host, or a folded line, sends the
+nothing to show, a workspace, a host, or a folded thread, sends the
 following pane back and brings the placeholder, so moving away from a
-thread empties the stage; a pinned pane stays and fills the column. Only
+thread empties the stage; a pinned pane stays and fills the column. A
+fold line, `▸ 2 shells` or `▸ 6 listening`, is passed over: the desk
+keeps what it has, and Enter unfolds it. Only
 a key or a click starts this, so holding `j` moves nothing, and neither
 does a list that rearranges under a resting cursor. A pane that follows
 acknowledges nothing, so passing a waiting agent leaves it for `n`. A

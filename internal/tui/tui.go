@@ -141,6 +141,8 @@ type Model struct {
 	lastFocused   string
 	attentionOnly bool
 	opened        map[string]bool // fold rows (shells, listeners) Enter has opened, by key
+	places        map[string]int  // "host/agent id" -> its place among windows, given the first time eg sees it
+	kinds         map[string]bool // "host/agent id" -> a shell, decided the first time it could be
 	folded        map[string]bool // "env/ws" or "env/th:id" -> folded
 	filter        string
 	flash         string
@@ -2628,22 +2630,18 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 			loose = append(loose, a)
 		}
 	}
-	// Rows keep the order their windows were made in. tmux's own index moves
-	// when a pane is joined to the desk and given back, and a list that
-	// reshuffles under the cursor is worse than one that ignores eg move.
+	m.place(e)
+	// Rows keep the order their windows were made in: the record's age to
+	// the second, as a supervisor started again reads it back, then the
+	// place eg gave the window when it first saw it. tmux's index and
+	// window id change with every pull and release, so they never decide.
 	order := func(agents []*proto.AgentView) {
 		sort.SliceStable(agents, func(i, j int) bool {
-			// When eg first saw the window: a pane pulled onto the desk and
-			// sent home lands in a new tmux window, so neither its index
-			// nor its id holds still, and the record's age does.
-			ci, cj := agents[i].CreatedAt, agents[j].CreatedAt
+			ci, cj := agents[i].CreatedAt.Truncate(time.Second), agents[j].CreatedAt.Truncate(time.Second)
 			if !ci.Equal(cj) {
 				return ci.Before(cj)
 			}
-			if si, sj := windowSeq(agents[i]), windowSeq(agents[j]); si != sj {
-				return si < sj
-			}
-			return agents[i].Name < agents[j].Name
+			return m.places[e.Name+"/"+agents[i].ID] < m.places[e.Name+"/"+agents[j].ID]
 		})
 	}
 	order(loose)
@@ -2659,9 +2657,9 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 		}
 	}
 	var body []row
-	// windows lists agents under what holds them, two or more shells as one
-	// row until it is opened.
-	windows := func(agents []*proto.AgentView, indent bool, key string) {
+	// windows lists the windows outside any thread, two or more shells as
+	// one row until it is opened.
+	windows := func(agents []*proto.AgentView, key string) {
 		key = e.Name + "/shells:" + key
 		// A shell that needs you, or is on the desk, stays a row of its own;
 		// in an open fold it is a row already and must not jump out from
@@ -2681,22 +2679,20 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 			if fold && quiet(a) {
 				if !placed {
 					placed = true
-					it := &item{kind: "shells", ws: w.ID, wsName: w.Name, fold: key, count: len(shells), open: m.opened[key]}
-					if indent {
-						it.thread = "-" // drawn under its thread
-					}
-					body = append(body, row{env: e, indent: indent, item: it})
+					body = append(body, row{env: e, item: &item{kind: "shells", ws: w.ID, wsName: w.Name, fold: key, count: len(shells), open: m.opened[key]}})
 				}
 				if !m.opened[key] {
 					continue
 				}
 			}
-			body = append(body, row{env: e, agent: a, indent: indent})
+			body = append(body, row{env: e, agent: a})
 		}
 	}
 	for _, th := range threads {
 		wins := byThread[th.ID]
 		order(wins)
+		// Under a thread, its agents, then its shells, never folded.
+		sort.SliceStable(wins, func(i, j int) bool { return !m.shellKind(e, wins[i]) && m.shellKind(e, wins[j]) })
 		hit := q == "" || matches(q, e.Name+" "+w.Name+" "+th.Name+" "+th.Branch+" "+string(th.Activity)+" "+string(th.Attention)+" "+th.Waiting)
 		if len(wins) == 0 && ((q != "" && !hit) || (m.attentionOnly && th.Attention == model.AttentionNone)) {
 			continue
@@ -2709,7 +2705,9 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 			continue
 		}
 		body = append(body, row{env: e, thread: th, dim: dim})
-		windows(wins, true, th.ID)
+		for _, a := range wins {
+			body = append(body, row{env: e, agent: a, indent: true})
+		}
 		for _, s := range w.Services {
 			if s.ThreadID == th.ID {
 				body = append(body, row{env: e, indent: true, item: &item{kind: "service", host: e.Name, managed: w.Kind == "managed", ws: w.ID, wsName: w.Name, thread: th.Name, own: s}})
@@ -2721,7 +2719,7 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 			roll(a.Activity, a.Attention)
 		}
 	}
-	windows(loose, false, w.ID)
+	windows(loose, w.ID)
 	extras := e.state.Extras[w.ID]
 	if q == "" && !m.attentionOnly {
 		declared := map[int]bool{}
@@ -3001,6 +2999,55 @@ func debugf(format string, args ...any) {
 
 // windowSeq is the window's place in creation order: tmux window ids count
 // up as windows are made. An agent with no window sorts by its tmux index.
+// place gives every window of a host eg has not seen before its place,
+// after every window it has: those that arrive together by the record's
+// age, then tmux's order as it is now. A place never changes after.
+func (m *Model) place(e *env) {
+	if m.places == nil {
+		m.places = map[string]int{}
+	}
+	var fresh []*proto.AgentView
+	for i := range e.state.Agents {
+		if _, ok := m.places[e.Name+"/"+e.state.Agents[i].ID]; !ok {
+			fresh = append(fresh, &e.state.Agents[i])
+		}
+	}
+	sort.SliceStable(fresh, func(i, j int) bool {
+		if ci, cj := fresh[i].CreatedAt, fresh[j].CreatedAt; !ci.Equal(cj) {
+			return ci.Before(cj)
+		}
+		if si, sj := windowSeq(fresh[i]), windowSeq(fresh[j]); si != sj {
+			return si < sj
+		}
+		return fresh[i].Name < fresh[j].Name
+	})
+	for _, a := range fresh {
+		m.places[e.Name+"/"+a.ID] = len(m.places)
+	}
+}
+
+// shellKind is isShell held still: a window with a profile is what its
+// profile says; one without is judged once it is running or at a prompt,
+// and keeps that judgment, so a pull that moves its pane, or a report
+// that comes late, never moves its row between agents and shells.
+func (m *Model) shellKind(e *env, a *proto.AgentView) bool {
+	if p, known := m.cfg.Profiles[a.Profile]; known && a.Profile != "" {
+		return len(p.Command) == 0
+	}
+	key := e.Name + "/" + a.ID
+	if k, ok := m.kinds[key]; ok {
+		return k
+	}
+	k := m.isShell(a)
+	if a.Lifecycle == model.LifecycleLive || a.Lifecycle == model.LifecycleShell {
+		if m.kinds == nil {
+			m.kinds = map[string]bool{}
+		}
+		m.kinds[key] = k
+	}
+	return k
+}
+
 func windowSeq(a *proto.AgentView) int {
 	if n, err := strconv.Atoi(strings.TrimPrefix(a.WindowID, "@")); err == nil && a.WindowID != "" {
 		return n

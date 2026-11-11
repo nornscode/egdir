@@ -230,6 +230,10 @@ func (s *Service) loop(ctx context.Context) {
 	}
 }
 
+// SetStageCommand replaces the stage's command line, which is eg itself:
+// for a test in another package, whose binary is not eg.
+func (s *Service) SetStageCommand(cmd func(then bool) string) { s.stageCmd = cmd }
+
 // Reconcile reads every tmux server once.
 func (s *Service) Reconcile(ctx context.Context) {
 	s.reconcileLocal(ctx)

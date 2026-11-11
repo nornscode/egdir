@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/nornscode/egdir/internal/model"
 	"github.com/nornscode/egdir/internal/proto"
 )
 
@@ -460,5 +462,103 @@ func TestAFollowedShellStaysInItsOpenFold(t *testing.T) {
 	onDeskAs(m, "a2", "@1")
 	if got := order(); got != before {
 		t.Fatalf("rows after following: %q, was %q", got, before)
+	}
+}
+
+// Under a thread: its agents, then its shells, each in the order they were
+// made, never folded, and a pull or a release, which gives a pane a new
+// tmux window, moves no row even when the records' ages tie to the second.
+func TestThreadRowsAreAgentsThenShellsAndHoldStill(t *testing.T) {
+	at := time.Now().Truncate(time.Second)
+	st := proto.State{
+		Workspaces: []model.Workspace{{ID: "main", Name: "main", Kind: "host", Location: "/p", Running: true}},
+		Threads:    []proto.ThreadView{{Thread: model.Thread{ID: "th1", WorkspaceID: "main", Name: "t", Dir: "/t"}, Workspace: "main"}},
+	}
+	add := func(id, name, profile string, life model.Lifecycle, win int) {
+		st.Agents = append(st.Agents, proto.AgentView{Agent: model.Agent{ID: id, WorkspaceID: "main", ThreadID: "th1", Name: "t/" + name, Profile: profile,
+			Lifecycle: life, CreatedAt: at, WindowID: fmt.Sprintf("@%d", win), PaneID: "%" + id}, Workspace: "main"})
+	}
+	add("s1", "shell", "", model.LifecycleShell, 3)
+	add("c1", "claude", "claude", model.LifecycleLive, 4)
+	add("s2", "shell-2", "shell", model.LifecycleShell, 5)
+	add("c2", "codex", "codex", model.LifecycleLive, 6)
+	add("s3", "shell-3", "shell", model.LifecycleShell, 7)
+	m, _ := testModel(st)
+	m.envs[0].client = proto.ClientInfo{TTY: "/dev/pts/1", Overview: "@1", Pane: "%1"}
+	order := func() string {
+		var names []string
+		for _, r := range m.rows {
+			if r.agent != nil {
+				names = append(names, r.agent.Name)
+			}
+			if r.item != nil {
+				t.Fatalf("a fold under a thread: %+v", r.item)
+			}
+		}
+		return strings.Join(names, " ")
+	}
+	want := "t/claude t/codex t/shell t/shell-2 t/shell-3"
+	if got := order(); got != want {
+		t.Fatalf("rows %q, want %q", got, want)
+	}
+	// Each in turn goes to the desk and comes home in a window newer than
+	// all the others, as a real pull and release do.
+	win := 10
+	for _, id := range []string{"s3", "c1", "s1", "c2", "s2", "c1"} {
+		for i := range m.envs[0].state.Agents {
+			a := &m.envs[0].state.Agents[i]
+			if a.ID == id {
+				a.Desk, a.WindowID = "@1", "@1"
+			}
+		}
+		m.rebuild()
+		if got := order(); got != want {
+			t.Fatalf("with %s on the desk: %q", id, got)
+		}
+		for i := range m.envs[0].state.Agents {
+			a := &m.envs[0].state.Agents[i]
+			if a.ID == id {
+				win++
+				a.Desk, a.WindowID = "", fmt.Sprintf("@%d", win)
+			}
+		}
+		m.rebuild()
+		if got := order(); got != want {
+			t.Fatalf("with %s back home: %q", id, got)
+		}
+	}
+}
+
+// The desk does not follow onto a fold line: resting on "2 shells" pulls
+// nothing and releases nothing; Enter unfolds it.
+func TestTheDeskDoesNotFollowOntoAFoldLine(t *testing.T) {
+	m, f := deskModel()
+	st := &m.envs[0].state
+	for _, id := range []string{"l1", "l2"} {
+		st.Agents = append(st.Agents, proto.AgentView{Agent: model.Agent{ID: id, WorkspaceID: "main", Name: "shell-" + id, Lifecycle: model.LifecycleShell, PaneID: "%" + id}, Workspace: "main"})
+	}
+	onDeskAs(m, "a3", "@1")
+	fold := -1
+	for i, r := range m.rows {
+		if r.item != nil && r.item.kind == "shells" {
+			fold = i
+		}
+	}
+	if fold < 1 {
+		t.Fatalf("no fold line: %v", rowKeys(m))
+	}
+	m.cursor = fold - 1
+	m.afterMove()
+	f.calls = nil
+	for m.cursor != fold {
+		cmd := moveDown(m)
+		run(m, cmd)
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("a rest on the fold line called %v", f.methods())
+	}
+	press(m, "enter")
+	if !m.opened[m.rows[fold].item.fold] {
+		t.Fatal("enter did not unfold")
 	}
 }

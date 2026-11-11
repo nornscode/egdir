@@ -197,10 +197,15 @@ func (m *Model) holdSettle() {
 }
 
 // follow is the rest timer's end: the desk takes what the cursor is on. A
-// row with nothing to show (a host, a workspace, a folded line) empties
+// row with nothing to show (a host, a workspace, a folded thread) empties
 // it: the following pane goes back and the stage returns, and only pins
-// stay. An agent that cannot come here leaves the desk as it is.
+// stay. A fold line ("3 shells") is passed over: the desk keeps what it
+// has, so moving across it pulls and releases nothing. An agent that
+// cannot come here leaves the desk as it is.
 func (m *Model) follow() tea.Cmd {
+	if it := m.selectedItem(); it != nil && it.fold != "" {
+		return nil
+	}
 	a := m.target()
 	if a == nil {
 		return m.dropFollowing("")
