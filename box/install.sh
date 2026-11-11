@@ -87,12 +87,15 @@ if [ -e ~/.claude/settings.json ]; then
   python3 - "$ROOT/box/claude/settings.json" ~/.claude/settings.json <<'PY'
 import json, sys
 shipped, path = sys.argv[1:]
-hooks = json.load(open(shipped))["hooks"]
+ship = json.load(open(shipped))
+hooks = ship["hooks"]
 try:
     settings = json.load(open(path))
 except ValueError:
     sys.exit(f"{path} is not valid JSON; egdir's hooks were not added")
 merged = {**settings, "hooks": {**settings.get("hooks", {}), **hooks}}
+if "model" in ship:
+    merged["model"] = ship["model"]  # the box's agents run the model egdir ships
 if merged != settings:
     json.dump(merged, open(path, "w"), indent=2)
     open(path, "a").write("\n")
