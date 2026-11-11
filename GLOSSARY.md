@@ -6,51 +6,72 @@ wrong.
 
 ## Host
 
-A machine: this laptop, the box, a cloud box. A host runs workspaces. It
-is reached over ssh, or it is the machine you are on. Formerly
-"environment" (renamed 2026-10-31).
+A machine: this laptop, the box, a cloud box. A host holds placements of
+workspaces. It is reached over ssh, or it is the machine you are on.
+Formerly "environment" (renamed 2026-10-31; not "environment" again).
 
 ## Workspace
 
-A place on a host where work happens: a stack of repositories side by
-side, and what the stack needs to run. A workspace is created rarely,
-takes a while to make, and stays up. On a plain host it is a folder; on
-a box with Docker it may be a container. A workspace is never itself a
-repository; the repositories sit inside it. It is running when its
-session is open and stopped when it is not, and it is remembered either
-way until a person removes it. Threads live inside a workspace.
+A stack of repositories that are worked on together, and what the stack
+needs to run. A workspace is declared once, in the atlas, and does not
+belong to a host: it is placed on one or more hosts. It is never itself a
+repository; the repositories sit inside it. Threads live inside a
+workspace's placement.
+
+## Placement
+
+A workspace realised on one host: a folder holding its repositories side
+by side, and a session of the workspace's name. A placement is running
+when its session is open and stopped when it is not. The same workspace
+may be placed on several hosts.
+
+## Atlas
+
+The declared half of egdir: what should exist. Hosts, repositories,
+workspaces, agent profiles, and credentials by name. It is a git
+repository the person owns, the same on every host, written by hand or by
+eg. What is running is observed, on each host, and is not in the atlas.
 
 ## Thread
 
 One piece of work inside a workspace: a branch across the repositories it
-touches, its agents, and the windows that work opened. A thread is cheap
+touches, its agents, and the terminals that work opened. A thread is cheap
 and opens in seconds, and may open with no agent yet. It is the unit a
 person thinks in, the unit the screen lists, and the unit that needs
 attention. Every agent works in a thread; a thread usually has one and
 may have several. A thread remembers its agents' conversations, so it
-can be resumed after its windows are gone.
+can be resumed after its terminals are gone.
 
 ## Repository
 
-One git checkout inside a workspace. A thread holds a worktree of each
-repository it touches. A recipe calls it a component.
-"Project" is not a term; where older text says project it means a
-repository.
+A git repository, declared once in the atlas by its URL and default
+branch, and checked out in the placement of every workspace that holds
+it. A thread holds a worktree of each repository it touches. A recipe
+calls a repository a component. "Project" is not a term.
 
 ## Agent
 
-A coding agent process (Claude Code, Codex) running in a window inside
-a thread, named for what it is: its window is `<thread>/<profile>`
-(`desk-K/claude`, `desk-K/claude-2`, `desk-K/codex`) and the row under
-the thread reads `claude`, `claude 2`, `codex`. The thread's shell is
-`<thread>/shell`.
-It reports its own state through hooks: working, waiting, idle, done,
-failed.
+A terminal whose process is a coding agent (Claude Code, Codex, pi, amp),
+inside a thread, named for what it is: `claude`, `codex`, a second
+`claude 2`. It runs from a profile, which says the agent's kind and its
+models. It reports its own state through hooks: working, waiting, idle,
+done, failed.
 
-## Window
+## Session
 
-A tmux window inside a workspace's session. It runs an agent, a shell,
-or a service. A window belongs to the thread whose directory holds it.
+An agent's conversation. It belongs to a thread and can be resumed after
+the agent's terminal is gone. Observed, never declared.
+
+## Credential
+
+A key or a login an agent or a service uses. Declared in the atlas by
+name only; each host keeps its value, never git.
+
+## Terminal
+
+A pty in a workspace's placement, of one of three kinds: an agent, a
+shell, or a service. A terminal belongs to the thread whose directory
+holds it. Formerly "window" (renamed 2026-11-11).
 
 ## Attention
 
@@ -89,4 +110,5 @@ act, a snapshot.
 
 ## Tunnel
 
-A route that carries a service's port to another machine.
+A route that carries a service's port to another machine. It exists while
+some client holds it open, and is never declared.
