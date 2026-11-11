@@ -15,8 +15,9 @@ agent said, never what the screen looks like:
   PostToolUse        (none)    a heartbeat: the agent is alive, and nothing more
 
 Other events keep the last state. A heartbeat goes to its own file, <window>.beat, so it
-never replaces the window's last event, and to nobody else. Never fails the hook, prints
-nothing on stdout.
+never replaces the window's last event, and to nobody else. A thread's window has a slash in
+its name, THREAD/claude, so in a file's name '%' is %25 and '/' is %2F (file_name). Never
+fails the hook, prints nothing on stdout.
 """
 import json
 import os
@@ -131,6 +132,12 @@ def push_eg(sock_path, body):
         pass
 
 
+def file_name(window):
+    """The window's name as its files are named: '%' is %25 and '/' is %2F, so THREAD/claude is
+    one file in the events directory. Any other name is itself."""
+    return window.replace("%", "%25").replace("/", "%2F")
+
+
 def beat(events, window):
     """Record that the agent is alive. The supervisor reads this file on its poll, inside
     containers as well, and takes the time from it; a stop or a prompt in the event file
@@ -140,7 +147,7 @@ def beat(events, window):
     body = {"window": window, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "event": HEARTBEAT,
             "tmux_socket": tmux_socket(), "workspace": workspace_name() or None}
     events.mkdir(parents=True, exist_ok=True)
-    (events / f"{window}.beat").write_text(json.dumps(body) + "\n")
+    (events / f"{file_name(window)}.beat").write_text(json.dumps(body) + "\n")
 
 
 def main():
@@ -157,7 +164,7 @@ def main():
     previous = None
     if window:
         try:
-            previous = json.loads((events / f"{window}.json").read_text()).get("state")
+            previous = json.loads((events / f"{file_name(window)}.json").read_text()).get("state")
         except (OSError, ValueError, AttributeError):
             previous = None
     body = {"host": socket.gethostname(), "window": window, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -172,7 +179,7 @@ def main():
         body["tool_input"] = one_line(hook["tool_input"]) if hook.get("tool_input") is not None else None
     if window:
         events.mkdir(parents=True, exist_ok=True)
-        (events / f"{window}.json").write_text(json.dumps(body) + "\n")
+        (events / f"{file_name(window)}.json").write_text(json.dumps(body) + "\n")
     push_eg(events.parent / "eg.sock", body)
     settings = {**env_file(), **os.environ}
     url = settings.get("EGDIR_NOTIFY_URL")
