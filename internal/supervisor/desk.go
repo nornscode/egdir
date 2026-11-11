@@ -128,6 +128,10 @@ func (s *Service) DeskPull(ctx context.Context, p proto.DeskParams) (proto.DeskR
 	_ = s.local.SetPaneOption(ctx, egPane, optDesk, "1")
 	_ = s.local.SetWindowOption(ctx, desk, "pane-border-status", "top")
 	_ = s.local.SetWindowOption(ctx, desk, "pane-border-format", borderFormat)
+	// A zoomed desk would show only the pane that arrives: unzoom first.
+	if err := s.local.Unzoom(ctx, desk); err != nil {
+		s.log.Printf("desk: unzoom %s: %v", desk, err)
+	}
 	// Beside eg when it is alone in its window; under the lowest desk pane after that.
 	if below := s.local.LowestPane(ctx, desk); below != "" && below != agent.PaneID {
 		if err := s.local.JoinPane(ctx, agent.PaneID, below, false, 0); err != nil {
