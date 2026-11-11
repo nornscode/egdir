@@ -1,7 +1,7 @@
 # The desk: the plan
 
 Status: in progress again, 2026-11-10: A, B, C, G, H, D, E, F are on main;
-I and J are open as threads on the box; the heartbeat is merged. Each slice says below what was built where it differs from the plan.
+I, J, and the heartbeat are merged; K is open as thread `desk-K` on the box. Each slice says below what was built where it differs from the plan.
 The
 reasoning is in [direction.md](direction.md) and in
 [landscape.md](landscape.md): "Do not build or compete with a
@@ -298,6 +298,27 @@ shows what the cursor is on without a keypress:
   cursor that has moved on by then cancels it.
 - `w`'s column and `desk_width` are unchanged.
 
+### The stage: nothing moves
+
+Decided 2026-11-11. Chrome that appears and disappears is a jiggle, and
+a jiggle in a terminal is worse than a line that is always there:
+
+- eg's window always holds two panes: eg at `desk_width` on the left,
+  and the **stage** on the right. The stage holds the pane the cursor
+  follows, or, when nothing is there, a blank placeholder (`eg stage`:
+  a process that draws nothing and ignores keys, its pane marked
+  `@eg_stage` so discovery and the list skip it). The border row at
+  the top is therefore always present, and eg's width never changes
+  with the first pull or the last release.
+- A pull joins the pane in the stage's place and the placeholder goes;
+  the last release brings the placeholder back. Pins split the stage as
+  they split the desk today.
+- `w` still folds eg to a column; the stage takes what eg gives up.
+- From a plain terminal, eg opens its window with the stage already
+  beside it; inside an existing tmux window, eg makes the stage on its
+  first draw when its pane is alone, and leaves a window it shares with
+  panes it did not make as it is.
+
 ## Slices
 
 ### A. The desk
@@ -455,6 +476,17 @@ section) did not survive following: every rest rotated the session's
 windows and moved rows under the cursor. A pull now records the panes of
 the windows after it in `@eg_next`, a release goes back before the first
 still there, and an agent away on a desk keeps its place in the list.
+
+### K. The stage
+
+The section above. Files: `internal/supervisor/desk.go` (the stage:
+make, replace, restore; pulls and releases keep eg's width),
+`internal/tmux` (pane options), `cmd/eg` (`eg stage`), `internal/tui`
+(ask for the stage on the first draw; the row bar), `docs/eg.md`. Tests
+on the private tmux server: the stage exists after open; eg's width is
+the same before a pull, after it, and after the release; the
+placeholder is back after the last release; a pinned pane and a follow
+split the stage; the list never shows the placeholder.
 
 ## Merge order
 
