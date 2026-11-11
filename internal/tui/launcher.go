@@ -9,6 +9,8 @@ package tui
 
 import (
 	"fmt"
+	"github.com/nornscode/egdir/internal/model"
+	"os"
 	"strings"
 
 	"charm.land/bubbles/v2/textarea"
@@ -263,7 +265,7 @@ func (m *Model) newThreadLauncher(text string) tea.Cmd {
 		Hint: "the branch, e.g. fix-login; worktrees of every repository"}}
 	if wsID == "main" {
 		steps = append(steps, launchStep{Key: stepProjects, Prompt: "its projects:", Text: m.guessProject(e, wsID),
-			Hint: "checkouts under " + m.cfg.Paths.Projects + ", e.g. egdir; several: egdir norns"})
+			Hint: m.projectsHint(e, ws)})
 	}
 	withAgent := text != ""
 	if withAgent {
@@ -532,4 +534,31 @@ func (p *modal) launcherView(v tea.View) tea.View {
 	v.SetContent(strings.Join(out, "\n"))
 	v.Cursor = cur
 	return v
+}
+
+// projectsHint names the checkouts a thread on main can use: the folders
+// under main's own location on that host, which on a box is not this
+// machine's [paths] projects.
+func (m *Model) projectsHint(e *env, ws *model.Workspace) string {
+	root := ws.Location
+	if root == "" {
+		root = m.cfg.Paths.Projects
+	}
+	var names []string
+	if e != nil && e.Box == nil {
+		if entries, err := os.ReadDir(root); err == nil {
+			for _, d := range entries {
+				if d.IsDir() && !strings.HasPrefix(d.Name(), ".") {
+					names = append(names, d.Name())
+				}
+			}
+		}
+	}
+	if len(names) > 0 {
+		if len(names) > 6 {
+			names = append(names[:6], "…")
+		}
+		return "checkouts under " + root + ": " + strings.Join(names, " ")
+	}
+	return "checkouts under " + root + " on " + e.Name + ", space separated"
 }
