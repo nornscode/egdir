@@ -60,14 +60,18 @@ on the host (a bare REPO is one under `~/projects`) and leaves `main`'s
 windows alone, so new work on that stack is a thread in the new workspace.
 `eg workspace ls|start|stop|rm` list, reopen, kill, and forget them, and
 never delete the folder. `eg thread new NAME [-w WORKSPACE] [-r REPO]...`
-opens a thread (worktrees on one branch and its shell, `NAME-sh`, with no
-agent) over every repository in the folder unless `-r` names some; on
+opens a thread (worktrees on one branch and its shell, `NAME/shell`, with
+no agent) over every repository in the folder unless `-r` names some; on
 `main` it is required. With `-m TEXT` it opens the agent with that brief
 instead; a thread may hold several agents, and its state is the worst of
-theirs.
+theirs. A window in a thread is named for what it is, `THREAD/PROFILE`:
+`desk-K/claude`, `desk-K/claude-2`, `desk-K/codex`, `desk-K/shell`; tmux,
+`eg ls`, and `egdir status` say that name, `egdir tail` and `send` take it,
+and an eg ref is `THREAD/claude` or `WORKSPACE/THREAD/claude`. Threads
+opened before keep `THREAD`, `THREAD-2`, `THREAD-sh` until reopened.
 `eg thread new NAME -m TEXT --later` plans a thread, a name and a prompt
 with no worktrees or agent yet, and `eg thread start THREAD` opens it.
-`eg thread shell THREAD` opens the thread's shell, `THREAD-sh`, in its
+`eg thread shell THREAD` opens the thread's shell, `THREAD/shell`, in its
 first worktree with the ports and database URLs of the services it owns,
 or names the one open. `eg thread resume THREAD` starts a stopped workspace and resumes the thread's
 agents; `ls|show|close|log` as before. A thread whose agent stopped with a

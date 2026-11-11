@@ -40,7 +40,10 @@ repository.
 ## Agent
 
 A coding agent process (Claude Code, Codex) running in a window inside
-a thread, named for what it is: `claude`, `codex`, a second `claude 2`.
+a thread, named for what it is: its window is `<thread>/<profile>`
+(`desk-K/claude`, `desk-K/claude-2`, `desk-K/codex`) and the row under
+the thread reads `claude`, `claude 2`, `codex`. The thread's shell is
+`<thread>/shell`.
 It reports its own state through hooks: working, waiting, idle, done,
 failed.
 
