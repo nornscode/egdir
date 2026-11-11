@@ -353,7 +353,7 @@ func (s *Service) DeskDiff(ctx context.Context, p proto.DeskDiffParams) (proto.D
 	if panes, err := s.local.WindowPanes(ctx, desk); err == nil {
 		for _, pane := range panes {
 			if pane.Diff == t.ID {
-				_ = s.local.KillPane(ctx, pane.PaneID)
+				_ = s.vacate(ctx, desk, pane.PaneID)
 			}
 		}
 	}

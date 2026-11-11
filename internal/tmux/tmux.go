@@ -109,6 +109,11 @@ type Pane struct {
 	// Remote marks a pane on a desk that runs the ssh attach to an agent
 	// on a box (@eg_remote): "HOST AGENT-ID VIEWER-SESSION".
 	Remote string
+	// Stage marks the blank placeholder beside eg on a desk (@eg_stage), and
+	// Staged every pane of a window eg keeps a stage in (@eg_staged, a
+	// window option). See stage.go.
+	Stage  bool
+	Staged bool
 }
 
 // sep separates fields in list formats. Tabs and control characters come out
@@ -117,7 +122,8 @@ const sep = "|||"
 
 const paneFormat = "#{session_name}" + sep + "#{window_id}" + sep + "#{window_name}" + sep + "#{pane_id}" + sep +
 	"#{pane_index}" + sep + "#{pane_current_command}" + sep + "#{pane_current_path}" + sep + "#{pane_pid}" + sep + "#{window_activity}" + sep + "#{window_index}" + sep + "#{pane_dead}" + sep + "#{pid}" + sep + "#{pane_tty}" +
-	sep + "#{@eg_home}" + sep + "#{@eg_name}" + sep + "#{@eg_hold}" + sep + "#{@eg_desk}" + sep + "#{@eg_service}" + sep + "#{@eg_diff}" + sep + "#{@eg_remote}"
+	sep + "#{@eg_home}" + sep + "#{@eg_name}" + sep + "#{@eg_hold}" + sep + "#{@eg_desk}" + sep + "#{@eg_service}" + sep + "#{@eg_diff}" + sep + "#{@eg_remote}" +
+	sep + "#{@eg_stage}" + sep + "#{@eg_staged}"
 
 // Panes lists every pane of one session. A missing session is not an error:
 // it returns no panes and ok=false.
@@ -140,7 +146,7 @@ func ParsePanes(out string) []Pane {
 	var panes []Pane
 	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		f := strings.Split(line, sep)
-		if len(f) != 13 && len(f) != 17 && len(f) != 18 && len(f) != 19 && len(f) != 20 { // 13: output recorded before the desk marks, 17 before the service mark, 18 before diff panes, 19 before remote panes
+		if len(f) != 13 && len(f) != 17 && len(f) != 18 && len(f) != 19 && len(f) != 20 && len(f) != 22 { // 13: output recorded before the desk marks, 17 before the service mark, 18 before diff panes, 19 before remote panes, 20 before the stage
 			continue
 		}
 		idx, _ := strconv.Atoi(f[4])
@@ -157,8 +163,11 @@ func ParsePanes(out string) []Pane {
 		if len(f) >= 19 {
 			p.Diff = f[18]
 		}
-		if len(f) == 20 {
+		if len(f) >= 20 {
 			p.Remote = f[19]
+		}
+		if len(f) == 22 {
+			p.Stage, p.Staged = f[20] != "", f[21] != ""
 		}
 		if act > 0 {
 			p.Activity = time.Unix(act, 0)
@@ -347,6 +356,12 @@ func (s Server) SetWindowOption(ctx context.Context, window, name, value string)
 }
 
 // HasSession reports whether the session exists.
+// UnsetWindowOption removes an option from one window.
+func (s Server) UnsetWindowOption(ctx context.Context, window, name string) error {
+	_, err := s.run(ctx, "set-option", "-w", "-u", "-t", window, name)
+	return err
+}
+
 // HasWindow says whether session has a window of exactly this name. A
 // display-message against a name tmux does not find answers with the
 // session's current window, so the names are listed and compared.

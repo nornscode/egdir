@@ -26,19 +26,27 @@ import (
 //	@eg_hold   on the window that keeps a session alive while its only agent is away
 //	@eg_next   on a pulled pane: the panes of the windows that came after it, to go back before them
 //	@eg_remote on a pane running the ssh attach to a box's agent: "HOST AGENT-ID SESSION"
+//	@eg_stage  on the blank placeholder beside eg while nothing else is there
+//	@eg_staged on eg's window while it keeps a stage
+//
+// The stage (tmux/stage.go) is the right of eg's window. A pull takes its
+// place and size, the last pane to leave gives it back, and eg's width
+// never moves with either.
 
 const (
 	optHome    = "@eg_home"
 	optName    = "@eg_name"
 	optState   = "@eg_state"
-	optDesk    = "@eg_desk"
+	optDesk    = tmux.OptDesk
+	optStage   = tmux.OptStage
+	optStaged  = tmux.OptStaged
 	optHold    = "@eg_hold"
 	optRemote  = "@eg_remote"
 	optNext    = "@eg_next"
 	holdWindow = "eg-hold"
 	// borderFormat shows the agent's name and state along the top of its
-	// pane, the state in the attention colour while it ends in "!".
-	borderFormat = " #{?#{@eg_name},#{@eg_name}  #{?#{m:*!,#{@eg_state}},#[fg=colour3#,bold],}#{@eg_state}#[default],eg} "
+	// pane, nothing over the stage.
+	borderFormat = tmux.DeskBorder
 )
 
 // deskOf finds the desk in the caller's window: the pane the TUI named, or
@@ -132,8 +140,16 @@ func (s *Service) DeskPull(ctx context.Context, p proto.DeskParams) (proto.DeskR
 	if err := s.local.Unzoom(ctx, desk); err != nil {
 		s.log.Printf("desk: unzoom %s: %v", desk, err)
 	}
-	// Beside eg when it is alone in its window; under the lowest desk pane after that.
-	if below := s.local.LowestPane(ctx, desk); below != "" && below != agent.PaneID {
+	// In the stage's place when it is there; under the lowest desk pane
+	// after that; beside eg in a window that has no stage.
+	if stage := s.local.StagePane(ctx, desk); stage != "" {
+		// Each takes the other's place, so the agent has the stage's size and
+		// eg does not move; the placeholder, in the agent's old window, goes.
+		if err := s.local.SwapPane(ctx, agent.PaneID, stage); err != nil {
+			return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+		}
+		_ = s.local.KillPane(ctx, stage)
+	} else if below := s.local.LowestPane(ctx, desk); below != "" && below != agent.PaneID {
 		if err := s.local.JoinPane(ctx, agent.PaneID, below, false, 0); err != nil {
 			return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 		}
@@ -219,8 +235,10 @@ func (s *Service) releaseHold(ctx context.Context, session string) {
 }
 
 // releasePane gives one pulled pane its window back and returns the
-// window's id. The session is made again if it went away.
-func (s *Service) releasePane(ctx context.Context, p tmux.Pane) (string, error) {
+// window's id. The session is made again if it went away. With stage, the
+// pane is the last beside eg: a new window at home holds the placeholder,
+// and the two swap, so the stage is back where the pane was at its size.
+func (s *Service) releasePane(ctx context.Context, p tmux.Pane, stage bool) (string, error) {
 	if p.Home == "" {
 		return "", fmt.Errorf("%s is not on a desk", p.PaneID)
 	}
@@ -236,7 +254,13 @@ func (s *Service) releasePane(ctx context.Context, p tmux.Pane) (string, error) 
 		_ = s.local.SetWindowOption(ctx, id, optHold, "1")
 	}
 	next, _ := s.local.Display(ctx, p.PaneID, "#{"+optNext+"}")
-	window, err := s.local.BreakPane(ctx, p.PaneID, p.Home, name)
+	var window string
+	var err error
+	if stage {
+		window, err = s.swapHome(ctx, p.PaneID, p.Home, name)
+	} else {
+		window, err = s.local.BreakPane(ctx, p.PaneID, p.Home, name)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -246,6 +270,62 @@ func (s *Service) releasePane(ctx context.Context, p tmux.Pane) (string, error) 
 	}
 	s.releaseHold(ctx, p.Home)
 	return window, nil
+}
+
+// swapHome opens a window name at the end of session holding a new stage,
+// and swaps pane into it: the pane is home and the stage is where it was.
+func (s *Service) swapHome(ctx context.Context, pane, session, name string) (string, error) {
+	window, err := s.local.NewWindow(ctx, session, name, "", s.stageCmd(false), nil)
+	if err != nil {
+		return "", err
+	}
+	stage, err := s.local.Display(ctx, window, "#{pane_id}")
+	if err != nil {
+		return "", err
+	}
+	_ = s.local.SetPaneOption(ctx, stage, optStage, "1")
+	if err := s.local.SwapPane(ctx, pane, stage); err != nil {
+		_ = s.local.KillWindow(ctx, window)
+		return "", err
+	}
+	return window, nil
+}
+
+// lastOnDesk says whether pane is the only one beside eg on a desk that
+// keeps a stage, so that when it goes the stage takes its place. Not on a
+// desk whose eg is gone, nor while a pane eg did not put there shares the
+// window.
+func (s *Service) lastOnDesk(ctx context.Context, desk, pane string) bool {
+	panes, err := s.local.WindowPanes(ctx, desk)
+	if err != nil || len(panes) == 0 || !panes[0].Staged {
+		return false
+	}
+	eg := false
+	for _, p := range panes {
+		switch {
+		case p.IsDesk:
+			eg = true
+		case p.PaneID != pane:
+			return false
+		}
+	}
+	return eg
+}
+
+// vacate closes a pane on desk: an agent killed there, a box's attach, a
+// diff. The last one beside eg becomes the stage instead, in place.
+func (s *Service) vacate(ctx context.Context, desk, pane string) error {
+	if !s.lastOnDesk(ctx, desk, pane) {
+		return s.local.KillPane(ctx, pane)
+	}
+	if err := s.local.RespawnPane(ctx, pane, "", s.stageCmd(false), nil); err != nil {
+		return err
+	}
+	_ = s.local.SetPaneOption(ctx, pane, optStage, "1")
+	for _, opt := range []string{optHome, optName, optState, optNext, optRemote, optDiff} {
+		_ = s.local.UnsetPaneOption(ctx, pane, opt)
+	}
+	return nil
 }
 
 // panesAfter names the first pane of each window after window in session,
@@ -259,7 +339,7 @@ func (s *Service) panesAfter(ctx context.Context, session, window string) string
 	var after []string
 	found := false
 	for _, p := range tmux.FirstPanes(panes) {
-		if found && p.Home == "" && !p.Hold && p.Diff == "" && p.Remote == "" {
+		if found && p.Home == "" && !p.Hold && !p.Stage && p.Diff == "" && p.Remote == "" {
 			after = append(after, p.PaneID)
 		}
 		found = found || p.WindowID == window
@@ -322,7 +402,7 @@ func (s *Service) DeskRelease(ctx context.Context, p proto.DeskParams) (proto.De
 		if pane.PaneID != agent.PaneID {
 			continue
 		}
-		window, err := s.releasePane(ctx, pane)
+		window, err := s.releasePane(ctx, pane, s.lastOnDesk(ctx, agent.Desk, pane.PaneID))
 		if err != nil {
 			return proto.DeskResult{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 		}
@@ -362,19 +442,25 @@ func (s *Service) spreadDesk(ctx context.Context, desk string) {
 	}
 }
 
-// DeskClear releases every pane on the caller's desk: what the TUI does
-// as it quits.
+// DeskClear releases every pane on the caller's desk: desk.clear, and what
+// the TUI does as it quits, when the stage goes with it.
 func (s *Service) DeskClear(ctx context.Context, p proto.DeskClearParams) *proto.Error {
 	if p.Client.Overview == "" {
 		return nil
 	}
-	if err := s.clearDesk(ctx, p.Client.Overview); err != nil {
+	if err := s.clearDesk(ctx, p.Client.Overview, p.Quit); err != nil {
 		return &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 	}
 	return nil
 }
 
-func (s *Service) clearDesk(ctx context.Context, window string) error {
+// clearDesk releases every pane on window. The last leaves the stage in its
+// place, unless quit: then eg is leaving, and the stage goes too.
+func (s *Service) clearDesk(ctx context.Context, window string, quit bool) error {
+	if quit {
+		// First, so the sweep does not put back what is about to go.
+		s.unstage(ctx, window)
+	}
 	panes, err := s.local.WindowPanes(ctx, window)
 	if err != nil {
 		return err
@@ -389,15 +475,20 @@ func (s *Service) clearDesk(ctx context.Context, window string) error {
 	s.mu.Unlock()
 	var first error
 	for _, pane := range panes {
+		last := !quit && s.lastOnDesk(ctx, window, pane.PaneID)
 		if pane.Diff != "" || pane.Remote != "" {
 			// A diff is eg's own view, and a box's attach is the TUI's: both leave with it.
-			_ = s.local.KillPane(ctx, pane.PaneID)
+			if last {
+				_ = s.vacate(ctx, window, pane.PaneID)
+			} else {
+				_ = s.local.KillPane(ctx, pane.PaneID)
+			}
 			continue
 		}
 		if pane.Home == "" {
 			continue
 		}
-		newWindow, err := s.releasePane(ctx, pane)
+		newWindow, err := s.releasePane(ctx, pane, last)
 		if err != nil {
 			if first == nil {
 				first = err
@@ -414,34 +505,95 @@ func (s *Service) clearDesk(ctx context.Context, window string) error {
 	return first
 }
 
-// sweepDesks releases the panes of a desk whose eg is gone: the window kept
-// the agents when eg's pane died, and nobody is there to give them back.
-// Called on every local poll; it costs one list-panes while no desk is in use.
+// unstage takes the stage out of window and stops keeping one there.
+func (s *Service) unstage(ctx context.Context, window string) {
+	_ = s.local.UnsetWindowOption(ctx, window, optStaged)
+	if panes, err := s.local.WindowPanes(ctx, window); err == nil {
+		for _, p := range panes {
+			if p.Stage {
+				_ = s.local.KillPane(ctx, p.PaneID)
+			}
+		}
+	}
+}
+
+// sweepDesks releases the panes of a desk whose eg is gone, and takes its
+// stage away: the window kept them when eg's pane died, and nobody is there
+// to give them back. A desk whose stage went by accident (the last pane on
+// it exited) gets it back. Called on every local poll: one list-panes.
 func (s *Service) sweepDesks(ctx context.Context) {
-	panes, err := s.local.DeskPanes(ctx)
+	panes, err := s.local.AllPanes(ctx)
 	if err != nil || len(panes) == 0 {
 		return
 	}
-	windows := map[string]bool{}
+	windows := map[string][]tmux.Pane{}
+	var order []string
 	for _, p := range panes {
-		windows[p.WindowID] = true
-	}
-	for window := range windows {
-		all, err := s.local.WindowPanes(ctx, window)
-		if err != nil {
-			continue
+		if _, ok := windows[p.WindowID]; !ok {
+			order = append(order, p.WindowID)
 		}
-		orphan := true
+		windows[p.WindowID] = append(windows[p.WindowID], p)
+	}
+	for _, window := range order {
+		all := windows[window]
+		eg, desk, stage := "", false, false
 		for _, p := range all {
-			if p.IsDesk {
-				orphan = false
+			switch {
+			case p.IsDesk:
+				eg = p.PaneID
+			case p.Stage:
+				stage = true
+			case p.Home != "" || p.Diff != "" || p.Remote != "":
+				desk = true
 			}
 		}
-		if orphan {
+		staged := all[0].Staged
+		switch {
+		case eg == "" && desk:
 			s.log.Printf("desk %s has no eg; releasing its panes", window)
-			_ = s.clearDesk(ctx, window)
+			_ = s.clearDesk(ctx, window, true)
+		case eg == "" && stage && staged:
+			s.log.Printf("desk %s has no eg; its stage goes", window)
+			s.unstage(ctx, window)
+		case eg != "" && staged && len(all) == 1:
+			s.log.Printf("desk %s lost its stage; it comes back", window)
+			if _, err := s.local.OpenStage(ctx, eg, s.stageCmd(false), s.cfg.Tmux.DeskWidth); err != nil {
+				s.log.Printf("desk %s: stage: %v", window, err)
+			}
 		}
 	}
+}
+
+// DeskStage makes the stage beside eg when eg's pane is alone in its window:
+// what the TUI asks for on its first draw. A window eg shares with panes it
+// did not make is left as it is.
+func (s *Service) DeskStage(ctx context.Context, p proto.DeskStageParams) (proto.DeskResult, *proto.Error) {
+	desk, egPane, perr := s.deskOf(ctx, p.Client)
+	if perr != nil {
+		return proto.DeskResult{}, perr
+	}
+	panes, err := s.local.WindowPanes(ctx, desk)
+	if err != nil {
+		return proto.DeskResult{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+	}
+	for _, pane := range panes {
+		if pane.Stage {
+			return proto.DeskResult{Target: pane.PaneID}, nil
+		}
+	}
+	if len(panes) != 1 {
+		return proto.DeskResult{}, nil
+	}
+	width := p.Width
+	if width <= 0 {
+		width = s.cfg.Tmux.DeskWidth
+	}
+	stage, err := s.local.OpenStage(ctx, egPane, s.stageCmd(false), width)
+	if err != nil {
+		return proto.DeskResult{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
+	}
+	s.log.Printf("desk.stage %s beside %s in %s", stage, egPane, desk)
+	return proto.DeskResult{Target: stage, Pulled: true}, nil
 }
 
 // deskLabel is what a pulled pane's border says about the agent.
@@ -487,13 +639,22 @@ func (s *Service) onDesk(ctx context.Context, tty string) (window, egPane string
 	return "", ""
 }
 
-// openOnDesk opens a pane on the desk running command in dir: below the
-// lowest pane there, or beside eg, at the width beyond desk_width, when eg
-// is alone. The desk's marks and borders are set.
+// openOnDesk opens a pane on the desk running command in dir: in the
+// stage's place, below the lowest pane there, or beside eg, at the width
+// beyond desk_width, when eg is alone. When the command ends, the pane is
+// the stage again if it is the last beside eg, and closes if not. The
+// desk's marks and borders are set.
 func (s *Service) openOnDesk(ctx context.Context, desk, egPane, dir, command string) (string, error) {
+	command += "; " + s.stageCmd(true)
 	var pane string
 	var err error
-	if below := s.local.LowestPane(ctx, desk); below != "" {
+	if stage := s.local.StagePane(ctx, desk); stage != "" {
+		// The stage's own pane runs the command: nothing moves.
+		pane = stage
+		if err = s.local.RespawnPane(ctx, stage, dir, command, nil); err == nil {
+			_ = s.local.UnsetPaneOption(ctx, stage, optStage)
+		}
+	} else if below := s.local.LowestPane(ctx, desk); below != "" {
 		pane, err = s.local.SplitPane(ctx, below, dir, command, false, 0)
 		if err == nil {
 			_ = s.local.SpreadPanes(ctx, pane)
@@ -583,7 +744,7 @@ func (s *Service) releaseRemote(ctx context.Context, p proto.DeskParams) (proto.
 	}
 	for _, have := range s.remotePanes(ctx, desk) {
 		if have.Host == p.Remote.Host && have.Agent == p.Remote.Agent {
-			if err := s.local.KillPane(ctx, have.Pane); err != nil {
+			if err := s.vacate(ctx, desk, have.Pane); err != nil {
 				return proto.DeskResult{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 			}
 			if p.Follow {

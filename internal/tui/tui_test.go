@@ -2131,3 +2131,32 @@ func TestEnterWithoutDeskSupervisorDoesNotAttach(t *testing.T) {
 		t.Fatalf("no word about the supervisor: %q", m.errText)
 	}
 }
+
+// With the stage beside eg, w folds at once: there is always something to
+// narrow against. A stage made at desk_width by a plain terminal's open
+// folds a folded eg once it is known; one made at the column's width does not.
+func TestWFoldsAgainstTheStage(t *testing.T) {
+	m, _ := testModel(mixedState())
+	m.envs[0].client = proto.ClientInfo{TTY: "/dev/pts/1", Overview: "@1", Pane: "%1"}
+	var widths []int
+	m.resizePane = func(pane string, w int) error {
+		widths = append(widths, w)
+		return nil
+	}
+	press(m, "esc")
+	m2, cmd := m.Update(stagedMsg{pane: "%2", made: true})
+	run(m2.(*Model), cmd)
+	if len(widths) != 0 {
+		t.Fatalf("an unfolded eg resized for the stage: %v", widths)
+	}
+	press(m, "w")
+	if !m.column || len(widths) != 1 {
+		t.Fatalf("w beside the stage: column %v widths %v flash %q", m.column, widths, m.flash)
+	}
+	m.stage = ""
+	m2, cmd = m.Update(stagedMsg{pane: "%2"})
+	run(m2.(*Model), cmd)
+	if len(widths) != 2 || widths[1] != widths[0] {
+		t.Fatalf("a stage already there did not fold eg again: %v", widths)
+	}
+}

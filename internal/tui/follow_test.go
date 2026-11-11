@@ -130,12 +130,19 @@ func TestFollowOnAThreadAndAWorkspaceRow(t *testing.T) {
 
 // Nothing moves without someone moving it: the first load selects a row
 // and pulls nothing, and neither does a rebuild under a resting cursor.
+// The first load asks for the stage, once, and nothing more.
 func TestNoFollowWithoutAMove(t *testing.T) {
 	m, f := deskModel()
-	mm, cmd := m.Update(stateMsg{0, m.envs[0].state})
-	run(mm.(*Model), cmd)
-	if len(f.calls) != 0 {
-		t.Fatalf("a state update moved the desk: %v", f.methods())
+	for range 2 {
+		mm, cmd := m.Update(stateMsg{0, m.envs[0].state})
+		run(mm.(*Model), cmd)
+	}
+	if got := f.methods(); len(got) != 1 || got[0] != "desk.stage" {
+		t.Fatalf("a state update moved the desk: %v", got)
+	}
+	c, _ := f.last("desk.stage")
+	if p := c.params.(proto.DeskStageParams); p.Client.Pane != "%1" || p.Width != m.cfg.Tmux.DeskWidth {
+		t.Fatalf("stage asked as %+v", p)
 	}
 }
 

@@ -247,9 +247,20 @@ type DeskResult struct {
 	Session string `json:"session,omitempty"` // a released box agent's viewer session
 }
 
-// DeskClearParams releases every pane on the caller's desk.
+// DeskClearParams releases every pane on the caller's desk. The last one
+// leaves the stage in its place, unless Quit says eg is leaving: then the
+// stage goes too.
 type DeskClearParams struct {
 	Client ClientInfo `json:"client"`
+	Quit   bool       `json:"quit,omitempty"`
+}
+
+// DeskStageParams asks for the stage beside eg's pane when that pane is alone
+// in its window, leaving eg Width columns (0: [tmux] desk_width). The
+// answer's Target is the stage's pane, "" when the window is shared.
+type DeskStageParams struct {
+	Client ClientInfo `json:"client"`
+	Width  int        `json:"width,omitempty"`
 }
 
 // FocusParams hands the client to an agent's pane, or, with Agent empty, to

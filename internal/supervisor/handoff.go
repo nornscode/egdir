@@ -320,7 +320,7 @@ func (s *Service) Leave(ctx context.Context, tty string) *proto.Error {
 		return nil
 	}
 	if rec.OverviewWindow != "" {
-		_ = s.clearDesk(ctx, rec.OverviewWindow)
+		_ = s.clearDesk(ctx, rec.OverviewWindow, true)
 	}
 	current := s.clientSession(ctx, tty)
 	if current != "" && (current == rec.ViewerSession || current == rec.WrapperSession) && rec.OriginSession != "" {

@@ -155,6 +155,8 @@ type Model struct {
 	pendingKey    string
 	column        bool   // eg's pane is folded to a column on the desk
 	wide          int    // its width before it folded
+	stageAsked    bool   // the stage has been asked for (stage.go)
+	stage         string // the stage's pane beside eg, "" in a shared window or before the answer
 	prefsPath     string // where column and wide are remembered; "" remembers nothing
 	resizePane    func(pane string, width int) error
 	popup         func(client proto.ClientInfo, lines []string) error   // help over the whole window; nil draws it in eg's pane
@@ -292,7 +294,7 @@ func Run(cfg config.Config, envs []Host) error {
 		if e.client.TTY != "" && e.Client != nil {
 			// The desk's panes go back to their windows, then the client goes home.
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = e.Client.Call(ctx, "desk.clear", proto.DeskClearParams{Client: e.client}, nil)
+			_ = e.Client.Call(ctx, "desk.clear", proto.DeskClearParams{Client: e.client, Quit: true}, nil)
 			_ = e.Client.Call(ctx, "client.leave", proto.BackParams{TTY: e.client.TTY}, nil)
 			cancel()
 		}
@@ -1680,7 +1682,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.envs[msg.env].Err = ""
 		}
 		m.rebuild()
-		return m, nil
+		return m, m.askStage()
+	case stagedMsg:
+		return m, m.staged(msg)
 	case eventMsg:
 		if msg.env >= len(m.envs) {
 			return m, nil

@@ -256,7 +256,7 @@ func (s *Service) Kill(ctx context.Context, ref string) (proto.AgentView, *proto
 	// On a desk the window is eg's; only the agent's pane goes.
 	var err error
 	if desk != "" {
-		err = server.KillPane(ctx, pane)
+		err = s.vacate(ctx, desk, pane)
 	} else {
 		err = server.KillWindow(ctx, window)
 	}

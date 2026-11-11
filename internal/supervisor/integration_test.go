@@ -91,6 +91,8 @@ func testService(t *testing.T, srv tmux.Server, dir string) (*Service, *store.St
 		t.Fatal(err)
 	}
 	svc := New(cfg, st, log.New(os.Stderr, "test ", 0))
+	// The stage is eg itself, and eg here is the test binary.
+	svc.stageCmd = func(bool) string { return "exec sleep 600" }
 	return svc, st
 }
 
