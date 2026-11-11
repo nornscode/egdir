@@ -455,14 +455,14 @@ func (s Server) NewGroupedSession(ctx context.Context, name, target string) erro
 func (s Server) StyleServer(ctx context.Context, exe, returnKey string) error {
 	cmds := [][]string{
 		{"set-option", "-g", "status", "off"},
-		// Pane borders are solid bars: the same colour for the glyph and
-		// its cell, so the line between eg and the desk reads the same from
-		// top to bottom whatever the terminal makes of box-drawing glyphs.
-		// Dark grey, and a muted blue beside the active pane.
+		// Pane borders are one quiet dark line everywhere, and nothing marks
+		// the active pane: tmux 3.8 colours only part of a border as the
+		// active one's, which read as a line that stopped half way. eg's
+		// cursor says where the keys are.
 		{"set-option", "-g", "pane-border-lines", "single"},
-		{"set-option", "-g", "pane-border-indicators", "colour"},
-		{"set-option", "-g", "pane-border-style", "fg=#2a2a2a,bg=#2a2a2a"},
-		{"set-option", "-g", "pane-active-border-style", "fg=#3b4a6b,bg=#3b4a6b"},
+		{"set-option", "-g", "pane-border-indicators", "off"},
+		{"set-option", "-g", "pane-border-style", "fg=#3a3a3a,bg=default"},
+		{"set-option", "-g", "pane-active-border-style", "fg=#3a3a3a,bg=default"},
 		{"set-option", "-g", "mouse", "on"},
 		{"set-option", "-g", "focus-events", "on"},
 		{"set-option", "-g", "renumber-windows", "on"},
