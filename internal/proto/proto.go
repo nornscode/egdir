@@ -440,7 +440,7 @@ type ThreadServeParams struct {
 	Wait       int      `json:"wait,omitempty"` // seconds to wait for the ready checks; 0 is two minutes, negative not at all
 }
 
-// ThreadShellParams opens the thread's shell, <thread>-sh, in its first
+// ThreadShellParams opens the thread's shell, <thread>/shell, in its first
 // worktree with the env of the services it owns, or finds the one open.
 type ThreadShellParams struct {
 	ThreadRef

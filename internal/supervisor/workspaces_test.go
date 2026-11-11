@@ -400,12 +400,12 @@ func TestWorkspaceLifecycle(t *testing.T) {
 	if out := gitIn(t, filepath.Join(tv.Dir, "alpha"), "status", "--porcelain", "--ignored=no"); strings.Contains(out, "settings") {
 		t.Fatalf("the settings link shows in git status: %q", out)
 	}
-	a, perr := svc.Agent("stack/fix")
+	a, perr := svc.Agent("stack/fix/agent")
 	if perr != nil || a.ThreadID != tv.ID || a.Dir != filepath.Join(tv.Dir, "alpha") || a.Lifecycle != model.LifecycleLive {
 		t.Fatalf("thread agent: %v %+v", perr, a)
 	}
 	// A hook report names the session; the thread remembers it.
-	if perr := svc.Report(ctx, proto.ReportParams{Workspace: "stack", Window: "fix", Event: "Stop", SessionID: "sess-42", At: time.Now()}); perr != nil {
+	if perr := svc.Report(ctx, proto.ReportParams{Workspace: "stack", Window: "fix/agent", Event: "Stop", SessionID: "sess-42", At: time.Now()}); perr != nil {
 		t.Fatal(perr)
 	}
 	if got := threadNamed(t, svc, "fix"); got.Session != "sess-42" {
@@ -429,7 +429,7 @@ func TestWorkspaceLifecycle(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(folder, "alpha", "README")); err != nil {
 		t.Fatal("stop touched the folder")
 	}
-	if a, _ := svc.Agent("stack/fix"); a.Lifecycle != model.LifecycleGone {
+	if a, _ := svc.Agent("stack/fix/agent"); a.Lifecycle != model.LifecycleGone {
 		t.Fatalf("thread agent after stop: %+v", a)
 	}
 	if got := threadNamed(t, svc, "fix"); !got.Open() || got.Agents != 0 {
@@ -465,7 +465,7 @@ func TestWorkspaceLifecycle(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	svc.Reconcile(ctx)
-	a, _ = svc.Agent("stack/fix")
+	a, _ = svc.Agent("stack/fix/agent")
 	if a.Lifecycle != model.LifecycleLive || a.ThreadID != tv.ID || a.Dir != filepath.Join(tv.Dir, "alpha") || a.Profile != "agent" {
 		t.Fatalf("resumed agent: %+v", a)
 	}

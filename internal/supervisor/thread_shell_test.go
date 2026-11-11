@@ -25,7 +25,7 @@ func TestThreadShellOpensOnceWithTheThreadsServices(t *testing.T) {
 	if perr != nil {
 		t.Fatal(perr)
 	}
-	if sh.Name != "fix-sh" || sh.Dir != filepath.Join(dir, "threads", "fix", "demo") || sh.ThreadID != v.ID {
+	if sh.Name != "fix/shell" || sh.Dir != filepath.Join(dir, "threads", "fix", "demo") || sh.ThreadID != v.ID {
 		t.Fatalf("shell: %+v", sh)
 	}
 	again, perr := svc.ThreadShell(ctx, proto.ThreadShellParams{ThreadRef: proto.ThreadRef{Thread: "main/fix"}})

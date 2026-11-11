@@ -37,8 +37,8 @@ type component struct {
 
 // ThreadNew opens a thread: a worktree on branch p.Name per component, the
 // row, the state file, and one window in the first component's worktree:
-// with p.Message or p.Profile the agent named p.Name, given p.Message as
-// its first prompt, else the thread's shell, <name>-sh, and no agent. It
+// with p.Message or p.Profile the agent, <name>/<profile>, given p.Message
+// as its first prompt, else the thread's shell, <name>/shell, and no agent. It
 // takes as long as the worktrees take. With p.Later it checks the same
 // things and records a planned thread instead, which ThreadStart opens.
 func (s *Service) ThreadNew(ctx context.Context, p proto.ThreadNewParams) (proto.ThreadView, *proto.Error) {
@@ -216,7 +216,10 @@ func (s *Service) openThread(ctx context.Context, p proto.ThreadNewParams, start
 		if p.Message != "" {
 			extra = []string{p.Message}
 		}
-		_, perr = s.Launch(ctx, proto.LaunchParams{Workspace: w.ID, Name: p.Name, Profile: p.Profile, Dir: first,
+		s.mu.Lock()
+		name := s.freeAgentName(t, p.Profile)
+		s.mu.Unlock()
+		_, perr = s.Launch(ctx, proto.LaunchParams{Workspace: w.ID, Name: name, Profile: p.Profile, Dir: first,
 			Extra: extra, Env: map[string]string{"EGDIR_THREAD": id}})
 	}
 	s.mu.Lock()
@@ -363,8 +366,8 @@ func (s *Service) ThreadClose(ctx context.Context, p proto.ThreadCloseParams) (p
 // opened if it is stopped, and every agent the thread had runs again in its
 // window, with its profile's resume_session argv and the session it last
 // reported, or its plain resume argv when it reported none. A thread whose
-// agents left no record resumes the session the thread remembers in the
-// window named after it; one that never had an agent gets its shell back.
+// agents left no record resumes the session the thread remembers in a
+// window <thread>/<profile>; one that never had an agent gets its shell back.
 func (s *Service) ThreadResume(ctx context.Context, p proto.ThreadResumeParams) (proto.ThreadView, *proto.Error) {
 	s.mu.Lock()
 	t, perr := s.resolveThread(p.Thread)
@@ -391,7 +394,7 @@ func (s *Service) ThreadResume(ctx context.Context, p proto.ThreadResumeParams) 
 		s.mu.Unlock()
 		return proto.ThreadView{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("thread %s has no components to run in", t.Name)}
 	}
-	id, wsID, name, dir := t.ID, w.ID, t.Name, pathpkg.Join(t.Dir, t.Components[0])
+	id, wsID, name, dir, profile := t.ID, w.ID, t.Name, pathpkg.Join(t.Dir, t.Components[0]), t.Profile
 	// Each agent of the thread that is not running now, by its own record.
 	var launches []proto.LaunchParams
 	for _, a := range s.agents {
@@ -410,14 +413,14 @@ func (s *Service) ThreadResume(ctx context.Context, p proto.ThreadResumeParams) 
 		switch {
 		case live:
 			s.mu.Unlock()
-			return proto.ThreadView{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("thread %s has its agents running; eg focus %s goes to one", name, name)}
+			return proto.ThreadView{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("thread %s has its agents running; eg ls %s shows them", name, name)}
 		case t.Session != "" || t.Profile != "":
-			launches = append(launches, proto.LaunchParams{Workspace: wsID, Name: name, Dir: dir, Resume: true, Session: t.Session, Env: map[string]string{"EGDIR_THREAD": id}})
+			launches = append(launches, proto.LaunchParams{Workspace: wsID, Name: s.freeAgentName(t, profile), Profile: profile, Dir: dir, Resume: true, Session: t.Session, Env: map[string]string{"EGDIR_THREAD": id}})
 		default:
 			// It never had an agent: its shell comes back, unless it is open.
 			shell = true
 			for _, a := range s.agents {
-				shell = shell && !(a.WorkspaceID == wsID && a.Name == threadShellName(name) && a.Lifecycle != model.LifecycleGone && a.Lifecycle != model.LifecycleExited)
+				shell = shell && !(a.WorkspaceID == wsID && isThreadShell(a.Name, name) && a.Lifecycle != model.LifecycleGone && a.Lifecycle != model.LifecycleExited)
 			}
 		}
 	}
@@ -460,9 +463,6 @@ func (s *Service) wasAgent(a *model.Agent) bool {
 	return ok && len(p.Command) > 0
 }
 
-// threadShellName is the window of a thread's shell.
-func threadShellName(thread string) string { return thread + "-sh" }
-
 // shellProfile is the profile that runs a plain shell: "shell", else any
 // profile with no command of its own.
 func (s *Service) shellProfile() (string, *proto.Error) {
@@ -477,7 +477,7 @@ func (s *Service) shellProfile() (string, *proto.Error) {
 	return "", &proto.Error{Code: proto.ErrBadRequest, Message: "no shell profile: add [profiles.shell] with command = [] to eg.toml"}
 }
 
-// openThreadShell opens a thread's shell, <thread>-sh, in dir, with the
+// openThreadShell opens a thread's shell, <thread>/shell, in dir, with the
 // env of the services the thread owns (threadShellEnv).
 func (s *Service) openThreadShell(ctx context.Context, wsID, thread, threadID, dir string) (proto.AgentView, *proto.Error) {
 	profile, perr := s.shellProfile()
@@ -501,8 +501,9 @@ func (s *Service) openThreadShell(ctx context.Context, wsID, thread, threadID, d
 }
 
 // launchInThread starts an agent in an open thread (agent.launch with a
-// thread): in its first worktree unless p.Dir says otherwise, named after
-// the thread while that window is free, else <thread>-2, -3, and so on.
+// thread): in its first worktree unless p.Dir says otherwise, named
+// <thread>/<profile> while that window is free, else <thread>/<profile>-2,
+// -3, and so on.
 func (s *Service) launchInThread(ctx context.Context, p proto.LaunchParams) (proto.AgentView, *proto.Error) {
 	s.mu.Lock()
 	t, perr := s.resolveThread(p.Thread)
@@ -530,42 +531,11 @@ func (s *Service) launchInThread(ctx context.Context, p proto.LaunchParams) (pro
 	}
 	p.Env["EGDIR_THREAD"] = t.ID
 	if p.Name == "" {
-		p.Name = s.freeAgentName(t)
+		p.Name = s.freeAgentName(t, p.Profile)
 	}
 	p.Thread = ""
 	s.mu.Unlock()
 	return s.Launch(ctx, p)
-}
-
-// freeAgentName is the name for a thread's next agent: the thread's own
-// while no window of the thread holds it, else the first free <thread>-N.
-// A name another thread or another thread's window has is never free.
-// Call with s.mu held.
-func (s *Service) freeAgentName(t *model.Thread) string {
-	free := func(name string) bool {
-		for _, o := range s.threads {
-			if o.ID != t.ID && o.WorkspaceID == t.WorkspaceID && o.Name == name && o.Open() {
-				return false
-			}
-		}
-		for _, a := range s.agents {
-			if a.WorkspaceID != t.WorkspaceID || a.Name != name || a.Lifecycle == model.LifecycleGone {
-				continue
-			}
-			if a.ThreadID != t.ID || a.Lifecycle != model.LifecycleExited {
-				return false
-			}
-		}
-		return true
-	}
-	if free(t.Name) {
-		return t.Name
-	}
-	for n := 2; ; n++ {
-		if name := fmt.Sprintf("%s-%d", t.Name, n); free(name) {
-			return name
-		}
-	}
 }
 
 // Threads lists every thread with its rolled-up state.

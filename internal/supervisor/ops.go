@@ -278,8 +278,8 @@ func (s *Service) Kill(ctx context.Context, ref string) (proto.AgentView, *proto
 
 // Rename gives the agent's window a new name.
 func (s *Service) Rename(ctx context.Context, p proto.RenameParams) (proto.AgentView, *proto.Error) {
-	if p.Name == "" || strings.ContainsAny(p.Name, " :./") {
-		return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: "a name is a tmux window name: no spaces, ':', '.', or '/'"}
+	if !validWindowName(p.Name) {
+		return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: "a name is a tmux window name: no spaces, ':', or '.', and one '/' at most, as in THREAD/claude"}
 	}
 	s.mu.Lock()
 	a, server, _, perr := s.windowOf(p.Agent)
@@ -404,8 +404,8 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 	if p.Name == "" {
 		return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: "name is required"}
 	}
-	if strings.ContainsAny(p.Name, " :./") {
-		return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: "a name is a tmux window name: no spaces, ':', '.', or '/'"}
+	if !validWindowName(p.Name) {
+		return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: "a name is a tmux window name: no spaces, ':', or '.', and one '/' at most, as in THREAD/claude"}
 	}
 	s.mu.Lock()
 	w, perr := s.workspace(p.Workspace)

@@ -461,7 +461,12 @@ func (s *Service) save(ctx context.Context, a *model.Agent) {
 	s.publishAgent(a)
 }
 
-// resolve finds an agent by id, "workspace/name", or bare name. Call with s.mu held.
+// resolve finds an agent by id, by name, or by workspace and name joined
+// with '/' or ':'. A thread's window has a slash in its name, so THREAD/claude
+// is a bare name and WORKSPACE/THREAD/claude a qualified one; both readings
+// of a ref are tried. A ref that names no window but a thread with one agent
+// is that agent, so a thread's name still reaches the agent once named for
+// it. Call with s.mu held.
 func (s *Service) resolve(ref string) (*model.Agent, *proto.Error) {
 	if ref == "" {
 		return nil, &proto.Error{Code: proto.ErrBadRequest, Message: "no agent given"}
@@ -469,20 +474,28 @@ func (s *Service) resolve(ref string) (*model.Agent, *proto.Error) {
 	if a, ok := s.agents[ref]; ok {
 		return a, nil
 	}
-	wsName, name := "", ref
+	type reading struct{ ws, name string }
+	readings := []reading{{"", ref}}
 	if i := strings.IndexAny(ref, "/:"); i >= 0 {
-		wsName, name = ref[:i], ref[i+1:]
+		readings = append(readings, reading{ref[:i], ref[i+1:]})
 	}
 	var found []*model.Agent
-	for _, a := range s.agents {
-		w := s.workspaces[a.WorkspaceID]
-		if a.Name != name || w == nil {
-			continue
+	seen := map[string]bool{}
+	for _, r := range readings {
+		for _, a := range s.agents {
+			w := s.workspaces[a.WorkspaceID]
+			if a.Name != r.name || w == nil || seen[a.ID] {
+				continue
+			}
+			if r.ws != "" && w.Name != r.ws && w.ID != r.ws {
+				continue
+			}
+			seen[a.ID] = true
+			found = append(found, a)
 		}
-		if wsName != "" && w.Name != wsName && w.ID != wsName {
-			continue
-		}
-		found = append(found, a)
+	}
+	if len(found) == 0 {
+		found = s.agentsOfThread(ref)
 	}
 	switch len(found) {
 	case 1:
@@ -494,7 +507,25 @@ func (s *Service) resolve(ref string) (*model.Agent, *proto.Error) {
 	for i, a := range found {
 		names[i] = s.workspaces[a.WorkspaceID].Name + "/" + a.Name
 	}
+	sort.Strings(names)
 	return nil, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("%q matches %s; say which", ref, strings.Join(names, ", "))}
+}
+
+// agentsOfThread is the agents of the open thread ref names that are not
+// shells and not gone: what a thread's name means where an agent is asked
+// for. Call with s.mu held.
+func (s *Service) agentsOfThread(ref string) []*model.Agent {
+	t, perr := s.resolveThread(ref)
+	if perr != nil || !t.Open() {
+		return nil
+	}
+	var out []*model.Agent
+	for _, a := range s.agents {
+		if a.ThreadID == t.ID && a.Lifecycle != model.LifecycleGone && a.Lifecycle != model.LifecycleShell && !isThreadShell(a.Name, t.Name) && s.workspaces[a.WorkspaceID] != nil {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // workspace finds a workspace by id or name; "" means main. Call with s.mu held.

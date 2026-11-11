@@ -2089,7 +2089,7 @@ const threadUsage = `eg thread: one piece of work inside a workspace, on its own
   eg thread pr THREAD       in each repository its branch changed, push the branch and open a draft
                             pull request with gh against the default branch, titled THREAD, the
                             agent's last message as the body; the URLs stay on the thread
-  eg thread shell THREAD  open the thread's shell, THREAD-sh, in its first worktree, or find it;
+  eg thread shell THREAD  open the thread's shell, THREAD/shell, in its first worktree, or find it;
                           with the ports and database URLs of the services the thread owns
   eg thread serve THREAD [COMPONENT...] [--wait SECONDS]
                             run the thread's own copy of each service of the recipe it has a
@@ -2183,7 +2183,7 @@ const usage = `eg: egdir's agent harness
   eg hooks                install the Claude Code hook on this machine, so local sessions report state
   eg stop                 stop this machine's on-demand supervisor (it also leaves by itself after idle_exit)
   eg thread new NAME [-w WORKSPACE] [-r REPO]... [-c COMPONENT]... [-m MESSAGE] [--profile P] [--later]
-                          worktrees on branch NAME and its shell, NAME-sh; with -m or --profile, its agent instead
+                          worktrees on branch NAME and its shell, NAME/shell; with -m or --profile, its agent, NAME/PROFILE
   eg thread start THREAD  open a planned thread (--later) with its prompt
   eg thread resume THREAD start its workspace if stopped and resume every agent it had
   eg thread ls [-a]       open threads with their rolled-up state
@@ -2191,7 +2191,7 @@ const usage = `eg: egdir's agent harness
   eg thread log THREAD [N]
   eg thread close THREAD  close a thread; the branch stays (eg thread for more)
   eg thread pr THREAD     push its branch and open a draft pull request per repository it changed
-  eg thread shell THREAD  open the thread's shell, THREAD-sh, in its first worktree, or find it;
+  eg thread shell THREAD  open the thread's shell, THREAD/shell, in its first worktree, or find it;
                           with the ports and database URLs of the services the thread owns
   eg thread serve THREAD [COMPONENT...]
                           run the thread's own copy of services, on its own port and cloned databases
