@@ -1082,7 +1082,7 @@ func (m *Model) enter() tea.Cmd {
 	r := m.rows[m.cursor]
 	switch {
 	case r.envHeader:
-		return m.foldAll()
+		return nil // Tab and z fold; Enter on a host does nothing
 	case r.wsID != "":
 		if ws := m.workspace(r.env, r.wsID); ws != nil && stopped(*ws) {
 			return m.startWorkspace()
@@ -1682,7 +1682,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.line.SetWidth(max(10, m.width-4))
 		m.input.SetWidth(max(10, m.width-6))
-		return m, nil
+		return m, m.keepDeskWidth()
 	case stateMsg:
 		if msg.env < len(m.envs) {
 			m.envs[msg.env].state = msg.st

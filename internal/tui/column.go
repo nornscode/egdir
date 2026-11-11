@@ -131,3 +131,25 @@ func (m *Model) deskChanged(before bool) tea.Cmd {
 	}
 	return nil
 }
+
+// keepDeskWidth puts eg back at its width when tmux hands it a share of a
+// window resize (a client attaching at another size): with a stage beside
+// it, eg is always desk_width, or its column when folded.
+func (m *Model) keepDeskWidth() tea.Cmd {
+	if m.stage == "" || m.resizePane == nil {
+		return nil
+	}
+	want := m.cfg.Tmux.DeskWidth
+	if m.column {
+		want = m.columnWidth()
+	}
+	if m.width == want || want <= 0 {
+		return nil
+	}
+	d := m.deskEnv()
+	if d == nil {
+		return nil
+	}
+	pane, resize := d.client.Pane, m.resizePane
+	return func() tea.Msg { _ = resize(pane, want); return nil }
+}
