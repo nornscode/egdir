@@ -231,20 +231,21 @@ func Describe(a Agent, now time.Time, staleAfter time.Duration) Status {
 		s.Inferred = true
 		return s
 	case LifecycleExited, LifecycleShell:
-		if a.Lifecycle == LifecycleShell && a.Observation.At.IsZero() {
-			// A shell window that never ran an agent: a terminal, not news.
-			s.Activity = ActivityUnknown
-			s.Inferred = true
-			return s
-		}
 		// The process is gone. A turn that was running did not finish on its own terms.
 		if a.Observation.Activity == ActivityWorking || a.Observation.Activity == ActivityWaiting {
 			s.Activity = ActivityFailed
 			s.Inferred = true
-		}
-		if s.Activity == ActivityFailed {
 			s.Attention = needs(a, AttentionFailed)
-		} else if !a.Observation.At.IsZero() {
+			return s
+		}
+		if a.Lifecycle == LifecycleShell {
+			// A shell is a terminal. An agent that ended cleanly in it is
+			// not news; a row that kept saying so was noise.
+			s.Activity = ActivityUnknown
+			s.Inferred = true
+			return s
+		}
+		if !a.Observation.At.IsZero() {
 			s.Attention = needs(a, AttentionExited)
 		}
 		return s
