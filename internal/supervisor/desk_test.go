@@ -681,3 +681,123 @@ func TestStageComesBackAndGoesWithEg(t *testing.T) {
 		t.Fatalf("eg's window outlived eg: %v", ids)
 	}
 }
+
+// A follow takes the following pane's place: across three follows the
+// stage's column keeps its shape, with a pin below it keeping its own, and
+// each pane the follow passes goes home. A box's attach is replaced the
+// same way. When the cursor rests on nothing, the following pane leaves:
+// the pin fills the column, and without one the placeholder is back.
+func TestFollowSwapsIntoTheFollowingPanesPlace(t *testing.T) {
+	srv, svc, client := stageFixture(t)
+	ctx := context.Background()
+	if _, err := srv.NewWindow(ctx, "desk", "odin", "", "sleep 300", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.NewWindow(ctx, "other", "loki", "", "sleep 300", nil); err != nil {
+		t.Fatal(err)
+	}
+	svc.Reconcile(ctx)
+	norns, fulla := agentNamed(t, svc, "desk/norns"), agentNamed(t, svc, "other/fulla")
+	odin, loki := agentNamed(t, svc, "desk/odin"), agentNamed(t, svc, "other/loki")
+	width, before := deskLayout(t, srv, client)
+	at := func(pane string) string { return strings.SplitN(pane, "_", 2)[1] }
+	stageAt := at(before[1])
+	follow := func(id, replace string) {
+		t.Helper()
+		p := proto.DeskParams{AgentRef: proto.AgentRef{Agent: id}, Client: client, Follow: true}
+		if replace != "" {
+			p.Replace = &proto.DeskReplace{Agent: replace}
+		}
+		if _, perr := svc.DeskPull(ctx, p); perr != nil {
+			t.Fatal(perr)
+		}
+	}
+	shape := func(when string, want ...string) {
+		t.Helper()
+		w, panes := deskLayout(t, srv, client)
+		if w != width || len(panes) != len(want)+1 {
+			t.Fatalf("%s: eg %d (was %d), panes %v", when, w, width, panes)
+		}
+		for i, s := range want {
+			if panes[i+1] != s {
+				t.Fatalf("%s: pane %d is %s, want %s (all %v)", when, i+1, panes[i+1], s, panes)
+			}
+		}
+	}
+	home := func(a proto.AgentView, want string) {
+		t.Helper()
+		if name, _ := srv.Display(ctx, a.PaneID, "#{session_name}:#{window_name}"); name != want {
+			t.Fatalf("%s is at %s, want %s", a.Name, name, want)
+		}
+		if got := agentNamed(t, svc, a.Name); got.Desk != "" {
+			t.Fatalf("%s still on the desk: %+v", a.Name, got)
+		}
+	}
+
+	follow(norns.ID, "")
+	shape("first follow", norns.PaneID+"_"+stageAt)
+	follow(fulla.ID, norns.ID)
+	shape("second follow", fulla.PaneID+"_"+stageAt)
+	home(norns, "desk:norns")
+	follow(odin.ID, fulla.ID)
+	shape("third follow", odin.PaneID+"_"+stageAt)
+	home(fulla, "other:fulla")
+	if got := agentNamed(t, svc, "desk/odin"); got.Desk != client.Overview {
+		t.Fatalf("odin not on the desk: %+v", got)
+	}
+	if ids, _ := srv.WindowIDs(ctx, "desk"); len(ids) != 2 {
+		t.Fatalf("desk keeps a stage or a hold: %v", ids) // eg's window and norns
+	}
+
+	// A pin splits the column; follows past it change only the follow's pane.
+	if _, perr := svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: loki.ID}, Client: client}); perr != nil {
+		t.Fatal(perr)
+	}
+	_, panes := deskLayout(t, srv, client)
+	if len(panes) != 3 || !strings.HasPrefix(panes[1], odin.PaneID+"_") || !strings.HasPrefix(panes[2], loki.PaneID+"_") {
+		t.Fatalf("with a pin: %v", panes)
+	}
+	top, pin := at(panes[1]), panes[2]
+	follow(norns.ID, odin.ID)
+	shape("follow beside a pin", norns.PaneID+"_"+top, pin)
+	home(odin, "desk:odin")
+	follow(fulla.ID, norns.ID)
+	shape("second follow beside a pin", fulla.PaneID+"_"+top, pin)
+	remote := proto.DeskRemote{Host: "box", Agent: "ag_box1", Name: "fix-login", Session: "eg-vbox1", Argv: []string{"sleep", "300"}}
+	if _, perr := svc.DeskPull(ctx, proto.DeskParams{Client: client, Remote: &remote, Follow: true, Replace: &proto.DeskReplace{Agent: fulla.ID}}); perr != nil {
+		t.Fatal(perr)
+	}
+	_, panes = deskLayout(t, srv, client)
+	if len(panes) != 3 || at(panes[1]) != top || panes[2] != pin || strings.HasPrefix(panes[1], "stage_") {
+		t.Fatalf("the box's attach is not in the follow's place: %v", panes)
+	}
+	home(fulla, "other:fulla")
+	if _, perr := svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: odin.ID}, Client: client, Follow: true, Replace: &proto.DeskReplace{Remote: &proto.DeskRemote{Host: "box", Agent: "ag_box1"}}}); perr != nil {
+		t.Fatal(perr)
+	}
+	shape("a follow past the box's attach", odin.PaneID+"_"+top, pin)
+	if list, _ := svc.DeskList(ctx, client); len(list.Remote) != 0 {
+		t.Fatalf("the box's attach outlived its follow: %+v", list)
+	}
+
+	// The cursor rests on a workspace: the follow goes, the pin stays.
+	if _, perr := svc.DeskRelease(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: odin.ID}, Client: client, Follow: true}); perr != nil {
+		t.Fatal(perr)
+	}
+	shape("after a rest with a pin", loki.PaneID+"_"+stageAt)
+	if got := agentNamed(t, svc, "other/loki"); got.Desk != client.Overview {
+		t.Fatalf("the pin left: %+v", got)
+	}
+
+	// Without the pin, a follow and a rest on a workspace: the placeholder.
+	if _, perr := svc.DeskRelease(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: loki.ID}, Client: client}); perr != nil {
+		t.Fatal(perr)
+	}
+	follow(norns.ID, "")
+	if _, perr := svc.DeskRelease(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: norns.ID}, Client: client, Follow: true}); perr != nil {
+		t.Fatal(perr)
+	}
+	shape("after a rest on a workspace", before[1])
+	home(norns, "desk:norns")
+	home(loki, "other:loki")
+}

@@ -220,6 +220,17 @@ type DeskParams struct {
 	// Follow says the selection moved this pane, not a person's key on it:
 	// a pull acknowledges nothing, and a release spreads what stays.
 	Follow bool `json:"follow,omitempty"`
+	// Replace names the following pane this pull takes the place of: it goes
+	// back as the new one arrives, so the stage's column keeps its shape.
+	// Gone already, it is ignored.
+	Replace *DeskReplace `json:"replace,omitempty"`
+}
+
+// DeskReplace is a pane on the desk: a local agent by Agent, or a box's by
+// Remote's host and agent.
+type DeskReplace struct {
+	Agent  string      `json:"agent,omitempty"`
+	Remote *DeskRemote `json:"remote,omitempty"`
 }
 
 // DeskRemote is a box agent on this machine's desk: the host, the agent's

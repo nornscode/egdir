@@ -136,6 +136,7 @@ func (s *Service) DeskPull(ctx context.Context, p proto.DeskParams) (proto.DeskR
 	_ = s.local.SetPaneOption(ctx, egPane, optDesk, "1")
 	_ = s.local.SetWindowOption(ctx, desk, "pane-border-status", "top")
 	_ = s.local.SetWindowOption(ctx, desk, "pane-border-format", borderFormat)
+	s.makeRoom(ctx, desk, p.Replace)
 	// A zoomed desk would show only the pane that arrives: unzoom first.
 	if err := s.local.Unzoom(ctx, desk); err != nil {
 		s.log.Printf("desk: unzoom %s: %v", desk, err)
@@ -318,6 +319,64 @@ func (s *Service) vacate(ctx context.Context, desk, pane string) error {
 	if !s.lastOnDesk(ctx, desk, pane) {
 		return s.local.KillPane(ctx, pane)
 	}
+	return s.restage(ctx, pane)
+}
+
+// makeRoom turns the following pane r names into the stage, in its place
+// and at its size, for the pull after it to swap into or run in: a follow
+// then changes one pane's content and the column keeps its shape, pins
+// and all. A local agent goes home as a release sends it; a box's attach
+// becomes the stage where it is, and its viewer is the caller's to drop.
+// Quiet when r is no longer on this desk, or a stage is already there.
+func (s *Service) makeRoom(ctx context.Context, desk string, r *proto.DeskReplace) {
+	if r == nil || s.local.StagePane(ctx, desk) != "" {
+		return
+	}
+	if r.Remote != nil {
+		for _, have := range s.remotePanes(ctx, desk) {
+			if have.Host == r.Remote.Host && have.Agent == r.Remote.Agent {
+				if err := s.restage(ctx, have.Pane); err != nil {
+					s.log.Printf("desk: make room at %s: %v", have.Pane, err)
+				}
+				return
+			}
+		}
+		return
+	}
+	s.mu.Lock()
+	a, perr := s.resolve(r.Agent)
+	if perr != nil || a.Desk != desk {
+		s.mu.Unlock()
+		return
+	}
+	id, pane := a.ID, a.PaneID
+	s.mu.Unlock()
+	panes, err := s.local.WindowPanes(ctx, desk)
+	if err != nil {
+		return
+	}
+	for _, p := range panes {
+		if p.PaneID != pane || p.Home == "" {
+			continue
+		}
+		window, err := s.releasePane(ctx, p, true)
+		if err != nil {
+			s.log.Printf("desk: make room at %s: %v", pane, err)
+			return
+		}
+		s.mu.Lock()
+		if a = s.agents[id]; a != nil {
+			a.Desk, a.WindowID = "", window
+			s.save(ctx, a)
+		}
+		s.mu.Unlock()
+		return
+	}
+}
+
+// restage makes pane the stage where it is: what it ran ends, and its
+// desk marks go.
+func (s *Service) restage(ctx context.Context, pane string) error {
 	if err := s.local.RespawnPane(ctx, pane, "", s.stageCmd(false), nil); err != nil {
 		return err
 	}
@@ -720,6 +779,7 @@ func (s *Service) pullRemote(ctx context.Context, desk, egPane string, p proto.D
 			return res, nil
 		}
 	}
+	s.makeRoom(ctx, desk, p.Replace)
 	pane, err := s.openOnDesk(ctx, desk, egPane, "", quoteArgv(r.Argv))
 	if err != nil {
 		return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
