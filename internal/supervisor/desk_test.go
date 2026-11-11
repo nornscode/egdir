@@ -801,3 +801,22 @@ func TestFollowSwapsIntoTheFollowingPanesPlace(t *testing.T) {
 	home(norns, "desk:norns")
 	home(loki, "other:loki")
 }
+
+// A pane marked for a desk but still alone in its own window at home is a
+// pull or a release between its steps: the sweep leaves it to finish. It
+// used to release it mid-swap, and the pane stayed on the desk with no
+// marks, its row renamed after eg's window.
+func TestSweepLeavesAPullInFlight(t *testing.T) {
+	srv, svc, _, _ := deskFixture(t)
+	ctx := context.Background()
+	norns := agentNamed(t, svc, "main/norns")
+	for name, value := range map[string]string{optHome: "main", optName: "norns"} {
+		if err := srv.SetPaneOption(ctx, norns.PaneID, name, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc.Reconcile(ctx)
+	if home, _ := srv.Display(ctx, norns.PaneID, "#{@eg_home}"); home != "main" {
+		t.Fatalf("the sweep released a pull in flight: home %q", home)
+	}
+}

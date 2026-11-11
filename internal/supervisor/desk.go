@@ -591,6 +591,25 @@ func (s *Service) unstage(ctx context.Context, window string) {
 	}
 }
 
+// inFlight says whether a window without eg is an agent's own window at
+// home with the pane in it marked for a desk: the moment of a pull after
+// the marks are set and before the swap, or of a release after the swap
+// and before the marks go. A desk whose eg died is eg's window, not one
+// named for the agent in its home session.
+func inFlight(window []tmux.Pane) bool {
+	var marked []tmux.Pane
+	for _, p := range window {
+		if !p.Stage {
+			marked = append(marked, p)
+		}
+	}
+	if len(marked) != 1 {
+		return false
+	}
+	p := marked[0]
+	return p.Home != "" && p.Session == p.Home && p.WindowName == p.Name
+}
+
 // sweepDesks releases the panes of a desk whose eg is gone, and takes its
 // stage away: the window kept them when eg's pane died, and nobody is there
 // to give them back. A desk whose stage went by accident (the last pane on
@@ -623,6 +642,10 @@ func (s *Service) sweepDesks(ctx context.Context) {
 		}
 		staged := all[0].Staged
 		switch {
+		case eg == "" && desk && inFlight(all):
+			// A pull or a release between its steps: the pane is marked but
+			// still alone in its own window at home. Releasing it now would
+			// race the swap and leave it on the desk with no marks.
 		case eg == "" && desk:
 			s.log.Printf("desk %s has no eg; releasing its panes", window)
 			_ = s.clearDesk(ctx, window, true)
