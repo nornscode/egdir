@@ -146,8 +146,8 @@ func TestNoFollowWithoutAMove(t *testing.T) {
 	}
 }
 
-// The new pane comes first, then the following one leaves; a pinned one
-// and another desk's stay.
+// The new pane takes the following one's place in one step; a pinned one
+// and another desk's stay, and nothing else is sent back.
 func TestFollowReplacesOnlyTheUnpinned(t *testing.T) {
 	m, f := deskModel()
 	onDeskAs(m, "a1", "@1") // following
@@ -156,12 +156,12 @@ func TestFollowReplacesOnlyTheUnpinned(t *testing.T) {
 	onDeskAs(m, "a4", "@9") // someone else's desk
 	rowBefore(t, m, "egdir")
 	run(m, moveDown(m))
-	if got := strings.Join(f.methods(), " "); got != "desk.pull desk.release" {
+	if got := strings.Join(f.methods(), " "); got != "desk.pull" {
 		t.Fatalf("calls: %s", got)
 	}
-	c, _ := f.last("desk.release")
-	if p := c.params.(proto.DeskParams); p.Agent != "a1" || !p.Follow {
-		t.Fatalf("release: %+v", p)
+	c, _ := f.last("desk.pull")
+	if p := c.params.(proto.DeskParams); p.Agent != "a3" || p.Replace == nil || p.Replace.Agent != "a1" || p.Replace.Remote != nil {
+		t.Fatalf("pull: %+v", p)
 	}
 }
 
@@ -191,8 +191,11 @@ func TestEnterBeforeTheRestPullsAndCancelsTheTick(t *testing.T) {
 	rowBefore(t, m, "egdir")
 	tick := moveDown(m)
 	press(m, "enter")
-	if got := strings.Join(f.methods(), " "); got != "desk.pull desk.release" {
+	if got := strings.Join(f.methods(), " "); got != "desk.pull" {
 		t.Fatalf("calls: %s", got)
+	}
+	if c, _ := f.last("desk.pull"); c.params.(proto.DeskParams).Replace == nil {
+		t.Fatalf("Enter did not take the following pane's place: %+v", c.params)
 	}
 	f.calls = nil
 	run(m, tick)
@@ -348,14 +351,38 @@ func TestABoxPaneReplacesTheFollowingPaneWhenItIsUp(t *testing.T) {
 	if _, ok := f.last("desk.release"); ok {
 		t.Fatalf("the desk emptied before the pane was up: %v", f.methods())
 	}
+	c, ok := f.last("desk.pull")
+	if p := c.params.(proto.DeskParams); !ok || p.Replace == nil || p.Replace.Agent != "here" {
+		t.Fatalf("the box pane did not take the following pane's place: %v", f.methods())
+	}
 	_, cmd := m.Update(arrived)
 	run(m, cmd)
-	c, ok := f.last("desk.release")
-	if !ok || c.params.(proto.DeskParams).Agent != "here" {
-		t.Fatalf("the following pane stayed: %v", f.methods())
+	if _, ok := f.last("desk.release"); ok {
+		t.Fatalf("the replaced pane was released again: %v", f.methods())
 	}
 	if _, coming := m.coming["a3"]; coming {
 		t.Fatal("still coming after it arrived")
+	}
+}
+
+// A follow past a box's pane takes its place, and its viewer on the box
+// goes: the supervisor made the pane the stage, so no release is left.
+func TestAFollowPastABoxPaneDropsItsViewer(t *testing.T) {
+	m, f := boxDeskModel()
+	m.remoteDesk = map[string]proto.DeskRemote{remoteKey("box", "a9"): {Host: "box", Agent: "a9", Session: "eg-v9"}}
+	run(m, followBox(t, m))
+	c, ok := f.last("desk.pull")
+	if p := c.params.(proto.DeskParams); !ok || p.Replace == nil || p.Replace.Remote == nil || p.Replace.Remote.Agent != "a9" || !p.Follow {
+		t.Fatalf("pull: %v", f.methods())
+	}
+	if c, ok := f.last("focus.release"); !ok || c.params.(proto.ReleaseParams).Session != "eg-v9" {
+		t.Fatalf("the box's viewer stayed: %v", f.methods())
+	}
+	if _, ok := f.last("desk.release"); ok {
+		t.Fatalf("the replaced pane was released again: %v", f.methods())
+	}
+	if _, ok := m.remoteDesk[remoteKey("box", "a9")]; ok {
+		t.Fatalf("still recorded: %v", m.remoteDesk)
 	}
 }
 

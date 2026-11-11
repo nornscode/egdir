@@ -1237,7 +1237,7 @@ func (m *Model) pullRemote(e *env, a *proto.AgentView, how pullHow, flash string
 		r := proto.DeskRemote{Host: e.Name, Agent: id, Name: name, Session: res.Session, Argv: box.Wrap(res.Argv)}
 		var dr proto.DeskResult
 		sent := r
-		if err := local("desk.pull", proto.DeskParams{Client: ci, Select: how.keys, Remote: &sent}, &dr); err != nil {
+		if err := local("desk.pull", proto.DeskParams{Client: ci, Select: how.keys, Follow: how.follow, Remote: &sent, Replace: how.room}, &dr); err != nil {
 			_ = boxc("focus.release", proto.ReleaseParams{Session: res.Session}, nil)
 			return failed(err)
 		}
@@ -1792,8 +1792,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.flash != "" {
 			m.setFlash(msg.flash)
 		}
-		if msg.replace {
-			return m, m.dropFollowing(msg.agent)
+		if msg.how.replace {
+			return m, m.replaced(msg.agent, msg.how)
 		}
 		return m, nil
 	case pullFailed:

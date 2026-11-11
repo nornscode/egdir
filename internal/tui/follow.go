@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -24,9 +25,9 @@ type (
 	settleMsg int
 	// deskPulled is a local pane arriving on the desk.
 	deskPulled struct {
-		agent   string
-		replace bool
-		flash   string
+		agent string
+		how   pullHow
+		flash string
 	}
 	// pullFailed ends a pull that brought no pane; err is nil when the pull
 	// was called off.
@@ -51,6 +52,10 @@ type pullHow struct {
 	replace bool // the unpinned panes leave once it is up
 	follow  bool // the selection brought it, not a key: no acknowledgement, no flash
 	pin     bool // p brought it: the flash says so
+	// room is the following pane it takes the place of, so the stage's
+	// column keeps its shape; roomBox is that pane's record when a box's.
+	room    *proto.DeskReplace
+	roomBox *proto.DeskRemote
 }
 
 // bring puts the agent's pane on the desk as how says.
@@ -68,11 +73,14 @@ func (m *Model) bring(a *proto.AgentView, how pullHow) tea.Cmd {
 	if !how.follow {
 		m.lastFocused = a.ID
 	}
-	if e.Box != nil {
-		return m.pullRemote(e, a, how, flash)
-	}
 	if how.follow && m.atDesk(a) {
 		return m.dropFollowing(a.ID)
+	}
+	if how.replace {
+		how.room, how.roomBox = m.followingPane(a.ID)
+	}
+	if e.Box != nil {
+		return m.pullRemote(e, a, how, flash)
 	}
 	id := a.ID
 	c := m.dial(e)
@@ -81,13 +89,71 @@ func (m *Model) bring(a *proto.AgentView, how pullHow) tea.Cmd {
 			return pullFailed{agent: id, follow: how.follow, err: fmt.Errorf("%s is unreachable", e.Name)}
 		}
 	}
-	params := proto.DeskParams{AgentRef: proto.AgentRef{Agent: id}, Client: e.client, Select: how.keys, Follow: how.follow}
+	params := proto.DeskParams{AgentRef: proto.AgentRef{Agent: id}, Client: e.client, Select: how.keys, Follow: how.follow, Replace: how.room}
 	return func() tea.Msg {
 		if err := c("desk.pull", params, nil); err != nil {
 			return pullFailed{agent: id, follow: how.follow, err: err}
 		}
-		return deskPulled{agent: id, replace: how.replace, flash: flash}
+		return deskPulled{agent: id, how: how, flash: flash}
 	}
+}
+
+// followingPane is the pane a follow to keep takes the place of: the first
+// on this desk that is neither keep nor pinned, a local agent's or a box's.
+// nil when the desk has none, and the follow takes the stage's place.
+func (m *Model) followingPane(keep string) (*proto.DeskReplace, *proto.DeskRemote) {
+	d := m.deskEnv()
+	if d == nil {
+		return nil, nil
+	}
+	for i := range d.state.Agents {
+		a := &d.state.Agents[i]
+		if _, pinned := m.pinned[a.ID]; pinned || a.ID == keep || a.Desk != d.client.Overview || a.Lifecycle == model.LifecycleGone {
+			continue
+		}
+		return &proto.DeskReplace{Agent: a.ID}, nil
+	}
+	for _, r := range m.remoteDesk {
+		if _, pinned := m.pinned[r.Agent]; pinned || r.Agent == keep {
+			continue
+		}
+		box := r
+		return &proto.DeskReplace{Remote: &proto.DeskRemote{Host: r.Host, Agent: r.Agent}}, &box
+	}
+	return nil, nil
+}
+
+// replaced is a follow up in the following pane's place: that pane went
+// home in the same step, and the rest of what was following goes now. A
+// box's pane became the stage there, so only its viewer is left to drop.
+func (m *Model) replaced(keep string, how pullHow) tea.Cmd {
+	var cmds []tea.Cmd
+	if r := how.roomBox; r != nil {
+		delete(m.remoteDesk, remoteKey(r.Host, r.Agent))
+		if c := m.dial(m.envNamed(r.Host)); c != nil && r.Session != "" {
+			session := r.Session
+			cmds = append(cmds, func() tea.Msg {
+				_ = c("focus.release", proto.ReleaseParams{Session: session}, nil)
+				return nil
+			})
+		}
+	}
+	skip := ""
+	if how.room != nil && how.room.Remote == nil {
+		skip = how.room.Agent
+	}
+	cmds = append(cmds, m.dropFollowing(keep, skip))
+	return tea.Batch(cmds...)
+}
+
+// envNamed is the host called name, or nil.
+func (m *Model) envNamed(name string) *env {
+	for _, e := range m.envs {
+		if e.Name == name {
+			return e
+		}
+	}
+	return nil
 }
 
 // settling runs a key or a click and, if it moved the selection, starts the
@@ -159,11 +225,11 @@ func (m *Model) cancelComing(keep string) {
 	}
 }
 
-// dropFollowing sends every pane on this desk back, but keep and the pinned
-// ones. It runs after the new pane is up, so eg keeps its width. Quiet: a
-// pane someone else already moved is not worth an error, and the next
-// settle looks again.
-func (m *Model) dropFollowing(keep string) tea.Cmd {
+// dropFollowing sends every pane on this desk back, but keep, skip, and the
+// pinned ones. It runs after the new pane is up, so eg keeps its width.
+// Quiet: a pane someone else already moved is not worth an error, and the
+// next settle looks again.
+func (m *Model) dropFollowing(keep string, skip ...string) tea.Cmd {
 	d := m.deskEnv()
 	if d == nil {
 		return nil
@@ -172,7 +238,7 @@ func (m *Model) dropFollowing(keep string) tea.Cmd {
 	if c := m.dial(d); c != nil {
 		for i := range d.state.Agents {
 			a := &d.state.Agents[i]
-			if _, pinned := m.pinned[a.ID]; pinned || a.ID == keep || a.Desk != d.client.Overview || a.Lifecycle == model.LifecycleGone {
+			if _, pinned := m.pinned[a.ID]; pinned || a.ID == keep || slices.Contains(skip, a.ID) || a.Desk != d.client.Overview || a.Lifecycle == model.LifecycleGone {
 				continue
 			}
 			params := proto.DeskParams{AgentRef: proto.AgentRef{Agent: a.ID}, Client: d.client, Follow: true}
@@ -255,7 +321,7 @@ func (m *Model) remoteArrived(msg remotePulled) tea.Cmd {
 	}
 	var cmds []tea.Cmd
 	if msg.how.replace {
-		cmds = append(cmds, m.dropFollowing(id))
+		cmds = append(cmds, m.replaced(id, msg.how))
 	}
 	if a := m.target(); t.keys && !msg.how.keys && a != nil && a.ID == id {
 		cmds = append(cmds, m.pull(a, true))
