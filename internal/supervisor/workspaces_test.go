@@ -273,14 +273,22 @@ func TestWorkspaceLifecycle(t *testing.T) {
 	if evs := events(sub); !containsString(evs, "workspace.changed:stack") {
 		t.Fatalf("events: %v", evs)
 	}
-	var shells int
+	// No shell: the session's one window is its hold, which nothing lists,
+	// and it stays when a window comes and a release looks for holds to close.
 	for _, a := range svc.State().Agents {
-		if a.WorkspaceID == "host:stack" && a.Lifecycle == model.LifecycleShell {
-			shells++
+		if a.WorkspaceID == "host:stack" {
+			t.Fatalf("a new workspace lists a window: %+v", a)
 		}
 	}
-	if shells != 1 {
-		t.Fatalf("the new session should show one shell window, shows %d: %+v", shells, svc.State().Agents)
+	if hold, _ := srv.Display(ctx, ids[0], "#{window_name} #{@eg_hold}"); hold != workspaceHold+" 1" {
+		t.Fatalf("the session's window is %q, want its hold", hold)
+	}
+	if _, err := srv.NewWindow(ctx, "stack", "later", folder, "sleep 300", nil); err != nil {
+		t.Fatal(err)
+	}
+	svc.releaseHold(ctx, "stack")
+	if ids, _ := srv.WindowIDs(ctx, "stack"); len(ids) != 2 {
+		t.Fatalf("a release closed the workspace's hold: %v", ids)
 	}
 	// The same name again is refused, and so is main's.
 	if _, perr := svc.NewWorkspace(ctx, proto.WorkspaceNewParams{Name: "stack"}); perr == nil || perr.Code != proto.ErrUnavailable {

@@ -2134,7 +2134,7 @@ const workspaceUsage = `eg workspace: a folder of repositories with a tmux sessi
   eg workspace new NAME [--dir DIR] [URL|PATH...]
                             make the folder (default ~/work/NAME), clone each URL into it as a
                             repository named after the URL, link each PATH to an existing checkout
-                            in, and open the session with one shell. No agent starts: a thread does.
+                            in, and open the session with only its hidden hold window: no shell, no agent.
   eg workspace adopt NAME REPO...
                             the same from checkouts that exist on the host, nothing cloned: a bare
                             REPO is a checkout under the host's [paths] projects (the box's

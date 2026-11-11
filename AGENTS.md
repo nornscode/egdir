@@ -54,7 +54,7 @@ box's `main`, with `-w main`), `eg resume`, `eg interrupt`, `eg send`, `eg peek`
 (its conversation, from the transcript, a subagent's lines folded under its
 call; `-a` prints them). `eg workspace new NAME [--dir DIR]
 [URL|PATH...]` makes a workspace: a folder with each URL cloned and each path
-linked in, and a tmux session of its name with one shell (`eg new` is the
+linked in, and a tmux session of its name holding only a hidden hold window (`eg new` is the
 same); `eg workspace adopt NAME REPO...` makes one from checkouts already
 on the host (a bare REPO is one under `~/projects`) and leaves `main`'s
 windows alone, so new work on that stack is a thread in the new workspace.

@@ -698,9 +698,10 @@ func TestCommandsAgainstDaemon(t *testing.T) {
 	if !strings.Contains(got, "stack  running  "+folder) {
 		t.Fatalf("workspace ls: %q", got)
 	}
-	// The only workspace draws no heading; its shell window is the one row.
+	// A new workspace opens no shell: with nothing under it, the workspace
+	// is its own row, and its hold window is not listed.
 	got = out(func() error { return cmdLs(ctx, c, nil) })
-	if strings.Contains(got, "workspace") || !strings.Contains(got, "1 windows on ") {
+	if !strings.Contains(got, "stack ") || !strings.Contains(got, "workspace  "+folder) || !strings.Contains(got, "0 windows on ") {
 		t.Fatalf("ls with one running workspace:\n%s", got)
 	}
 

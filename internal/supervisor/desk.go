@@ -44,6 +44,10 @@ const (
 	optRemote  = "@eg_remote"
 	optNext    = "@eg_next"
 	holdWindow = "eg-hold"
+	// workspaceHold is the hold a workspace's session opens with in place
+	// of a shell: it stays for the session's life, which a release does
+	// not end, and the list never shows it.
+	workspaceHold = "eg-workspace"
 	// borderFormat shows the agent's name and state along the top of its
 	// pane, nothing over the stage.
 	borderFormat = tmux.DeskBorder
@@ -193,6 +197,16 @@ func (s *Service) widths(ctx context.Context, window, pane string) (int, int) {
 	return w, p
 }
 
+// openWorkspaceSession makes a workspace's session at dir holding only its
+// hold window: no shell, nothing the list shows. c makes a shell.
+func (s *Service) openWorkspaceSession(ctx context.Context, session, dir string) error {
+	id, err := s.local.NewSession(ctx, session, workspaceHold, dir, "")
+	if err != nil {
+		return err
+	}
+	return s.local.SetWindowOption(ctx, id, optHold, "1")
+}
+
 // holdSession opens the hold window when window is the only one in session
 // and the pane about to leave is its only pane, so the session outlives
 // the pull and the workspace stays running.
@@ -214,7 +228,8 @@ func (s *Service) holdSession(ctx context.Context, session, window string) error
 	return s.local.SetWindowOption(ctx, id, optHold, "1")
 }
 
-// releaseHold closes hold windows in session once something else is there.
+// releaseHold closes hold windows in session once something else is there,
+// but a workspace's own, which is there for the session's life.
 func (s *Service) releaseHold(ctx context.Context, session string) {
 	panes, ok, err := s.local.Panes(ctx, session)
 	if err != nil || !ok {
@@ -223,7 +238,7 @@ func (s *Service) releaseHold(ctx context.Context, session string) {
 	windows, holds := map[string]bool{}, map[string]bool{}
 	for _, p := range panes {
 		windows[p.WindowID] = true
-		if p.Hold {
+		if p.Hold && p.WindowName != workspaceHold {
 			holds[p.WindowID] = true
 		}
 	}

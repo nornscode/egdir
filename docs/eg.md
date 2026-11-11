@@ -133,7 +133,11 @@ prompt, together with what is selected, decides what happens:
   machine. A URL is cloned into `<[paths] work>/<name>`. A folder is the
   workspace itself, unless it is a checkout on this machine, which is
   linked into a new folder of its name instead: a workspace is never
-  itself a repository. The workspace's row appears with its session open;
+  itself a repository. The workspace's row appears with its session open,
+  and nothing under it: the session's one window is its hold
+  (`eg-workspace`, marked `@eg_hold`), which the list never shows and a
+  release never closes, so the session lives until it is stopped. `c`
+  opens a shell when one is wanted;
 - text with an agent selected, or a thread, goes to that agent
   (`agent.send`, the same as `eg send`); a thread with several agents
   sends to its own-named one, else its first. On a thread with no agent
