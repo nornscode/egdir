@@ -546,7 +546,7 @@ func TestOneThreadRendersItsGroup(t *testing.T) {
 	if ws := strings.TrimSpace(lines[7]); !strings.HasPrefix(ws, "▾ norns-dev") || !strings.HasSuffix(ws, "waiting!") {
 		t.Fatalf("a waiting workspace says so: %q", ws)
 	}
-	if l := strings.TrimRight(lines[3], " "); !strings.Contains(l, "● fix-login") || strings.Contains(l, "working") || !strings.HasSuffix(l, "3m") || len([]rune(l)) != m.width-2 {
+	if l := strings.TrimRight(lines[3], " "); !strings.Contains(l, "▾ fix-login") || strings.Contains(l, "working") || !strings.HasSuffix(l, "3m") || len([]rune(l)) != m.width-2 {
 		t.Fatalf("thread row, its age at the right edge: %q", lines[3])
 	}
 	if l := strings.TrimRight(lines[8], " "); !strings.Contains(l, "norns") || !strings.Contains(l, "waiting") {

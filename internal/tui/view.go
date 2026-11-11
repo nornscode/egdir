@@ -263,9 +263,15 @@ func (m *Model) renderWorkspace(r row, w int, selected bool) string {
 // of a stopped workspace is dim, with no state to show.
 func (m *Model) renderThread(r row, w int, selected bool) string {
 	th := r.thread
-	st, glyph := colors[th.Activity], glyphs[th.Activity]
-	if glyph == "" {
-		st, glyph = dim, "·"
+	// A thread is a level, like a workspace: its glyph is the fold arrow,
+	// and the windows beneath it carry the state glyphs. Folded, the arrow
+	// takes the rolled-up state's colour, since those rows are hidden.
+	st, glyph := dim, "▾"
+	if r.header == "folded" {
+		glyph = "▸"
+		if glyphs[th.Activity] != "" {
+			st = colors[th.Activity]
+		}
 	}
 	mark := " "
 	if th.Attention != model.AttentionNone {
@@ -306,10 +312,16 @@ func (m *Model) renderThread(r row, w int, selected bool) string {
 		name += " ↗"
 	}
 	if r.header == "folded" {
-		name, what = "▸ "+name, fmt.Sprintf("%d windows", th.Agents)
+		count := fmt.Sprintf("%d windows", th.Agents)
+		if th.Agents == 1 {
+			count = "1 window"
+		}
+		if what == "" {
+			what = count
+		}
 	}
 	if r.dim {
-		mark, glyph, what, st = " ", "·", "", dim
+		mark, what, st = " ", "", dim
 	}
 	const ageW = 3
 	nameW := min(ansi.StringWidth(name), max(8, w-5-1-ageW-1-8))
@@ -615,6 +627,9 @@ func (m *Model) helpLines(width int) []string {
 	if elsewhere > 0 {
 		b.WriteString(dim.Render(fmt.Sprintf(" %d more apply to other rows; : lists every command", elsewhere)) + "\n")
 	}
+	b.WriteString("\n" + bold.Render(" the list") + "\n")
+	b.WriteString(" host › workspace › thread › its windows, each one step in. ▾ and ▸ fold a host, a workspace, or a thread; a folded thread's arrow takes its agents' state\n")
+	b.WriteString(" ● an agent, coloured by its state (· not yet reported, ✕ failed); $ a shell; ⇄ a service, with its port; ◌ a planned thread; ! needs you; » to review\n")
 	b.WriteString("\n" + bold.Render(" the prompt") + "\n")
 	b.WriteString(" " + m.keysFor("prompt.focus") + " focuses it. What Enter does depends on the line and the selection:\n")
 	b.WriteString("   a folder (/… or ~/…) or a git URL (git@…, https://…, or ending in .git) makes a workspace named after it, on the selected row's host, else this machine\n")
