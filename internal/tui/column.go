@@ -92,7 +92,7 @@ func (m *Model) toggleColumn() tea.Cmd {
 	}
 	m.column = !m.column
 	writePrefs(m.prefsPath, prefs{Column: m.column, Wide: m.wide})
-	if !m.onDesk() {
+	if !m.onDesk() && m.stage == "" {
 		state := "back to its width"
 		if m.column {
 			state = "a column"
@@ -124,8 +124,9 @@ func (m *Model) applyColumn() tea.Cmd {
 
 // deskChanged folds eg again when the desk gets its first pane, since
 // tmux sized eg to the desk's width then; after that the layout is yours.
+// With a stage nothing resized eg, so there is nothing to fold again.
 func (m *Model) deskChanged(before bool) tea.Cmd {
-	if m.column && !before && m.onDesk() {
+	if m.column && m.stage == "" && !before && m.onDesk() {
 		return m.applyColumn()
 	}
 	return nil
