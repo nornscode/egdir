@@ -1,7 +1,7 @@
 # The desk: the plan
 
 Status: in progress again, 2026-11-11: A, B, C, G, H, D, E, F, I, J, K and
-the heartbeat are on main; L and M are open as threads `agent-names` and `desk-M` on the box. Each
+the heartbeat are on main; K, L and M are on main; N is open as thread `desk-N` on the box. Each
 slice says below what was built where it differs from the plan.
 The
 reasoning is in [direction.md](direction.md) and in
@@ -347,6 +347,34 @@ Decided 2026-11-11, after slice K landed. Two things it left:
   only a pinned pane stays. A pane you were looking at should not
   outlive your attention on it.
 
+### Making things in the launcher
+
+Decided 2026-11-11, after a session of making workspaces, threads, and
+agents by hand:
+
+- Every act of making opens the centre launcher, the popup `:` uses,
+  never the one-line prompt at the bottom: `C` asks a name, then
+  repositories; `t` asks a thread's name; `A` on a thread asks the
+  agent's profile (claude, codex, pi, amp: the configured ones), then
+  its model (the profile's models, its default first, so Opus or Fable
+  is chosen before anything starts and passed as `--model`), then an
+  optional first message. An empty first message starts the agent with
+  no prompt. Nothing typed as a name is ever sent to an agent.
+- The bottom prompt only talks to the selected agent. A sentence typed
+  on a workspace or a thread with no agent opens the launcher with the
+  sentence as the first message, rather than starting something.
+- A workspace opens no shell. Its session's first window is a hold
+  window (`@eg_hold`, as releases already use) that the list never
+  shows. `c` makes a shell when one is wanted.
+- Shells under a thread are never folded; folding is for loose shells
+  under a workspace. Enter on a fold line unfolds it, and the desk
+  does not follow onto a fold line.
+- Rows under a thread: agents first, then shells, each in the order they
+  were made. Nothing reorders while the cursor moves: a pull, a release,
+  or a follow changes no row's place. A test drives a cursor through a
+  thread with two agents and three shells and checks the order after
+  every step.
+
 ## Slices
 
 ### A. The desk
@@ -575,6 +603,16 @@ row with nothing to show is the rest timer with no target: it releases
 every unpinned pane as following, and the last one brings the
 placeholder. A box pull called off after it took a pane's place leaves
 that pane's viewer for the next `desk.list` to drop.
+
+### N. Making things in the launcher
+
+The section above. Files: `internal/tui` (launcher steps for `C`, `t`,
+`A`; the prompt grammar; row order and folds), `internal/config`
+(profiles name their models: `models = ["claude-opus-5-5",
+"claude-fable-5-2"]`, the first the default; `examples/eg.toml`),
+`internal/supervisor` (launch takes a model; workspace.new opens a hold
+window, no shell), `cmd/eg` (`eg launch THREAD [-p PROFILE] [-m MODEL]`),
+`docs/eg.md`. Tests on the private tmux server.
 
 ## Merge order
 
