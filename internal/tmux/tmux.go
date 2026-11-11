@@ -455,14 +455,14 @@ func (s Server) NewGroupedSession(ctx context.Context, name, target string) erro
 func (s Server) StyleServer(ctx context.Context, exe, returnKey string) error {
 	cmds := [][]string{
 		{"set-option", "-g", "status", "off"},
-		// Pane borders in one solid colour each, so the line between eg and
-		// the desk is the same from top to bottom; the active pane's is
-		// eg's blue. Left to the defaults, the border took the terminal's
-		// default foreground and showed unevenly.
+		// Pane borders are solid bars: the same colour for the glyph and
+		// its cell, so the line between eg and the desk reads the same from
+		// top to bottom whatever the terminal makes of box-drawing glyphs.
+		// Dark grey, and a muted blue beside the active pane.
 		{"set-option", "-g", "pane-border-lines", "single"},
 		{"set-option", "-g", "pane-border-indicators", "colour"},
-		{"set-option", "-g", "pane-border-style", "fg=#3a3a3a"},
-		{"set-option", "-g", "pane-active-border-style", "fg=#7aa2f7"},
+		{"set-option", "-g", "pane-border-style", "fg=#2a2a2a,bg=#2a2a2a"},
+		{"set-option", "-g", "pane-active-border-style", "fg=#3b4a6b,bg=#3b4a6b"},
 		{"set-option", "-g", "mouse", "on"},
 		{"set-option", "-g", "focus-events", "on"},
 		{"set-option", "-g", "renumber-windows", "on"},
