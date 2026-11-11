@@ -1106,12 +1106,13 @@ func TestListenersFoldAndGoneIsNotListed(t *testing.T) {
 // Two or more shells in one place fold into "2 shells"; one shell is a row.
 func TestShellsFold(t *testing.T) {
 	st := mixedState()
+	st.Agents[1].Name = "fix-login/shell"
 	st.Agents = append(st.Agents, proto.AgentView{Agent: model.Agent{ID: "a6", WorkspaceID: "main", Name: "shell", Lifecycle: model.LifecycleShell, Index: 4}, Workspace: "main"})
 	m, _ := testModel(st)
 	press(m, "esc")
 	v := strings.Join(view(m), "\n")
-	// The thread's shell reads "shell" under its thread, not "fix-login-sh".
-	if strings.Count(v, "$ shell") != 2 || strings.Contains(v, "fix-login-sh") || strings.Contains(v, "shells") {
+	// The thread's shell reads "shell" under its thread, not "fix-login/shell".
+	if strings.Count(v, "$ shell") != 2 || strings.Contains(v, "fix-login/shell") || strings.Contains(v, "shells") {
 		t.Fatalf("one shell in each place is a row:\n%s", v)
 	}
 	m.envs[0].state.Agents = append(m.envs[0].state.Agents, proto.AgentView{Agent: model.Agent{ID: "a7", WorkspaceID: "main", Name: "shell2", Lifecycle: model.LifecycleShell, Index: 5}, Workspace: "main"})
@@ -1728,13 +1729,14 @@ func TestCOpensAShellAskingNothing(t *testing.T) {
 			m.moveTo(i)
 		}
 	}
+	// In a thread it is a second shell beside the thread's own: <thread>/shell-2.
 	press(m, "c")
 	if m.mode != modeNav {
 		t.Fatalf("c asked something: mode %v %q", m.mode, m.input.Prompt)
 	}
 	c, ok := f.last("agent.launch")
 	p, _ := c.params.(proto.LaunchParams)
-	if !ok || p.Name != "shell" || p.Profile != "shell" || p.Workspace != "main" || p.Dir != "/home/u/threads/fix-login" {
+	if !ok || p.Name != "fix-login/shell-2" || p.Profile != "shell" || p.Workspace != "main" || p.Dir != "/home/u/threads/fix-login" {
 		t.Fatalf("c on a thread: %+v %v", p, f.methods())
 	}
 	// On the workspace, with shell taken, it is shell2 at the workspace's folder.

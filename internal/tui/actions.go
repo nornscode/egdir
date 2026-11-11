@@ -348,7 +348,7 @@ func (m *Model) actions() []Action {
 			}
 			return m.openPrompt(promptKill)
 		}},
-		{"shell.new", "New shell named shell, in the selected thread's worktree or the selected workspace; asks nothing", func(m *Model) (bool, string) {
+		{"shell.new", "New shell, in the selected thread's worktree as <thread>/shell-2 or in the selected workspace as shell; asks nothing", func(m *Model) (bool, string) {
 			if th := m.reviewThread(); th != nil && !th.Planned && th.Dir != "" {
 				if ws := m.workspace(m.env(), th.WorkspaceID); ws != nil && stopped(*ws) {
 					return false, ws.Name + " is stopped"
@@ -357,7 +357,7 @@ func (m *Model) actions() []Action {
 			}
 			return needsWorkspace(m)
 		}, (*Model).newShell},
-		{"thread.shell", "The thread's shell, <thread>-sh in its first worktree, onto the desk with the keys in it; opened first if it has none, with the ports and database URLs of the services the thread owns", func(m *Model) (bool, string) {
+		{"thread.shell", "The thread's shell, <thread>/shell in its first worktree, onto the desk with the keys in it; opened first if it has none, with the ports and database URLs of the services the thread owns", func(m *Model) (bool, string) {
 			th := m.selectedThread()
 			switch {
 			case th == nil:

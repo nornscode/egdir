@@ -1392,21 +1392,23 @@ func (m *Model) promptWorkspaceName() string {
 // shellPlace is where c opens a shell: the selected thread's worktree (on
 // a thread's row or one of its windows), else the folder of the workspace
 // a new window would go in. where names it for the flash.
-func (m *Model) shellPlace() (e *env, ws, dir, where string) {
+func (m *Model) shellPlace() (e *env, ws, dir, where, thread string) {
 	if th := m.reviewThread(); th != nil && !th.Planned && th.Dir != "" {
-		return m.env(), th.WorkspaceID, th.Dir, th.Name
+		return m.env(), th.WorkspaceID, th.Dir, th.Name, th.Name
 	}
 	e, ws = m.promptWorkspace()
 	if w := m.workspace(e, ws); w != nil {
-		return e, ws, w.Location, w.Name
+		return e, ws, w.Location, w.Name, ""
 	}
-	return e, ws, "", ws
+	return e, ws, "", ws, ""
 }
 
-// newShell opens a shell named shell, asking nothing: in the selected
-// thread, else the selected workspace. A name in use gets the next number.
+// newShell opens a shell, asking nothing: in the selected thread, a second
+// one beside the thread's own, <thread>/shell-2 (the row reads shell 2);
+// else in the selected workspace, named shell. A name in use gets the next
+// number.
 func (m *Model) newShell() tea.Cmd {
-	e, ws, dir, where := m.shellPlace()
+	e, ws, dir, where, thread := m.shellPlace()
 	if e == nil || ws == "" {
 		return nil
 	}
@@ -1425,7 +1427,12 @@ func (m *Model) newShell() tea.Cmd {
 		// the supervisor refuses it, and the next number is tried.
 		for n := 1; n <= 20; n++ {
 			name := "shell"
-			if n > 1 {
+			switch {
+			case thread != "" && n == 1:
+				continue // <thread>/shell is the thread's own, which t opens
+			case thread != "":
+				name = fmt.Sprintf("%s/shell-%d", thread, n)
+			case n > 1:
 				name = fmt.Sprintf("shell%d", n)
 			}
 			if taken[name] {

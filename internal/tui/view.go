@@ -356,6 +356,21 @@ func isShellName(name string) bool {
 	return false
 }
 
+// underThread is what a window of thread is, from its name: the part after
+// "<thread>/", with a number the name ends in apart from it, so
+// desk-K/claude-2 is "claude 2". A name that is not the thread's, as one
+// from before windows were named for what they are, is not.
+func underThread(name, thread string) (string, bool) {
+	what, ok := strings.CutPrefix(name, thread+"/")
+	if thread == "" || !ok || what == "" {
+		return "", false
+	}
+	if i := strings.LastIndexByte(what, '-'); i > 0 && i < len(what)-1 && strings.Trim(what[i+1:], "0123456789") == "" {
+		what = what[:i] + " " + what[i+1:]
+	}
+	return what, true
+}
+
 // threadName is the name of the thread with this id on the host, or "".
 func threadName(e *env, id string) string {
 	if e == nil || id == "" {
@@ -407,23 +422,10 @@ func (m *Model) renderAgent(e *env, a *proto.AgentView, w int, selected bool, in
 	if a.Lifecycle == model.LifecycleShell && isShellName(shown) {
 		shown = "shell" // a window tmux named after its program, not a name anyone chose
 	}
-	// Under its thread, a window is named for the thread, so the row would
-	// repeat the name above it. It reads as what it is instead: the agent's
-	// profile ("claude", "claude 2"), or "shell".
-	if tn := threadName(e, a.ThreadID); tn != "" && strings.HasPrefix(a.Name, tn) {
-		suffix := strings.TrimPrefix(strings.TrimPrefix(a.Name, tn), "-")
-		switch {
-		case a.Lifecycle == model.LifecycleShell && (suffix == "sh" || suffix == ""):
-			shown = "shell"
-		case a.Lifecycle != model.LifecycleShell:
-			shown = a.Profile
-			if shown == "" {
-				shown = "agent"
-			}
-			if suffix != "" {
-				shown += " " + suffix
-			}
-		}
+	// Under its thread, a window is <thread>/<what> and reads as the part
+	// after the slash: claude, claude 2, shell.
+	if what, ok := underThread(a.Name, threadName(e, a.ThreadID)); ok {
+		shown = what
 	}
 	name := ansi.Truncate(shown, nameW, "…")
 	name += strings.Repeat(" ", nameW-ansi.StringWidth(name))
