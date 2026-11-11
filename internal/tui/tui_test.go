@@ -1110,14 +1110,15 @@ func TestShellsFold(t *testing.T) {
 	m, _ := testModel(st)
 	press(m, "esc")
 	v := strings.Join(view(m), "\n")
-	if !strings.Contains(v, "fix-login-sh") || strings.Contains(v, "shells") {
+	// The thread's shell reads "shell" under its thread, not "fix-login-sh".
+	if strings.Count(v, "$ shell") != 2 || strings.Contains(v, "fix-login-sh") || strings.Contains(v, "shells") {
 		t.Fatalf("one shell in each place is a row:\n%s", v)
 	}
 	m.envs[0].state.Agents = append(m.envs[0].state.Agents, proto.AgentView{Agent: model.Agent{ID: "a7", WorkspaceID: "main", Name: "shell2", Lifecycle: model.LifecycleShell, Index: 5}, Workspace: "main"})
 	m.rebuild()
 	v = strings.Join(view(m), "\n")
-	if !strings.Contains(v, "▸ 2 shells") || strings.Contains(v, "shell2") || !strings.Contains(v, "fix-login-sh") {
-		t.Fatalf("two loose shells fold:\n%s", v)
+	if !strings.Contains(v, "▸ 2 shells") || strings.Contains(v, "shell2") || !strings.Contains(v, "$ shell") {
+		t.Fatalf("two loose shells fold, the thread's shell stays a row:\n%s", v)
 	}
 	for i, r := range m.rows {
 		if r.item != nil && r.item.kind == "shells" {
@@ -1152,12 +1153,12 @@ func TestRowsSayNothingWithoutEvidence(t *testing.T) {
 	m := mixedModel()
 	a := &proto.AgentView{Agent: model.Agent{ID: "x", Name: "claude", Command: "2.1.314", Profile: "claude", Lifecycle: model.LifecycleLive,
 		Observation: model.Observation{Activity: model.ActivityUnknown, Source: model.SourceTmux, At: time.Now()}}, Activity: model.ActivityUnknown, Inferred: true}
-	row := ansi.Strip(m.renderAgent(a, 40, false, false))
+	row := ansi.Strip(m.renderAgent(m.env(), a, 40, false, false))
 	if strings.Contains(row, "unknown") || strings.Contains(row, "2.1.314") || strings.Contains(row, "0s") {
 		t.Fatalf("row should be quiet: %q", row)
 	}
 	sh := &proto.AgentView{Agent: model.Agent{ID: "s", Name: "shell", Command: "bash", Lifecycle: model.LifecycleShell}, Activity: model.ActivityUnknown}
-	if row := ansi.Strip(m.renderAgent(sh, 40, false, true)); !strings.HasPrefix(row, "     $") || strings.Contains(row, "unknown") {
+	if row := ansi.Strip(m.renderAgent(m.env(), sh, 40, false, true)); !strings.HasPrefix(row, "     $") || strings.Contains(row, "unknown") {
 		t.Fatalf("shell row under a thread: %q", row)
 	}
 }
