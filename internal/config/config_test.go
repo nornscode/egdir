@@ -214,3 +214,44 @@ func TestStuckAfter(t *testing.T) {
 		t.Fatalf("stuck_after from the file: %v %v", cfg.Supervisor.StuckAfter, err)
 	}
 }
+
+// A profile names its models, the first the default; a profile from before
+// models loads with none, and asks for nothing.
+func TestProfilesNameTheirModels(t *testing.T) {
+	cfg, err := LoadFile(write(t, `
+[profiles.claude]
+command = ["claude"]
+models = ["claude-fable-5-2", "claude-opus-5-5"]
+[profiles.codex]
+command = ["codex"]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Profiles["claude"].DefaultModel(); got != "claude-fable-5-2" {
+		t.Fatalf("default model %q", got)
+	}
+	if got := cfg.Profiles["codex"].Models; len(got) != 0 {
+		t.Fatalf("codex models %v", got)
+	}
+	if got := Default().Profiles["claude"].DefaultModel(); got != "claude-opus-5-5" {
+		t.Fatalf("shipped default %q", got)
+	}
+	if _, err := LoadFile(write(t, "[profiles.watch]\ncommand = []\nmodels = [\"x\"]\n")); err == nil || !strings.Contains(err.Error(), "models") {
+		t.Fatalf("models without a command: %v", err)
+	}
+	if _, err := LoadFile(write(t, "[profiles.claude]\ncommand = [\"claude\"]\nmodels = [\"\"]\n")); err == nil {
+		t.Fatal("an empty model name loaded")
+	}
+}
+
+// The example config is a config.
+func TestExampleConfigLoads(t *testing.T) {
+	cfg, err := LoadFile(filepath.Join("..", "..", "examples", "eg.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Profiles["claude"].Models) != 2 {
+		t.Fatalf("example claude models %v", cfg.Profiles["claude"].Models)
+	}
+}

@@ -99,12 +99,15 @@ base = 4000
 # Launch profiles. command is argv: no shell interpretation, so arguments with
 # spaces are safe. resume continues the directory's last session; resume_session
 # resumes a known session id ({session} is replaced). interrupt is the tmux key
-# sent by agent.interrupt, to that pane only.
+# sent by agent.interrupt, to that pane only. models are what the launcher
+# (A) offers after the profile, passed to the agent as --model, the first the
+# default; a profile without models asks nothing and passes nothing.
 [profiles.claude]
 command        = ["claude"]
 resume         = ["claude", "--continue"]
 resume_session = ["claude", "--resume", "{session}"]
 interrupt      = ["Escape"]
+models         = ["claude-opus-5-5", "claude-fable-5-2"]
 
 [profiles.codex]
 command   = ["codex"]

@@ -91,6 +91,18 @@ type Profile struct {
 	Interrupt     []string          `toml:"interrupt"`      // tmux key names to send
 	Env           map[string]string `toml:"env"`
 	Shell         bool              `toml:"shell"` // when true, Command is one string run by the shell
+	// Models are the models the launcher offers for this profile, passed to
+	// the agent as --model; the first is the default. Empty asks nothing
+	// and passes nothing, as a config from before models did.
+	Models []string `toml:"models"`
+}
+
+// DefaultModel is the profile's first model, "" when it names none.
+func (p Profile) DefaultModel() string {
+	if len(p.Models) == 0 {
+		return ""
+	}
+	return p.Models[0]
 }
 
 type Defaults struct {
@@ -179,9 +191,10 @@ func Default() Config {
 		Keys:       DefaultKeys(),
 		Hosts:      map[string]Host{},
 		Profiles: map[string]Profile{
-			"claude": {Command: []string{"claude"}, Resume: []string{"claude", "--continue"}, ResumeSession: []string{"claude", "--resume", "{session}"}, Interrupt: []string{"Escape"}},
-			"codex":  {Command: []string{"codex"}, Resume: []string{"codex", "resume", "--last"}, Interrupt: []string{"Escape"}},
-			"shell":  {Command: []string{}, Interrupt: []string{"C-c"}},
+			"claude": {Command: []string{"claude"}, Resume: []string{"claude", "--continue"}, ResumeSession: []string{"claude", "--resume", "{session}"}, Interrupt: []string{"Escape"},
+				Models: []string{"claude-opus-5-5", "claude-fable-5-2"}},
+			"codex": {Command: []string{"codex"}, Resume: []string{"codex", "resume", "--last"}, Interrupt: []string{"Escape"}},
+			"shell": {Command: []string{}, Interrupt: []string{"C-c"}},
 		},
 		Defaults: Defaults{Profile: "claude"},
 		Ports:    Ports{Base: 4000},
@@ -434,6 +447,14 @@ func (c Config) Validate() error {
 			c.Defaults.Profile, c.Defaults.Profile, strings.Join(c.ProfileNames(), ", "))
 	}
 	for name, p := range c.Profiles {
+		if len(p.Models) > 0 && len(p.Command) == 0 {
+			return fmt.Errorf("[profiles.%s] models needs a command to pass --model to", name)
+		}
+		for _, m := range p.Models {
+			if strings.TrimSpace(m) == "" || strings.ContainsAny(m, " \t") {
+				return fmt.Errorf("[profiles.%s] models: %q is not a model name", name, m)
+			}
+		}
 		if p.Shell && len(p.Command) != 1 {
 			return fmt.Errorf("[profiles.%s] shell = true needs command = [\"one shell string\"]", name)
 		}
