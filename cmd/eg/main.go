@@ -410,10 +410,20 @@ func insideRightTmux(cfg config.Config) error {
 		}
 	}
 	out, _ := t("list-windows", "-t", "="+main+":", "-F", "#{window_name}")
+	attach := []string{"tmux", "-L", name, "attach", "-t", "=" + main}
 	if slices.Contains(strings.Fields(string(out)), "eg") {
 		_, _ = t("select-window", "-t", "="+main+":eg")
-	} else if _, err := t("new-window", "-n", "eg", "-t", "="+main+":", exe); err != nil {
-		return fmt.Errorf("open eg's window: %w", err)
+	} else {
+		// The stage is there before eg draws (docs/desk.md, "The stage"), so
+		// eg is never wider than it stays.
+		pane, err := (tmux.Server{SocketName: name}).OpenDeskWindow(context.Background(), main, "eg", exe, cfg.Tmux.DeskWidth)
+		if err != nil {
+			return fmt.Errorf("open eg's window: %w", err)
+		}
+		// The window takes this terminal's size as the client attaches, and
+		// tmux shares the change between eg and the stage: eg gets its width
+		// back in the same command, before the first frame.
+		attach = append(attach, ";", "resize-pane", "-t", pane, "-x", strconv.Itoa(cfg.Tmux.DeskWidth))
 	}
 	// This terminal came for eg, so q should give it back: the attach below
 	// keeps this pid, and the TUI detaches a client it finds recorded under
@@ -421,7 +431,7 @@ func insideRightTmux(cfg config.Config) error {
 	if tty := terminalTTY(); tty != "" {
 		_ = writeOwnClient(ownClientDir(cfg), tty, os.Getpid())
 	}
-	return syscall.Exec(tmuxPath, []string{"tmux", "-L", name, "attach", "-t", "=" + main}, os.Environ())
+	return syscall.Exec(tmuxPath, attach, os.Environ())
 }
 
 // terminalTTY is the terminal this process reads from, or "".
