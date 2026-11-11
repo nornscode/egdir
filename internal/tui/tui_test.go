@@ -2106,3 +2106,27 @@ func TestPagerScrollsAndCloses(t *testing.T) {
 		t.Fatalf("g then q: top %d, quit %v", p.top, cmd != nil)
 	}
 }
+
+// Enter on a box agent while the desk's own supervisor is away says so,
+// instead of attaching full screen.
+func TestEnterWithoutDeskSupervisorDoesNotAttach(t *testing.T) {
+	m, f := boxDeskModel()
+	selectAgent(t, m, "egdir")
+	old := m.dial
+	m.dial = func(e *env) caller {
+		if e.Box == nil {
+			return nil
+		}
+		return old(e)
+	}
+	f.calls = nil
+	press(m, "enter")
+	for _, mth := range f.methods() {
+		if mth == "agent.focus" || mth == "desk.pull" {
+			t.Fatalf("enter reached the box: %v", f.methods())
+		}
+	}
+	if !strings.Contains(m.errText, "supervisor is unreachable") {
+		t.Fatalf("no word about the supervisor: %q", m.errText)
+	}
+}

@@ -132,8 +132,13 @@ func (s *Service) DeskPull(ctx context.Context, p proto.DeskParams) (proto.DeskR
 	} else {
 		size := 0
 		ww, pw := s.widths(ctx, desk, egPane)
-		if pw == ww && ww > s.cfg.Tmux.DeskWidth+10 {
+		switch {
+		case pw == ww && ww > s.cfg.Tmux.DeskWidth+10:
 			size = ww - s.cfg.Tmux.DeskWidth - 1
+		case pw < ww-10:
+			// eg is already at its desk width with nothing beside it (the last
+			// pane just left): the new one takes the rest, not half of eg.
+			size = ww - pw - 1
 		}
 		s.log.Printf("desk: first pull, window %d, eg pane %d, agent gets %d", ww, pw, size)
 		if err := s.local.JoinPane(ctx, agent.PaneID, egPane, true, size); err != nil {

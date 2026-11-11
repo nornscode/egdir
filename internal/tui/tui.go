@@ -1116,6 +1116,18 @@ func (m *Model) enter() tea.Cmd {
 		m.holdSettle()
 		return m.bring(a, pullHow{keys: true, replace: !m.atDesk(a)})
 	}
+	return m.attachOrExplain()
+}
+
+// attachOrExplain is the handoff when a pane cannot come onto the desk.
+// On a desk whose own supervisor is away for a moment, taking the whole
+// screen would be a surprise: say so, and the next Enter tries again.
+func (m *Model) attachOrExplain() tea.Cmd {
+	if d := m.deskEnv(); d != nil && m.dial(d) == nil {
+		return func() tea.Msg {
+			return errMsg{fmt.Errorf("the desk's supervisor is unreachable; it restarts on its own, try again in a moment")}
+		}
+	}
 	return m.focusAgent()
 }
 
@@ -1472,7 +1484,7 @@ func (m *Model) shellOpened(msg shellOpened) tea.Cmd {
 		return m.pull(a, true)
 	}
 	if m.selected() != nil && m.selected().ID == a.ID {
-		return m.focusAgent()
+		return m.attachOrExplain()
 	}
 	return func() tea.Msg { return flashMsg(a.Name + " is open; f on its row attaches") }
 }
