@@ -129,7 +129,7 @@ func (s *Service) handOff(ctx context.Context, p proto.FocusParams, ws model.Wor
 			_ = s.local.KillSession(ctx, viewer)
 			return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 		}
-		res.Argv, res.Session = s.local.Argv("attach-session", "-t", viewer), viewer
+		res.Argv, res.Session = s.local.Argv("-u", "attach-session", "-t", viewer), viewer // -u: UTF-8 even when the ssh brings no locale, or tmux draws _ for every glyph
 		return res, nil
 	}
 

@@ -1,7 +1,7 @@
 # The desk: the plan
 
 Status: in progress again, 2026-11-11: A, B, C, G, H, D, E, F, I, J, K and
-the heartbeat are on main; L is open as thread `agent-names` on the box. Each
+the heartbeat are on main; L and M are open as threads `agent-names` and `desk-M` on the box. Each
 slice says below what was built where it differs from the plan.
 The
 reasoning is in [direction.md](direction.md) and in
@@ -333,6 +333,20 @@ the same shape, `WORKSPACE/THREAD/claude`, and `eg ls`, `egdir status`,
 and tmux's window list read as eg does. The box's `main` keeps naming a
 window after its repository, as it always has.
 
+### The stage follows, and empties
+
+Decided 2026-11-11, after slice K landed. Two things it left:
+
+- Following still moved the stage's column: the new pane joined under
+  the old one and the old one left. A follow swaps the new pane into
+  the following pane's place, as a pull swaps with the placeholder, so
+  the stage's column never changes shape; pins keep theirs.
+- When the cursor rests on a row with nothing to show, a host, a
+  workspace, or a folded line, the following pane goes back and the
+  placeholder returns. Moving away from a thread empties the stage;
+  only a pinned pane stays. A pane you were looking at should not
+  outlive your attention on it.
+
 ## Slices
 
 ### A. The desk
@@ -538,6 +552,15 @@ for the window), `box/egdir` (`status`, `threads`), `internal/tui`
 `5e0de55` goes), `docs/eg.md`, `AGENTS.md`, `GLOSSARY.md` (Agent).
 Existing threads keep their old names until reopened. Tests on the
 private tmux server: names, refs, hook files, and the rows.
+
+### M. The stage follows, and empties
+
+The section above. Files: `internal/supervisor/desk.go` (a follow swaps
+into the following pane's place; a release to the placeholder when the
+cursor leaves), `internal/tui/follow.go` (the rest on a row with nothing
+to show releases the following pane), `docs/eg.md`. Tests on the private
+tmux server: the column's shape across three follows; the placeholder
+back after a rest on a workspace row; a pin surviving both.
 
 ## Merge order
 
