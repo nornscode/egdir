@@ -301,9 +301,10 @@ On the box the default server is eg's, so nothing is set there.
 A workspace's windows are tmux windows, and eg opens, renames, moves and
 closes them: `c` opens a shell named `shell`, asking nothing, in
 the selected thread's worktree or else the selected workspace's folder
-(`shell2` when the name is taken), `e` renames, `[` and `]` swap the
+(`shell2` when the name is taken; in a thread, `<thread>/shell-2`
+beside the thread's own), `e` renames, `[` and `]` swap the
 window with its neighbour, and `D` closes it after a `y`. `s` on a
-thread is its own shell, one window `<thread>-sh` in its first worktree,
+thread is its own shell, one window `<thread>/shell` in its first worktree,
 the same one `t` opens: opened when it is missing, pulled onto the desk
 with the keys every time, so the tests you run before shipping run beside
 the agent. When the thread owns services (`eg thread serve`) the shell
@@ -356,7 +357,7 @@ follow it and what each does.
 | `1` `2` `3`, `y` `n` | answer an open permission ask (shown above the prompt); a digit on an empty prompt line answers too |
 | `tab`, `z`     | fold or unfold this level: the host, workspace, or thread under the cursor (on a window, what holds it) |
 | `c`            | new shell named `shell` in the selected thread's worktree, else the workspace's folder; asks nothing (`shell.new`) |
-| `s`            | the thread's shell, `<thread>-sh` in its first worktree, onto the desk with the keys in it; opened first when it has none, with the ports and database URLs of the services the thread owns (`thread.shell`, `eg thread shell THREAD`) |
+| `s`            | the thread's shell, `<thread>/shell` in its first worktree, onto the desk with the keys in it; opened first when it has none, with the ports and database URLs of the services the thread owns (`thread.shell`, `eg thread shell THREAD`) |
 | `e`            | rename the window                                          |
 | `[` `]`        | move the window up or down in its session                 |
 | `D`            | close the window, after a y; a gone window's record is forgotten; on a thread, close the thread; on a workspace's row, stop it (its folder and threads stay) |
@@ -497,14 +498,26 @@ git URLs to clone and paths of checkouts to link in, space separated
 `eg workspace new --dir` picks another. A bare path or URL at the prompt
 is still the shortcut. `t` on a workspace makes a thread from a name
 alone: the branch, a worktree of every repository (on `main` it asks
-which), and one shell window, `<thread>-sh`, in the first worktree, with
+which), and one shell window, `<thread>/shell`, in the first worktree, with
 no agent; `eg thread new NAME` does the same, and with `-m TEXT` (or
 `--profile`) opens the agent with that brief instead. `t` on a service
 row is still its tunnel: the key is for the row it is pressed on. `A` on
 a thread launches an agent in its first worktree, from a list of the
 profiles that run one when more than one is configured, else the
-default; `eg launch THREAD [-p PROFILE] [-- TEXT]` is the same. The
-first agent is named after the thread, the next `<thread>-2`, and so on.
+default; `eg launch THREAD [-p PROFILE] [-- TEXT]` is the same. A
+window in a thread is named for what it is, `<thread>/<profile>`:
+`desk-K/claude`, a second `desk-K/claude-2`, a Codex beside them
+`desk-K/codex`, the shell `desk-K/shell`. The part before the slash keeps
+the name unique in the session; under its thread the row reads the part
+after it, `claude`, `claude 2`, `shell`. tmux's window list, `eg ls`,
+`eg thread show`, and `egdir status` all say the full name, and a ref is
+the same shape: `desk-K/claude`, or `WORKSPACE/desk-K/claude`. A thread's
+name alone still reaches its agent while it has just one. The hook file
+is named for the window with `/` written `%2F` (and `%` as `%25`), so
+`desk-K%2Fclaude.json` and `.beat`. A thread opened before this keeps its
+windows' old names, `<thread>`, `<thread>-2`, `<thread>-sh`, until it is
+reopened, and they still resolve; the box's `main` keeps naming a window
+after its repository.
 A thread with several agents lists each under it, its state is the worst
 of them, `thread.resume` brings back every agent that had a session (or,
 with none, its shell), and close ends them all. Off `main`,

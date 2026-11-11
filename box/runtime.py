@@ -785,6 +785,17 @@ def window_state(command, recorded):
     return recorded or "-"
 
 
+def event_file(wname):
+    """A window's name as egdir-notify names its files: '%' is %25 and '/' is %2F, so a
+    thread's window, THREAD/claude, is one file in the events directory."""
+    return wname.replace("%", "%25").replace("/", "%2F")
+
+
+def event_window(stem):
+    """The window a hook file is named for: event_file undone."""
+    return stem.replace("%2F", "/").replace("%25", "%")
+
+
 def recorded_events(record):
     """The hook's event files inside the workspace, by window name."""
     result = subprocess.run(["docker", "exec", "-u", "workspace", record["container"], "sh", "-c",
@@ -794,7 +805,7 @@ def recorded_events(record):
     for line in result.stdout.splitlines():
         path, _, body = line.partition(":")
         try:
-            events[PurePosixPath(path).stem] = json.loads(body)
+            events[event_window(PurePosixPath(path).stem)] = json.loads(body)
         except ValueError:
             continue
     return events
@@ -994,7 +1005,7 @@ def main_windows(sname=MAIN):
     for line in result.stdout.splitlines() if result.returncode == 0 else []:
         activity, bell, command, wname, path = line.split("|", 4)
         try:
-            event = json.loads((events_dir / f"{wname}.json").read_text())
+            event = json.loads((events_dir / f"{event_file(wname)}.json").read_text())
         except (OSError, ValueError):
             event = {}
         if event.get("workspace") not in (None, "", sname):

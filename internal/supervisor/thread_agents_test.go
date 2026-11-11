@@ -13,7 +13,7 @@ import (
 )
 
 // A thread made from a name alone opens with its shell and no agent; agents
-// come into it one at a time, each named for the thread, and its state rolls
+// come into it one at a time, each named <thread>/<profile>, and its state rolls
 // up over all of them. Resume brings every one back; close ends them all.
 func TestThreadOpensEmptyAndTakesAgents(t *testing.T) {
 	srv, svc, st, dir := threadFixture(t)
@@ -28,7 +28,7 @@ func TestThreadOpensEmptyAndTakesAgents(t *testing.T) {
 	if v.Agents != 1 {
 		t.Fatalf("an empty thread has its shell and nothing else: %+v", v)
 	}
-	sh, perr := svc.Agent("main/tidy-sh")
+	sh, perr := svc.Agent("main/tidy/shell")
 	if perr != nil || sh.ThreadID != v.ID || sh.Dir != wt || sh.Profile != "" {
 		t.Fatalf("shell: %v %+v", perr, sh)
 	}
@@ -63,7 +63,7 @@ func TestThreadOpensEmptyAndTakesAgents(t *testing.T) {
 	if perr != nil {
 		t.Fatal(perr)
 	}
-	if first.Name != "tidy" || second.Name != "tidy-2" || first.Dir != wt || second.Dir != wt || first.ThreadID != v.ID || second.ThreadID != v.ID {
+	if first.Name != "tidy/agent" || second.Name != "tidy/agent-2" || first.Dir != wt || second.Dir != wt || first.ThreadID != v.ID || second.ThreadID != v.ID {
 		t.Fatalf("agents: %+v / %+v", first, second)
 	}
 	if got := threadNamed(t, svc, "tidy"); got.Agents != 3 {
@@ -71,9 +71,9 @@ func TestThreadOpensEmptyAndTakesAgents(t *testing.T) {
 	}
 	// The worst state wins: the second agent asking makes the thread wait.
 	at := time.Now().Truncate(time.Second)
-	_ = svc.Report(ctx, proto.ReportParams{Window: "tidy", Event: "UserPromptSubmit", At: at})
-	_ = svc.Report(ctx, proto.ReportParams{Window: "tidy-2", Event: "Notification", Message: "Which file?", SessionID: "s-2", At: at.Add(time.Second)})
-	_ = svc.Report(ctx, proto.ReportParams{Window: "tidy", Event: "Stop", SessionID: "s-1", At: at.Add(2 * time.Second)})
+	_ = svc.Report(ctx, proto.ReportParams{Window: "tidy/agent", Event: "UserPromptSubmit", At: at})
+	_ = svc.Report(ctx, proto.ReportParams{Window: "tidy/agent-2", Event: "Notification", Message: "Which file?", SessionID: "s-2", At: at.Add(time.Second)})
+	_ = svc.Report(ctx, proto.ReportParams{Window: "tidy/agent", Event: "Stop", SessionID: "s-1", At: at.Add(2 * time.Second)})
 	if got := threadNamed(t, svc, "tidy"); got.Activity != model.ActivityWaiting || got.Attention != model.AttentionWaiting {
 		t.Fatalf("rolled up: %s %s", got.Activity, got.Attention)
 	}
@@ -83,7 +83,7 @@ func TestThreadOpensEmptyAndTakesAgents(t *testing.T) {
 	p := svc.cfg.Profiles["agent"]
 	p.ResumeSession = []string{"sh", "-c", "echo {session} >> " + resumed + "; exec sleep 300"}
 	svc.cfg.Profiles["agent"] = p
-	for _, name := range []string{"tidy", "tidy-2", "tidy-sh"} {
+	for _, name := range []string{"tidy/agent", "tidy/agent-2", "tidy/shell"} {
 		a, _ := svc.Agent("main/" + name)
 		if err := srv.KillWindow(ctx, a.WindowID); err != nil {
 			t.Fatal(err)
@@ -93,7 +93,7 @@ func TestThreadOpensEmptyAndTakesAgents(t *testing.T) {
 	if _, perr := svc.ThreadResume(ctx, proto.ThreadResumeParams{ThreadRef: proto.ThreadRef{Thread: "tidy"}}); perr != nil {
 		t.Fatal(perr)
 	}
-	for _, name := range []string{"tidy", "tidy-2"} {
+	for _, name := range []string{"tidy/agent", "tidy/agent-2"} {
 		if a, _ := svc.Agent("main/" + name); a.Lifecycle != model.LifecycleLive || a.ThreadID != v.ID {
 			t.Fatalf("%s after resume: %+v", name, a)
 		}
@@ -117,7 +117,7 @@ func TestEmptyThreadResumesItsShell(t *testing.T) {
 	if _, perr := svc.ThreadNew(ctx, proto.ThreadNewParams{Name: "bare", Projects: []string{"demo"}}); perr != nil {
 		t.Fatal(perr)
 	}
-	sh, _ := svc.Agent("main/bare-sh")
+	sh, _ := svc.Agent("main/bare/shell")
 	if err := srv.KillWindow(ctx, sh.WindowID); err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestEmptyThreadResumesItsShell(t *testing.T) {
 	if _, perr := svc.ThreadResume(ctx, proto.ThreadResumeParams{ThreadRef: proto.ThreadRef{Thread: "bare"}}); perr != nil {
 		t.Fatal(perr)
 	}
-	if sh, _ = svc.Agent("main/bare-sh"); sh.Lifecycle == model.LifecycleGone {
+	if sh, _ = svc.Agent("main/bare/shell"); sh.Lifecycle == model.LifecycleGone {
 		t.Fatalf("shell after resume: %+v", sh)
 	}
 	if a, perr := svc.Agent("main/bare"); perr == nil && a.Lifecycle != model.LifecycleGone {

@@ -372,6 +372,18 @@ class HostSessionTests(unittest.TestCase):
         self.assertEqual(lines[2][5], "yes")
         self.assertEqual([len(cells) for cells in lines], [7] * 4)
 
+    def test_a_threads_window_reads_its_hook_file_with_the_slash_encoded(self):
+        # A thread's window is THREAD/claude in tmux; egdir-notify names its file with %2F.
+        self.windows["norns"] = tmux_lines((1700000000, 0, "node", "fix-login/claude", str(self.work / "threads/fix-login/norns")),
+                                           (1700000000, 0, "bash", "fix-login/shell", str(self.work / "threads/fix-login/norns")))
+        self.event("fix-login%2Fclaude", workspace="norns", state="waiting")
+        lines = self.status()
+        self.assertEqual([(cells[0], cells[1], cells[2]) for cells in lines if cells[0].startswith("norns:")], [
+            ("norns:fix-login/claude", "waiting", "fix-login"),
+            ("norns:fix-login/shell", "shell", "fix-login"),
+        ])
+        self.assertEqual((r.event_file("a/b%c"), r.event_window(r.event_file("a/b%c"))), ("a%2Fb%25c", "a/b%c"))
+
     def test_an_event_file_without_a_workspace_still_counts(self):
         self.event("egdir", state="working")
         lines = self.status()

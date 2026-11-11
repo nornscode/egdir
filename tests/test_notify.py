@@ -61,6 +61,21 @@ class NotifyTests(unittest.TestCase):
         self.assertEqual(beat["window"], "norns")
         self.assertNotIn("state", beat)
 
+    def test_a_threads_window_is_one_file_with_its_slash_encoded(self):
+        # A thread's window is THREAD/claude: its event and its heartbeat are one file each in
+        # the events directory, named with the slash as %2F, and the body keeps the real name.
+        self.env["EGDIR_WINDOW"] = "desk-K/claude"
+        events = Path(self.temp.name) / ".local/state/egdir/events"
+        for event in ("UserPromptSubmit", "PostToolUse", "Stop"):
+            result = subprocess.run([NOTIFY], input=json.dumps({"hook_event_name": event}), text=True,
+                                    capture_output=True, env=self.env)
+            self.assertEqual((result.returncode, result.stdout), (0, ""))
+        self.assertEqual(sorted(p.name for p in events.iterdir()), ["desk-K%2Fclaude.beat", "desk-K%2Fclaude.json"])
+        body = json.loads((events / "desk-K%2Fclaude.json").read_text())
+        self.assertEqual((body["window"], body["state"]), ("desk-K/claude", "idle"))
+        self.assertEqual(json.loads((events / "desk-K%2Fclaude.beat").read_text())["window"], "desk-K/claude")
+        self.assertFalse((events / "desk-K").exists())  # never a directory named for the thread
+
     def test_records_the_tmux_server_it_runs_on(self):
         self.env["TMUX"] = "/tmp/tmux-1000/egtest,123,0"
         self.assertEqual(self.hook(hook_event_name="Stop")["tmux_socket"], "/tmp/tmux-1000/egtest")

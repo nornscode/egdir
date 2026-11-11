@@ -715,12 +715,12 @@ func TestCommandsAgainstDaemon(t *testing.T) {
 		}
 	}
 	got = out(func() error { return cmdLs(ctx, c, nil) })
-	if !strings.Contains(got, "\nfix  ") || !strings.Contains(got, "\n  fix  ") {
+	if !strings.Contains(got, "\nfix  ") || !strings.Contains(got, "\n  fix/sleeper  ") {
 		t.Fatalf("ls with a thread:\n%s", got)
 	}
-	// A second agent comes into the thread by its name; one outside a thread is refused here.
+	// A second agent comes into the thread as fix/sleeper-2; one outside a thread is refused here.
 	got = out(func() error { return cmdLaunch(ctx, c, false, []string{"fix", "-p", "sleeper"}) })
-	if !strings.HasPrefix(got, "stack/fix-2 running in ") {
+	if !strings.HasPrefix(got, "stack/fix/sleeper-2 running in ") {
 		t.Fatalf("launch in a thread: %q", got)
 	}
 	if err := cmdLaunch(ctx, c, false, []string{"loose", "-w", "stack", "-p", "sleeper"}); err == nil || !strings.Contains(err.Error(), "starts in a thread") {

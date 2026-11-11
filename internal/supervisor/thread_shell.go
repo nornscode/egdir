@@ -1,8 +1,9 @@
 package supervisor
 
 // A thread's shell (docs/desk.md, "Shell is a peer of the agent"): one
-// window, <thread>-sh, in the thread's first worktree, opened on demand
-// and found again after that. When the thread owns services, the shell
+// window, <thread>/shell, in the thread's first worktree, opened on demand
+// and found again after that; a thread opened before that name keeps
+// <thread>-sh until it is reopened. When the thread owns services, the shell
 // starts with their ports and the thread's database URLs in its
 // environment, the values thread serve gave the services themselves.
 
@@ -44,9 +45,8 @@ func (s *Service) ThreadShell(ctx context.Context, p proto.ThreadShellParams) (p
 		return proto.AgentView{}, &proto.Error{Code: proto.ErrNotFound, Message: "workspace of thread " + t.Name + " is gone"}
 	}
 	ws := *w
-	name := threadShellName(th.Name)
 	for _, a := range s.agents {
-		if a.WorkspaceID == ws.ID && a.Name == name && (a.Lifecycle == model.LifecycleLive || a.Lifecycle == model.LifecycleShell) {
+		if a.WorkspaceID == ws.ID && isThreadShell(a.Name, th.Name) && (a.Lifecycle == model.LifecycleLive || a.Lifecycle == model.LifecycleShell) {
 			v := s.view(a)
 			s.mu.Unlock()
 			return v, nil

@@ -123,9 +123,9 @@ func TestThreadOpensJoinsAndCloses(t *testing.T) {
 	// A permission ask: the PermissionRequest names the tool, the Notification that
 	// follows carries the message, and the ask keeps both.
 	at := time.Now().Truncate(time.Second)
-	_ = svc.Report(ctx, proto.ReportParams{Window: "fix-login", Thread: v.ID, Event: "PermissionRequest", Tool: "Bash", ToolInput: "go test ./...", At: at})
-	_ = svc.Report(ctx, proto.ReportParams{Window: "fix-login", Event: "Notification", NotificationType: "permission_prompt", Message: "Claude needs your permission to use Bash", At: at.Add(time.Second)})
-	a, _ = svc.Agent("main/fix-login")
+	_ = svc.Report(ctx, proto.ReportParams{Window: "fix-login/agent", Thread: v.ID, Event: "PermissionRequest", Tool: "Bash", ToolInput: "go test ./...", At: at})
+	_ = svc.Report(ctx, proto.ReportParams{Window: "fix-login/agent", Event: "Notification", NotificationType: "permission_prompt", Message: "Claude needs your permission to use Bash", At: at.Add(time.Second)})
+	a, _ = svc.Agent("main/fix-login/agent")
 	if a.Ask == nil || a.Ask.Kind != "permission" || a.Ask.Tool != "Bash" || a.Ask.Input != "go test ./..." || a.Ask.Message != "Claude needs your permission to use Bash" {
 		t.Fatalf("agent ask: %+v", a.Ask)
 	}
@@ -134,13 +134,13 @@ func TestThreadOpensJoinsAndCloses(t *testing.T) {
 		t.Fatalf("thread while waiting: %+v ask %+v", tv, tv.Ask)
 	}
 	// A question with no tool is answered in the pane; a non-waiting report clears the ask.
-	_ = svc.Report(ctx, proto.ReportParams{Window: "fix-login", Event: "Stop", At: at.Add(2 * time.Second)})
-	_ = svc.Report(ctx, proto.ReportParams{Window: "fix-login", Event: "Notification", Message: "Which approach?", At: at.Add(3 * time.Second)})
-	if a, _ = svc.Agent("main/fix-login"); a.Ask == nil || a.Ask.Kind != "question" || a.Ask.Tool != "" {
+	_ = svc.Report(ctx, proto.ReportParams{Window: "fix-login/agent", Event: "Stop", At: at.Add(2 * time.Second)})
+	_ = svc.Report(ctx, proto.ReportParams{Window: "fix-login/agent", Event: "Notification", Message: "Which approach?", At: at.Add(3 * time.Second)})
+	if a, _ = svc.Agent("main/fix-login/agent"); a.Ask == nil || a.Ask.Kind != "question" || a.Ask.Tool != "" {
 		t.Fatalf("question ask: %+v", a.Ask)
 	}
-	_ = svc.Report(ctx, proto.ReportParams{Window: "fix-login", Event: "Stop", At: at.Add(4 * time.Second)})
-	a, _ = svc.Agent("main/fix-login")
+	_ = svc.Report(ctx, proto.ReportParams{Window: "fix-login/agent", Event: "Stop", At: at.Add(4 * time.Second)})
+	a, _ = svc.Agent("main/fix-login/agent")
 	tv = threadNamed(t, svc, "fix-login")
 	if a.Ask != nil || tv.Ask != nil || tv.Waiting != "" || tv.Activity != model.ActivityIdle {
 		t.Fatalf("after Stop: agent ask %+v thread %+v", a.Ask, tv)
@@ -190,7 +190,7 @@ func TestThreadOpensJoinsAndCloses(t *testing.T) {
 	}
 	svc.Reconcile(ctx)
 	// A closed thread leaves no gone agents behind; the thread keeps the session id.
-	for _, name := range []string{"main/fix-login", "main/fix-login-sh"} {
+	for _, name := range []string{"main/fix-login/agent", "main/fix-login-sh"} {
 		if a, perr := svc.Agent(name); perr == nil {
 			t.Fatalf("%s still recorded after close: %+v", name, a)
 		}

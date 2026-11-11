@@ -394,12 +394,13 @@ func (s *Service) markReviewed(ctx context.Context, w model.Workspace, t model.T
 }
 
 // threadAgent is the live agent of a thread a comment goes to: the window
-// named after the thread, else the thread's first live agent. Call with
-// s.mu held.
+// named after the thread, as one opened before windows were named for what
+// they are, else the thread's first live agent by name, never its shell.
+// Call with s.mu held.
 func (s *Service) threadAgent(t model.Thread) *model.Agent {
 	var first *model.Agent
 	for _, a := range s.agents {
-		if a.ThreadID != t.ID || a.Lifecycle != model.LifecycleLive {
+		if a.ThreadID != t.ID || a.Lifecycle != model.LifecycleLive || isThreadShell(a.Name, t.Name) {
 			continue
 		}
 		if a.Name == t.Name {

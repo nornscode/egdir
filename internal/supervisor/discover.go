@@ -498,12 +498,19 @@ func (s *Service) hookFileLive(ctx context.Context, p proto.ReportParams) bool {
 	return s.local.HasWindow(ctx, session, p.Window)
 }
 
+// hookFileName is a window's name as egdir-notify names its files: '%' is
+// %25 and '/' is %2F, so a thread's window, THREAD/claude, is one file in
+// the events directory and not a path into it. Any other name is itself.
+func hookFileName(window string) string {
+	return strings.NewReplacer("%", "%25", "/", "%2F").Replace(window)
+}
+
 // removeHookFiles drops the hook files of an agent that is being forgotten,
 // when they are its own: the file names only the window, so one written
 // for a window of that name in another session is left alone.
 func (s *Service) removeHookFiles(a *model.Agent, session string) {
 	for _, ext := range []string{".json", ".beat"} {
-		path := filepath.Join(s.cfg.Paths.Events, a.Name+ext)
+		path := filepath.Join(s.cfg.Paths.Events, hookFileName(a.Name)+ext)
 		data, err := os.ReadFile(path)
 		if err != nil {
 			continue
