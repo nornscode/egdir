@@ -557,7 +557,7 @@ func TestOneThreadRendersItsGroup(t *testing.T) {
 	if ws := strings.TrimSpace(lines[2]); ws != "▾ main" {
 		t.Fatalf("workspace row is its name: %q", ws)
 	}
-	if ws := strings.TrimSpace(lines[7]); !strings.HasPrefix(ws, "▾ norns-dev") || !strings.HasSuffix(ws, "waiting!") {
+	if ws := strings.TrimSpace(lines[7]); !strings.HasPrefix(ws, "▾ norns-dev") || !strings.HasSuffix(ws, "waiting") || strings.HasSuffix(ws, "!") {
 		t.Fatalf("a waiting workspace says so: %q", ws)
 	}
 	if l := strings.TrimRight(lines[3], " "); !strings.Contains(l, "▾ fix-login") || strings.Contains(l, "working") || !strings.HasSuffix(l, "3m") || len([]rune(l)) != m.width-2 {

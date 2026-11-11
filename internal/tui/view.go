@@ -274,8 +274,8 @@ func (m *Model) renderThread(r row, w int, selected bool) string {
 		}
 	}
 	mark := " "
-	if th.Attention != model.AttentionNone {
-		mark = "!"
+	if th.Attention != model.AttentionNone && r.header == "folded" {
+		mark = "!" // unfolded, the agent row beneath carries it
 	}
 	// The glyph carries working and idle; a word only for waiting, review, and failed.
 	what := ""

@@ -2578,8 +2578,8 @@ func (m *Model) workspaceHeader(e *env, w model.Workspace, act model.Activity, n
 	case act != model.ActivityUnknown && act != "":
 		r.state = string(act)
 	}
-	if need && !stopped(w) {
-		r.state += "!"
+	if need && folded && !stopped(w) {
+		r.state += "!" // the mark lives on the row that needs you; a parent carries it only while that row is hidden
 	}
 	return r
 }
