@@ -421,7 +421,7 @@ func (s Server) SwapWindows(ctx context.Context, a, b string) error {
 
 // MoveWindowBefore puts window src just before dst, in dst's session.
 func (s Server) MoveWindowBefore(ctx context.Context, src, dst string) error {
-	_, err := s.run(ctx, "move-window", "-b", "-s", src, "-t", dst)
+	_, err := s.run(ctx, "move-window", "-d", "-b", "-s", src, "-t", dst) // -d: the client stays where it is
 	return err
 }
 

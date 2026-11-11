@@ -2703,9 +2703,15 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 	// reshuffles under the cursor is worse than one that ignores eg move.
 	order := func(agents []*proto.AgentView) {
 		sort.SliceStable(agents, func(i, j int) bool {
-			ci, cj := windowSeq(agents[i]), windowSeq(agents[j])
-			if ci != cj {
-				return ci < cj
+			// When eg first saw the window: a pane pulled onto the desk and
+			// sent home lands in a new tmux window, so neither its index
+			// nor its id holds still, and the record's age does.
+			ci, cj := agents[i].CreatedAt, agents[j].CreatedAt
+			if !ci.Equal(cj) {
+				return ci.Before(cj)
+			}
+			if si, sj := windowSeq(agents[i]), windowSeq(agents[j]); si != sj {
+				return si < sj
 			}
 			return agents[i].Name < agents[j].Name
 		})
