@@ -316,6 +316,9 @@ type LaunchParams struct {
 	Session   string            `json:"session,omitempty"` // with Resume: the session id to resume, when the caller knows it better than the window's record
 	Extra     []string          `json:"extra,omitempty"`   // appended to the profile's argv
 	Env       map[string]string `json:"env,omitempty"`
+	// Model is passed to the agent as --model, before Extra: one of the
+	// profile's models, or any the agent takes. "" passes none.
+	Model string `json:"model,omitempty"`
 	// Thread launches in that thread (id, workspace/name, or name): its
 	// workspace, its first worktree, and a name of its own unless one is
 	// given. An agent outside a thread is only for the box's main.
@@ -434,6 +437,7 @@ type ThreadNewParams struct {
 	Projects   []string `json:"projects,omitempty"`   // host: repository names, the folder's children; required on main, where the default would be all of [paths] projects
 	Components []string `json:"components,omitempty"` // managed: recipe components; host: the same as Projects. Default: every repository in the workspace
 	Profile    string   `json:"profile,omitempty"`
+	Model      string   `json:"model,omitempty"` // the agent's --model, when one opens now
 	Message    string   `json:"message,omitempty"`
 	// Later records the thread as planned instead of opening it: the name,
 	// the message as its prompt, the repositories, and the profile, checked

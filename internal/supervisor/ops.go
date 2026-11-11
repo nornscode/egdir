@@ -487,6 +487,13 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 			argv = append([]string{}, profile.Resume...)
 		}
 	}
+	if p.Model != "" {
+		if len(argv) == 0 {
+			s.mu.Unlock()
+			return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("profile %s runs no command to pass --model to", profileName)}
+		}
+		argv = append(argv, "--model", p.Model)
+	}
 	argv = append(argv, p.Extra...)
 	env := map[string]string{"EGDIR_WINDOW": p.Name}
 	for k, v := range profile.Env {

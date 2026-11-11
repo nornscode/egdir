@@ -508,7 +508,9 @@ no agent; `eg thread new NAME` does the same, and with `-m TEXT` (or
 row is still its tunnel: the key is for the row it is pressed on. `A` on
 a thread launches an agent in its first worktree, from a list of the
 profiles that run one when more than one is configured, else the
-default; `eg launch THREAD [-p PROFILE] [-- TEXT]` is the same. A
+default; `eg launch THREAD [-p PROFILE] [-m MODEL] [-- TEXT]` is the
+same, `-m` reaching the agent as `--model` before the text (without it
+none is passed, and the agent's own default holds). A
 window in a thread is named for what it is, `<thread>/<profile>`:
 `desk-K/claude`, a second `desk-K/claude-2`, a Codex beside them
 `desk-K/codex`, the shell `desk-K/shell`. The part before the slash keeps

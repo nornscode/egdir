@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nornscode/egdir/internal/config"
 	"github.com/nornscode/egdir/internal/model"
 	"github.com/nornscode/egdir/internal/proto"
 )
@@ -154,4 +155,28 @@ func waitFile(t *testing.T, path string, want ...string) {
 func readFile(path string) string {
 	b, _ := os.ReadFile(path)
 	return string(b)
+}
+
+// A model chosen in the launcher reaches the agent as --model, before its
+// first message, from agent.launch and from thread.new alike; none passes
+// nothing.
+func TestLaunchPassesTheModel(t *testing.T) {
+	_, svc, st, dir := threadFixture(t)
+	defer st.Close()
+	ctx := context.Background()
+	argv := filepath.Join(dir, "argv")
+	svc.cfg.Profiles["rec"] = config.Profile{Command: []string{"sh", "-c", `echo "[$*]" >> ` + argv + `; exec sleep 300`, "sh"}}
+	if _, perr := svc.ThreadNew(ctx, proto.ThreadNewParams{Name: "pick", Projects: []string{"demo"}, Profile: "rec", Model: "claude-fable-5-2", Message: "hello there"}); perr != nil {
+		t.Fatal(perr)
+	}
+	if _, perr := svc.launchInThread(ctx, proto.LaunchParams{Thread: "pick", Profile: "rec", Model: "claude-opus-5-5"}); perr != nil {
+		t.Fatal(perr)
+	}
+	if _, perr := svc.launchInThread(ctx, proto.LaunchParams{Thread: "pick", Profile: "rec"}); perr != nil {
+		t.Fatal(perr)
+	}
+	waitFile(t, argv, "[--model claude-fable-5-2 hello there]", "[--model claude-opus-5-5]", "[]")
+	if _, perr := svc.launchInThread(ctx, proto.LaunchParams{Thread: "pick", Profile: "shell", Model: "x"}); perr == nil || !strings.Contains(perr.Message, "--model") {
+		t.Fatalf("a model for a shell: %v", perr)
+	}
 }

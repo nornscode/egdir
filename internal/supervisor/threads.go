@@ -219,7 +219,7 @@ func (s *Service) openThread(ctx context.Context, p proto.ThreadNewParams, start
 		s.mu.Lock()
 		name := s.freeAgentName(t, p.Profile)
 		s.mu.Unlock()
-		_, perr = s.Launch(ctx, proto.LaunchParams{Workspace: w.ID, Name: name, Profile: p.Profile, Dir: first,
+		_, perr = s.Launch(ctx, proto.LaunchParams{Workspace: w.ID, Name: name, Profile: p.Profile, Model: p.Model, Dir: first,
 			Extra: extra, Env: map[string]string{"EGDIR_THREAD": id}})
 	}
 	s.mu.Lock()

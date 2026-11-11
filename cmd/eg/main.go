@@ -8,7 +8,7 @@
 //	eg attention            threads and agents that need a person
 //	eg focus AGENT          hand this terminal (or this tmux client) to the agent
 //	eg back [TTY]           return a tmux client to its overview (bound to prefix+g)
-//	eg launch NAME [-p PROFILE] [-w WORKSPACE] [-d DIR] [-- extra args]
+//	eg launch NAME [-p PROFILE] [-m MODEL] [-w WORKSPACE] [-d DIR] [-- extra args]
 //	eg resume NAME          launch NAME again, continuing its last session
 //	eg workspace new NAME [--dir DIR] [URL|PATH...]
 //	                        a folder of repositories with a tmux session of its name (eg new is the same)
@@ -1120,17 +1120,18 @@ func cmdLaunch(ctx context.Context, c *client.Client, resume bool, args []string
 	profile := fs.String("p", "", "profile")
 	workspace := fs.String("w", "", "workspace (default main)")
 	dir := fs.String("d", "", "directory")
+	modelName := fs.String("m", "", "model, passed to the agent as --model (default: none, the agent's own)")
 	if err := fs.Parse(flagsFirst(args)); err != nil {
 		return err
 	}
 	rest := fs.Args()
 	if len(rest) < 1 {
 		if resume {
-			return fmt.Errorf("usage: eg resume NAME [-p PROFILE] [-w WORKSPACE] [-d DIR]")
+			return fmt.Errorf("usage: eg resume NAME [-p PROFILE] [-m MODEL] [-w WORKSPACE] [-d DIR]")
 		}
-		return fmt.Errorf("usage: eg launch THREAD [-p PROFILE] [-- args], or eg launch NAME -w main [-d DIR] for a window on the box's main")
+		return fmt.Errorf("usage: eg launch THREAD [-p PROFILE] [-m MODEL] [-- args], or eg launch NAME -w main [-d DIR] for a window on the box's main")
 	}
-	p := proto.LaunchParams{Workspace: *workspace, Name: rest[0], Profile: *profile, Dir: *dir, Resume: resume, Extra: rest[1:]}
+	p := proto.LaunchParams{Workspace: *workspace, Name: rest[0], Profile: *profile, Dir: *dir, Resume: resume, Extra: rest[1:], Model: *modelName}
 	if !resume && *workspace == "" && *dir == "" {
 		// An agent is launched in a thread; it names its own window.
 		p.Thread, p.Name = rest[0], ""
@@ -2174,7 +2175,7 @@ const usage = `eg: egdir's agent harness
   eg desk pull AGENT      pull the agent's pane onto the desk in this window, beside eg
   eg desk release AGENT   give the pane its own window back; eg desk clear releases them all
   eg desk diff THREAD     the thread's diff in a pane on the desk, through [defaults] pager
-  eg launch THREAD [-p PROFILE] [-- extra args]
+  eg launch THREAD [-p PROFILE] [-m MODEL] [-- extra args]
                           an agent in the thread, in its first worktree; a second one is <thread>-2
   eg launch NAME -w main [-p PROFILE] [-d DIR]
                           a window outside any thread, on the box's main only (a shell anywhere)
