@@ -101,8 +101,8 @@ func TestNoPullWhileTheCursorKeepsMoving(t *testing.T) {
 	}
 }
 
-// A thread row follows to its agent; a workspace row has none and leaves
-// the desk as it is.
+// A thread row follows to its agent; a workspace row has none to show, so
+// a rest there sends the following pane back and leaves the pin.
 func TestFollowOnAThreadAndAWorkspaceRow(t *testing.T) {
 	m, f := deskModel()
 	for i, r := range m.rows {
@@ -117,14 +117,50 @@ func TestFollowOnAThreadAndAWorkspaceRow(t *testing.T) {
 	}
 	f.calls = nil
 	onDeskAs(m, "a1", "@1")
+	onDeskAs(m, "a2", "@1")
+	m.pinned = map[string]bool{"a2": true}
 	for i, r := range m.rows {
 		if r.wsID != "" {
 			m.cursor = i
 		}
 	}
 	m.afterMove()
-	if cmd := m.follow(); cmd != nil || len(f.calls) != 0 {
-		t.Fatalf("a workspace row touched the desk: %v", f.methods())
+	run(m, m.follow())
+	if got := strings.Join(f.methods(), " "); got != "desk.release" {
+		t.Fatalf("a rest on a workspace row: %s", got)
+	}
+	c, _ := f.last("desk.release")
+	if p := c.params.(proto.DeskParams); p.Agent != "a1" || !p.Follow {
+		t.Fatalf("release: %+v", p)
+	}
+}
+
+// Moving onto a workspace row starts the rest timer too, and holding k
+// past it does nothing until the cursor stops.
+func TestAMoveOntoAWorkspaceRowSettles(t *testing.T) {
+	m, f := deskModel()
+	onDeskAs(m, "a1", "@1")
+	ws := -1
+	for i, r := range m.rows {
+		if r.wsID != "" && ws < 0 {
+			ws = i
+		}
+	}
+	if ws < 0 || ws+1 >= len(m.rows) {
+		t.Fatalf("no workspace row with one below it")
+	}
+	m.cursor = ws + 1
+	m.afterMove()
+	_, cmd := m.Update(keyMsg("k"))
+	if m.cursor != ws {
+		t.Fatalf("k did not land on the workspace row (%d, want %d)", m.cursor, ws)
+	}
+	if cmd == nil {
+		t.Fatal("no settle tick on a workspace row")
+	}
+	run(m, cmd)
+	if c, ok := f.last("desk.release"); !ok || c.params.(proto.DeskParams).Agent != "a1" {
+		t.Fatalf("the stage did not empty: %v", f.methods())
 	}
 }
 

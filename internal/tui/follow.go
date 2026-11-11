@@ -174,7 +174,7 @@ func (m *Model) settling(input func() (tea.Model, tea.Cmd)) (tea.Model, tea.Cmd)
 		keep = a.ID
 	}
 	m.cancelComing(keep)
-	if m.noSettle || a == nil || m.deskEnv() == nil {
+	if m.noSettle || m.deskEnv() == nil {
 		return mm, cmd
 	}
 	seq := m.settleSeq
@@ -197,12 +197,13 @@ func (m *Model) holdSettle() {
 }
 
 // follow is the rest timer's end: the desk takes what the cursor is on. A
-// row with no agent to show, or one that cannot come here, leaves the desk
-// as it is.
+// row with nothing to show (a host, a workspace, a folded line) empties
+// it: the following pane goes back and the stage returns, and only pins
+// stay. An agent that cannot come here leaves the desk as it is.
 func (m *Model) follow() tea.Cmd {
 	a := m.target()
 	if a == nil {
-		return nil
+		return m.dropFollowing("")
 	}
 	if ok, _ := m.deskable(a); !ok {
 		return nil
