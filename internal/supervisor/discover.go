@@ -330,7 +330,7 @@ func (s *Service) agentPanes(ctx context.Context, w *model.Workspace, server tmu
 	var out []candidate
 	for _, p := range panes {
 		switch {
-		case p.Hold || p.IsDesk || p.Service != "" || p.Diff != "" || p.Remote != "" || p.Command == s.skipCmd:
+		case p.Hold || p.IsDesk || p.Stage || p.Service != "" || p.Diff != "" || p.Remote != "" || p.Command == s.skipCmd:
 		case p.Home == w.Session:
 			out = append(out, candidate{Pane: p, Name: p.Name, Desk: p.WindowID})
 		case p.Home != "":

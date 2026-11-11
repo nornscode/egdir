@@ -312,7 +312,7 @@ func (s *Service) ThreadClose(ctx context.Context, p proto.ThreadCloseParams) (p
 		}
 		var err error
 		if a.Desk != "" {
-			err = server.KillPane(ctx, a.PaneID) // the window is eg's
+			err = s.vacate(ctx, a.Desk, a.PaneID) // the window is eg's
 		} else {
 			err = server.KillWindow(ctx, a.WindowID)
 		}

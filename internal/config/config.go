@@ -59,7 +59,7 @@ type Tmux struct {
 	SocketName  string `toml:"socket_name"` // -L; empty for the default server
 	ReturnKey   string `toml:"return_key"`  // documentation of the prefix binding that runs `eg back`
 	Style       *bool  `toml:"style"`       // on a server of eg's own: hide the status line and bind the return key (default true)
-	DeskWidth   int    `toml:"desk_width"`  // columns eg keeps when the first pane is pulled beside it (default 48)
+	DeskWidth   int    `toml:"desk_width"`  // columns eg keeps beside the stage on its desk (default 48)
 }
 
 // Styled says whether eg sets up its own tmux server's look and keys.

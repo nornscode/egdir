@@ -82,6 +82,13 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "stage" {
+		// The placeholder beside eg on the desk: before the config, so nothing it might say reaches the screen.
+		if err := runStage(os.Args[2:]); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "eg:", err)
 		os.Exit(1)

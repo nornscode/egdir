@@ -41,8 +41,11 @@ type Service struct {
 	unreachable map[string]bool // workspace id -> its tmux server could not be read
 	now         func() time.Time
 	skipCmd     string // pane command that is this program (the TUI's own window)
-	sockOnce    sync.Once
-	sockPath    string
+	// stageCmd is the stage's command line; with then, it follows another
+	// command and keeps the pane only as the last one beside eg.
+	stageCmd func(then bool) string
+	sockOnce sync.Once
+	sockPath string
 
 	clients    int           // connections open right now
 	lastClient time.Time     // when the last one left
@@ -124,6 +127,7 @@ func New(cfg config.Config, st *store.Store, logger *log.Logger) *Service {
 		panePIDs: map[string]int{}, git: map[string]*proto.GitStats{}, hooked: map[string]bool{}, deskState: map[string]string{}, wasReady: map[string]bool{},
 		now: time.Now, skipCmd: filepath.Base(exe), stopCh: make(chan struct{}),
 	}
+	s.stageCmd = func(then bool) string { return tmux.StageCommand(exe, then) }
 	s.forward = NewForwarderFromEnv(logger.Printf)
 	return s
 }

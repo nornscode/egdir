@@ -2,7 +2,10 @@ package supervisor
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -397,5 +400,284 @@ func TestHomePlacesStepOverPanesOnTheDesk(t *testing.T) {
 	want := map[string]int{"%0": 0, "%3": 2, "%2": 3}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("places %v, want %v", got, want)
+	}
+}
+
+// The stage on a private tmux server, in sessions of the test's own: eg's
+// window is "desk:eg" (a sleep stands in for eg, and for the placeholder),
+// an agent "norns" sits beside it in "desk", and "other" holds "fulla".
+func stageFixture(t *testing.T) (tmux.Server, *Service, proto.ClientInfo) {
+	t.Helper()
+	srv := testServer(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	if _, err := srv.NewSession(ctx, "desk", "eg", dir, "sleep 300"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.NewWindow(ctx, "desk", "norns", dir, "sleep 300", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.NewSession(ctx, "other", "fulla", dir, "sleep 300"); err != nil {
+		t.Fatal(err)
+	}
+	egWin, _ := srv.Display(ctx, "desk:eg", "#{window_id}")
+	egPane, _ := srv.Display(ctx, "desk:eg", "#{pane_id}")
+	_ = srv.SetPaneOption(ctx, egPane, optDesk, "1")
+	svc, st := testService(t, srv, dir)
+	t.Cleanup(func() { st.Close() })
+	client := proto.ClientInfo{TTY: "/dev/pts/none", Overview: egWin, Pane: egPane}
+	res, perr := svc.DeskStage(ctx, proto.DeskStageParams{Client: client})
+	if perr != nil || !res.Pulled || res.Target == "" {
+		t.Fatalf("stage: %v %+v", perr, res)
+	}
+	svc.Reconcile(ctx)
+	return srv, svc, client
+}
+
+// deskLayout is eg's width and the panes of the desk window, left to right
+// and top to bottom, each as "id left,top widthxheight", the stage as "stage".
+func deskLayout(t *testing.T, srv tmux.Server, client proto.ClientInfo) (int, []string) {
+	t.Helper()
+	ctx := context.Background()
+	w, err := srv.Display(ctx, client.Pane, "#{pane_width}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	width, _ := strconv.Atoi(w)
+	out, err := (tmux.ExecRunner{}).Run(ctx, srv.Argv("list-panes", "-t", client.Overview, "-F", "#{?#{@eg_stage},stage,#{pane_id}} #{pane_left},#{pane_top} #{pane_width}x#{pane_height}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return width, strings.Fields(strings.ReplaceAll(strings.TrimSpace(out), " ", "_"))
+}
+
+func TestStageIsBesideEgAfterOpen(t *testing.T) {
+	srv, svc, client := stageFixture(t)
+	ctx := context.Background()
+	width, panes := deskLayout(t, srv, client)
+	if width != svc.cfg.Tmux.DeskWidth || len(panes) != 2 || !strings.HasPrefix(panes[1], "stage_") {
+		t.Fatalf("after open: eg %d, panes %v", width, panes)
+	}
+	if active, _ := srv.Display(ctx, client.Overview, "#{pane_id}"); active != client.Pane {
+		t.Fatalf("the keys are in %s, not eg", active)
+	}
+	if b, _ := srv.Display(ctx, client.Overview, "#{pane-border-status}"); b != "top" {
+		t.Fatalf("no border row: %q", b)
+	}
+	// Asking again finds it; a window eg shares is left as it is.
+	res, perr := svc.DeskStage(ctx, proto.DeskStageParams{Client: client})
+	if perr != nil || res.Pulled || res.Target == "" {
+		t.Fatalf("second ask: %v %+v", perr, res)
+	}
+	if _, panes = deskLayout(t, srv, client); len(panes) != 2 {
+		t.Fatalf("a second stage: %v", panes)
+	}
+	shared, _ := srv.NewWindow(ctx, "desk", "mine", "", "sleep 300", nil)
+	sharedEg, _ := srv.Display(ctx, shared, "#{pane_id}")
+	if _, err := srv.SplitPane(ctx, sharedEg, "", "sleep 300", true, 0); err != nil {
+		t.Fatal(err)
+	}
+	_ = srv.SetPaneOption(ctx, sharedEg, optDesk, "1")
+	res, perr = svc.DeskStage(ctx, proto.DeskStageParams{Client: proto.ClientInfo{Overview: shared, Pane: sharedEg}})
+	if perr != nil || res.Target != "" {
+		t.Fatalf("shared window: %v %+v", perr, res)
+	}
+	if ps, _ := srv.WindowPanes(ctx, shared); len(ps) != 2 {
+		t.Fatalf("shared window changed: %+v", ps)
+	}
+
+	// From a plain terminal the window opens with the stage already there,
+	// eg on the left at its width and the keys in it.
+	exe := filepath.Join(t.TempDir(), "eg") // eg and eg stage, both a sleep
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\nexec sleep 300\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	egPane, err := srv.OpenDeskWindow(ctx, "other", "eg", exe, 40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	win, _ := srv.Display(ctx, egPane, "#{window_id}")
+	ps, _ := srv.WindowPanes(ctx, win)
+	if len(ps) != 2 || ps[0].PaneID != egPane || !ps[0].IsDesk || !ps[1].Stage || !ps[0].Staged {
+		t.Fatalf("opened window: %+v", ps)
+	}
+	if w, _ := srv.Display(ctx, egPane, "#{pane_width}"); w != "40" {
+		t.Fatalf("eg opened %s wide", w)
+	}
+	if active, _ := srv.Display(ctx, win, "#{pane_id}"); active != egPane {
+		t.Fatalf("the keys are in %s", active)
+	}
+}
+
+// eg's width is the same before a pull, after it, with a pin splitting the
+// stage beside a follow, and after the last release, which brings the
+// placeholder back in the pane's place. The list never shows it.
+func TestStageKeepsEgsWidthAcrossPullAndRelease(t *testing.T) {
+	srv, svc, client := stageFixture(t)
+	ctx := context.Background()
+	norns, fulla := agentNamed(t, svc, "desk/norns"), agentNamed(t, svc, "other/fulla")
+	width, before := deskLayout(t, srv, client)
+	stageAt := strings.TrimPrefix(before[1], "stage_")
+	noStageListed := func(when string) {
+		t.Helper()
+		svc.Reconcile(ctx)
+		stage := srv.StagePane(ctx, client.Overview)
+		for _, a := range svc.State().Agents {
+			if a.Lifecycle == model.LifecycleGone {
+				continue
+			}
+			if a.PaneID == client.Pane || (stage != "" && a.PaneID == stage) || (a.PaneID != norns.PaneID && a.PaneID != fulla.PaneID) {
+				t.Fatalf("%s: %s listed on pane %s (stage %s)", when, a.Name, a.PaneID, stage)
+			}
+		}
+	}
+	noStageListed("after open")
+	same := func(when string) []string {
+		t.Helper()
+		w, panes := deskLayout(t, srv, client)
+		if w != width {
+			t.Fatalf("%s: eg is %d wide, was %d (%v)", when, w, width, panes)
+		}
+		return panes
+	}
+
+	// A follow takes the stage's place and size.
+	if _, perr := svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: norns.ID}, Client: client, Follow: true}); perr != nil {
+		t.Fatal(perr)
+	}
+	panes := same("after the pull")
+	if len(panes) != 2 || panes[1] != norns.PaneID+"_"+stageAt {
+		t.Fatalf("norns is not where the stage was: %v, stage at %s", panes, stageAt)
+	}
+	noStageListed("after the pull")
+	if a := agentNamed(t, svc, "desk/norns"); a.Desk != client.Overview {
+		t.Fatalf("norns not on the desk: %+v", a)
+	}
+
+	// A pin splits the stage as it splits the desk.
+	if _, perr := svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: fulla.ID}, Client: client}); perr != nil {
+		t.Fatal(perr)
+	}
+	if panes = same("with a pin"); len(panes) != 3 {
+		t.Fatalf("with a pin: %v", panes)
+	}
+	if !strings.HasPrefix(panes[1], norns.PaneID+"_") || !strings.HasPrefix(panes[2], fulla.PaneID+"_") {
+		t.Fatalf("not one column, norns over fulla: %v", panes)
+	}
+	noStageListed("with a pin")
+
+	// The follow goes; the pin stays and fills the column.
+	if _, perr := svc.DeskRelease(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: norns.ID}, Client: client, Follow: true}); perr != nil {
+		t.Fatal(perr)
+	}
+	if panes = same("after the follow left"); len(panes) != 2 || panes[1] != fulla.PaneID+"_"+stageAt {
+		t.Fatalf("after the follow left: %v", panes)
+	}
+
+	// The last release brings the placeholder back, where the pane was.
+	if _, perr := svc.DeskRelease(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: fulla.ID}, Client: client}); perr != nil {
+		t.Fatal(perr)
+	}
+	if panes = same("after the last release"); len(panes) != 2 || panes[1] != before[1] {
+		t.Fatalf("the placeholder is not back: %v, was %v", panes, before)
+	}
+	if name, _ := srv.Display(ctx, fulla.PaneID, "#{session_name}:#{window_name}"); name != "other:fulla" {
+		t.Fatalf("fulla released to %s", name)
+	}
+	if ids, _ := srv.WindowIDs(ctx, "other"); len(ids) != 1 {
+		t.Fatalf("other keeps a hold or a stage: %v", ids)
+	}
+	if name, _ := srv.Display(ctx, norns.PaneID, "#{session_name}:#{window_name}"); name != "desk:norns" {
+		t.Fatalf("norns released to %s", name)
+	}
+	noStageListed("after the last release")
+	if st, _ := srv.Display(ctx, fulla.PaneID, "#{@eg_stage}"); st != "" {
+		t.Fatalf("fulla took the stage's mark: %q", st)
+	}
+}
+
+// Every other way the last pane leaves puts the placeholder back too: a
+// kill, a box's attach released, desk.clear. Quitting takes it with eg, a
+// stage that went by accident comes back on the next poll, and one whose eg
+// is gone goes.
+func TestStageComesBackAndGoesWithEg(t *testing.T) {
+	srv, svc, client := stageFixture(t)
+	ctx := context.Background()
+	norns := agentNamed(t, svc, "desk/norns")
+	width, before := deskLayout(t, srv, client)
+	back := func(when string) {
+		t.Helper()
+		w, panes := deskLayout(t, srv, client)
+		if w != width || len(panes) != 2 || panes[1] != before[1] {
+			t.Fatalf("%s: eg %d (was %d), panes %v (were %v)", when, w, width, panes, before)
+		}
+	}
+	pull := func(id string) {
+		t.Helper()
+		if _, perr := svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: id}, Client: client}); perr != nil {
+			t.Fatal(perr)
+		}
+	}
+
+	fulla := agentNamed(t, svc, "other/fulla")
+	pull(fulla.ID)
+	if _, perr := svc.Kill(ctx, fulla.ID); perr != nil {
+		t.Fatal(perr)
+	}
+	back("after a kill")
+	svc.Reconcile(ctx)
+	if a := agentNamed(t, svc, "other/fulla"); a.Lifecycle != model.LifecycleGone {
+		t.Fatalf("killed on the desk: %+v", a)
+	}
+
+	remote := proto.DeskRemote{Host: "box", Agent: "ag_box1", Name: "fix-login", Session: "eg-vbox1", Argv: []string{"sleep", "300"}}
+	if _, perr := svc.DeskPull(ctx, proto.DeskParams{Client: client, Remote: &remote}); perr != nil {
+		t.Fatal(perr)
+	}
+	if _, panes := deskLayout(t, srv, client); len(panes) != 2 || strings.HasPrefix(panes[1], "stage_") {
+		t.Fatalf("the box's attach is not in the stage's place: %v", panes)
+	}
+	if _, perr := svc.DeskRelease(ctx, proto.DeskParams{Client: client, Remote: &proto.DeskRemote{Host: "box", Agent: "ag_box1"}}); perr != nil {
+		t.Fatal(perr)
+	}
+	back("after the box's release")
+	if list, _ := svc.DeskList(ctx, client); len(list.Remote) != 0 {
+		t.Fatalf("the stage kept the box's mark: %+v", list)
+	}
+
+	pull(norns.ID)
+	if perr := svc.DeskClear(ctx, proto.DeskClearParams{Client: client}); perr != nil {
+		t.Fatal(perr)
+	}
+	back("after desk.clear")
+
+	// The stage killed by hand comes back with the next poll.
+	_ = srv.KillPane(ctx, srv.StagePane(ctx, client.Overview))
+	svc.Reconcile(ctx)
+	if w, panes := deskLayout(t, srv, client); w != width || len(panes) != 2 || !strings.HasPrefix(panes[1], "stage_") {
+		t.Fatalf("the stage did not come back: %d %v", w, panes)
+	}
+
+	// Quitting takes it, and the poll leaves eg's window alone after.
+	pull(norns.ID)
+	if perr := svc.DeskClear(ctx, proto.DeskClearParams{Client: client, Quit: true}); perr != nil {
+		t.Fatal(perr)
+	}
+	svc.Reconcile(ctx)
+	if ps, _ := srv.WindowPanes(ctx, client.Overview); len(ps) != 1 || ps[0].PaneID != client.Pane {
+		t.Fatalf("after quitting: %+v", ps)
+	}
+	if name, _ := srv.Display(ctx, norns.PaneID, "#{session_name}:#{window_name}"); name != "desk:norns" {
+		t.Fatalf("norns released to %s", name)
+	}
+
+	// eg dies beside its stage: the poll takes the stage, and the window with it.
+	if _, perr := svc.DeskStage(ctx, proto.DeskStageParams{Client: client}); perr != nil {
+		t.Fatal(perr)
+	}
+	_ = srv.KillPane(ctx, client.Pane)
+	svc.Reconcile(ctx)
+	if ids, _ := srv.WindowIDs(ctx, "desk"); len(ids) != 1 {
+		t.Fatalf("eg's window outlived eg: %v", ids)
 	}
 }
