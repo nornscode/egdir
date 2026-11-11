@@ -369,7 +369,8 @@ screen are the second; owned services and cloned databases the third.
 5. The palette covers session `main` as well as workspaces, on the box.
 6. Component secrets, so Fulla runs beside Norns in one workspace.
 7. Stable HTTPS ingress, OAuth callbacks, and webhooks (see workspaces.md).
-8. Moving a thread between hosts, and an agent that decides when. A
+8. The atlas ([atlas.md](atlas.md), [ADR 0003](adr/0003-the-model-is-the-core.md)): the model of work surfaces is the core, declared in a git repository and observed per host; everything else is a window into it. Planned 2026-11-11.
+9. Moving a thread between hosts, and an agent that decides when. A
    thread is its branch, its conversation, its memory, and its owned
    services; `eg thread move THREAD HOST` carries the first three to
    another host at a turn boundary and starts the services again there.
