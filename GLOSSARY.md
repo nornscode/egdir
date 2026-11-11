@@ -39,8 +39,9 @@ repository.
 
 ## Agent
 
-A coding agent process (Claude Code, Codex) running in a window. It
-reports its own state through hooks: working, waiting, idle, done,
+A coding agent process (Claude Code, Codex) running in a window inside
+a thread, named for what it is: `claude`, `codex`, a second `claude 2`.
+It reports its own state through hooks: working, waiting, idle, done,
 failed.
 
 ## Window

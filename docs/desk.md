@@ -1,7 +1,7 @@
 # The desk: the plan
 
 Status: in progress again, 2026-11-10: A, B, C, G, H, D, E, F are on main;
-I, J, and the heartbeat are merged; K is open as thread `desk-K` on the box. Each slice says below what was built where it differs from the plan.
+I, J, and the heartbeat are merged; K and L are open as threads `desk-K` and `agent-names` on the box. Each slice says below what was built where it differs from the plan.
 The
 reasoning is in [direction.md](direction.md) and in
 [landscape.md](landscape.md): "Do not build or compete with a
@@ -319,6 +319,19 @@ a jiggle in a terminal is worse than a line that is always there:
   first draw when its pane is alone, and leaves a window it shares with
   panes it did not make as it is.
 
+### An agent is named for what it is
+
+Decided 2026-11-11. A thread's agent was named after the thread, so the
+thread's name appeared twice and nothing said what kind of agent it was.
+A window in a thread is named `<thread>/<profile>`: `desk-K/claude`,
+a second `desk-K/claude-2`, a Codex beside it `desk-K/codex`, the
+thread's shell `desk-K/shell`. The part before the slash is the thread
+and keeps names unique in the session; the part after is what the row
+shows under the thread: `● claude`, `● claude 2`, `$ shell`. Refs take
+the same shape, `WORKSPACE/THREAD/claude`, and `eg ls`, `egdir status`,
+and tmux's window list read as eg does. The box's `main` keeps naming a
+window after its repository, as it always has.
+
 ## Slices
 
 ### A. The desk
@@ -487,6 +500,19 @@ on the private tmux server: the stage exists after open; eg's width is
 the same before a pull, after it, and after the release; the
 placeholder is back after the last release; a pinned pane and a follow
 split the stage; the list never shows the placeholder.
+
+### L. Agent names
+
+The section above. Files: `internal/supervisor/threads.go` (thread new
+and launch name the window `<thread>/<profile>`, the shell
+`<thread>/shell`), `ops.go` and `service.go` (refs and resolve),
+`internal/hook` and `box/egdir-notify` only if a window name with a
+slash needs care in the hook file's name (it does: the file is named
+for the window), `box/egdir` (`status`, `threads`), `internal/tui`
+(the row shows the part after the slash; the display rule from
+`5e0de55` goes), `docs/eg.md`, `AGENTS.md`, `GLOSSARY.md` (Agent).
+Existing threads keep their old names until reopened. Tests on the
+private tmux server: names, refs, hook files, and the rows.
 
 ## Merge order
 
