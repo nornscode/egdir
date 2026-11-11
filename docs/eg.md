@@ -417,13 +417,17 @@ Each pulled pane shows its name and state along its top border
 brings them back to eg's pane, unzooming first if `f` zoomed.
 
 The desk follows the selection. When the cursor rests on an agent or a
-shell for 200 ms, its pane replaces the unpinned pane beside eg and the
-keys stay in eg; a thread's row follows to its agent, and a workspace,
-host, or folded row leaves the desk as it is. Only a key or a click
-starts this, so holding `j` moves nothing, and neither does a list that
-rearranges under a resting cursor. A pane that follows acknowledges
-nothing, so passing a waiting agent leaves it for `n`. The new pane
-comes first and the old one leaves after, so eg keeps its width, and a
+shell for 200 ms, its pane takes the place and size of the unpinned pane
+beside eg and the keys stay in eg: the one that was following becomes
+the stage for a moment, in place, and the new one swaps into it, so only
+the pane's content changes and the stage's column and any pins keep
+their shape. A thread's row follows to its agent. A rest on a row with
+nothing to show, a workspace, a host, or a folded line, sends the
+following pane back and brings the placeholder, so moving away from a
+thread empties the stage; a pinned pane stays and fills the column. Only
+a key or a click starts this, so holding `j` moves nothing, and neither
+does a list that rearranges under a resting cursor. A pane that follows
+acknowledges nothing, so passing a waiting agent leaves it for `n`. A
 released window goes back to its place in its session, so the rows stay
 where they are. `enter`
 then only moves the keys to the pane already there. `p` pins: a pinned

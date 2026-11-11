@@ -562,6 +562,20 @@ to show releases the following pane), `docs/eg.md`. Tests on the private
 tmux server: the column's shape across three follows; the placeholder
 back after a rest on a workspace row; a pin surviving both.
 
+As built: `desk.pull` takes `replace`, the following pane the TUI picked
+(the first unpinned one, a local agent's or a box's). The supervisor
+turns it into the stage where it is, a local agent going home by the
+release that brings the placeholder back and a box's attach respawned
+as `eg stage`, and the pull then swaps into that stage or runs in it as
+it does with an empty desk. So one path serves every pull, and the
+column never holds three panes or one. A box's viewer is the TUI's to
+drop once the pull is up, since only it holds the session. Any other
+unpinned pane, one the CLI put there, still leaves after. A rest on a
+row with nothing to show is the rest timer with no target: it releases
+every unpinned pane as following, and the last one brings the
+placeholder. A box pull called off after it took a pane's place leaves
+that pane's viewer for the next `desk.list` to drop.
+
 ## Merge order
 
 A first; everything else becomes a pane on it. Then B, since review is
