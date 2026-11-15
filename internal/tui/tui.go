@@ -101,6 +101,9 @@ type row struct {
 	state     string         // a workspace header's rolled-up state
 	act       model.Activity // the activity that state names, for its colour
 	dim       bool           // a stopped workspace, or a thread of one
+	group     string         // by state: a group's heading, "needs you", "working", or "settled"
+	count     int            // by state: how many the group holds
+	detail    string         // by state: a card's second line, beneath its thread; never selected
 }
 
 // item is a selectable non-window entry: a service the recipe runs, a
@@ -123,7 +126,7 @@ type item struct {
 }
 
 func (r row) selectable() bool {
-	return r.agent != nil || r.thread != nil || r.item != nil || r.envHeader || r.wsID != ""
+	return r.agent != nil || r.thread != nil || r.item != nil || r.envHeader || r.wsID != "" || r.group != ""
 }
 
 // caller sends one method to a supervisor. nil means unreachable.
@@ -140,6 +143,7 @@ type Model struct {
 	selKey        string // rowKey of the selected thread or agent, kept across rebuilds
 	lastFocused   string
 	attentionOnly bool
+	byState       bool            // the list by state (sidebar.go), not by host and workspace
 	opened        map[string]bool // fold rows (shells, listeners) Enter has opened, by key
 	places        map[string]int  // "host/agent id" -> its place among windows, given the first time eg sees it
 	kinds         map[string]bool // "host/agent id" -> a shell, decided the first time it could be
@@ -313,6 +317,7 @@ func newModel(cfg config.Config) *Model {
 	input.SetStyles(textinput.DefaultDarkStyles())
 	input.SetVirtualCursor(false)
 	m := &Model{cfg: cfg, keys: bindings(cfg.Keys), line: line, input: input, focus: focusPrompt, dial: dialEnv, forward: forwardSSH, settleDelay: settleDelay}
+	m.byState = cfg.Tmux.Sidebar == "state"
 	m.line.Focus()
 	return m
 }
@@ -1104,6 +1109,8 @@ func (m *Model) enter() tea.Cmd {
 	}
 	r := m.rows[m.cursor]
 	switch {
+	case r.group != "":
+		return m.toggleEnv()
 	case r.envHeader:
 		return nil // Tab and z fold; Enter on a host does nothing
 	case r.wsID != "":
@@ -1652,6 +1659,10 @@ func (m *Model) toggleEnv() tea.Cmd {
 		m.folded = map[string]bool{}
 	}
 	switch {
+	case r.group != "":
+		m.toggleGroup(r.group)
+	case r.thread != nil && m.byState:
+		m.toggleCard(r)
 	case r.envHeader:
 		r.env.collapsed = !r.env.collapsed
 	case r.wsID != "":
@@ -2291,7 +2302,7 @@ func (m *Model) click(mo tea.Mouse) (tea.Model, tea.Cmd) {
 	row := mo.Y - m.bodyTop() + m.scroll()
 	if row >= 0 && row < len(m.rows) && m.rows[row].selectable() {
 		r := m.rows[row]
-		if row == m.cursor && (r.envHeader || r.wsID != "" || r.thread != nil) {
+		if row == m.cursor && (r.envHeader || r.wsID != "" || r.thread != nil || r.group != "") {
 			return m, m.toggleEnv()
 		}
 		m.cursor = row
@@ -2302,7 +2313,7 @@ func (m *Model) click(mo tea.Mouse) (tea.Model, tea.Cmd) {
 
 // scroll is the first visible row of the list.
 func (m *Model) scroll() int {
-	h := m.bodyHeight()
+	h := m.bodyHeight() - len(m.cardLines(m.listWidth()-1))
 	if h > 0 && m.cursor >= h {
 		return m.cursor - h + 1
 	}
@@ -2399,10 +2410,16 @@ func (m *Model) applyEvent(e *env, ev proto.Event) {
 func (m *Model) rebuild() {
 	q := strings.ToLower(strings.TrimSpace(m.filter))
 	var rows []row
+	if m.byState {
+		rows = m.stateRows(q)
+	}
 	// A host is a heading only when there are two or more to tell apart;
 	// then every configured host has one, so a workspace can be made on it.
 	headings := len(m.envs) >= 2
 	for _, e := range m.envs {
+		if m.byState {
+			break
+		}
 		body := m.envRows(e, q)
 		if len(body) == 0 && !headings {
 			continue // nothing there: no heading for it
@@ -2493,6 +2510,8 @@ func rowKey(r row) string {
 		return "agent:" + r.agent.ID
 	case r.thread != nil:
 		return "thread:" + name + "/" + r.thread.ID
+	case r.group != "":
+		return "group:" + r.group
 	case r.envHeader:
 		return "env:" + name
 	case r.wsID != "":

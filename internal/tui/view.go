@@ -198,10 +198,21 @@ func (m *Model) viewList(w, h int) string {
 	if len(m.rows) == 0 && (m.filter != "" || m.attentionOnly) {
 		lines = append(lines, dim.Render("  nothing matches"))
 	}
+	card := m.cardLines(cw)
+	if len(card) > h/2 {
+		card = nil // too short a pane for both
+	}
+	h -= len(card)
 	start := m.scroll()
 	for i := start; i < len(m.rows) && len(lines) < h; i++ {
 		r := m.rows[i]
 		switch {
+		case r.group != "":
+			lines = append(lines, m.renderGroup(r, cw, i == m.cursor))
+		case r.detail != "":
+			lines = append(lines, renderDetail(r, cw))
+		case r.thread != nil && m.byState:
+			lines = append(lines, m.renderCard(r, cw, i == m.cursor))
 		case r.thread != nil:
 			lines = append(lines, m.renderThread(r, cw, i == m.cursor))
 		case r.agent != nil:
@@ -221,6 +232,7 @@ func (m *Model) viewList(w, h int) string {
 	for len(lines) < h {
 		lines = append(lines, "")
 	}
+	lines = append(lines, card...)
 	for i, l := range lines {
 		// One column of gutter on the left, so rows do not touch the edge.
 		l = " " + ansi.Truncate(l, cw, "")
@@ -277,32 +289,13 @@ func (m *Model) renderThread(r row, w int, selected bool) string {
 	if th.Attention != model.AttentionNone && r.header == "folded" {
 		mark = "!" // unfolded, the agent row beneath carries it
 	}
-	// The glyph carries working and idle; a word only for waiting, review, and failed.
-	what := ""
-	if th.Activity == model.ActivityWaiting || th.Activity == model.ActivityFailed {
-		what = string(th.Activity)
-	}
+	what := threadWhat(th)
 	if th.Planned {
-		st, glyph, what = dim, "◌", th.Prompt
+		st, glyph = dim, "◌"
 	}
 	if th.Review {
-		mark, what = "»", "review"
-		if th.Held {
-			what = "held"
-			if th.Note != "" {
-				what += ": " + th.Note
-			}
-		}
+		mark = "»"
 	}
-	switch {
-	case th.Ask != nil && th.Ask.Kind == "permission":
-		what = strings.TrimSpace(th.Ask.Tool + " " + th.Ask.Input)
-	case th.Ask != nil && th.Ask.Message != "":
-		what = th.Ask.Message
-	case th.Waiting != "":
-		what = th.Waiting
-	}
-	what = strings.Join(strings.Fields(what), " ")
 	age := ""
 	if !th.CreatedAt.IsZero() {
 		age = model.FormatAge(time.Since(th.CreatedAt))
@@ -344,6 +337,37 @@ func (m *Model) renderThread(r row, w int, selected bool) string {
 		mark = attnSt.Render(mark)
 	}
 	return dim.Render(lead) + mark + " " + st.Render(glyph) + " " + bold.Render(name) + " " + st.Render(whatCol) + " " + dim.Render(ageCol)
+}
+
+// threadWhat is what a thread's row says beside its name: the ask or the
+// waiting message, review or held, the plan's prompt, or a word for
+// waiting and failed. The glyph carries working and idle.
+func threadWhat(th *proto.ThreadView) string {
+	what := ""
+	if th.Activity == model.ActivityWaiting || th.Activity == model.ActivityFailed {
+		what = string(th.Activity)
+	}
+	if th.Planned {
+		what = th.Prompt
+	}
+	if th.Review {
+		what = "review"
+		if th.Held {
+			what = "held"
+			if th.Note != "" {
+				what += ": " + th.Note
+			}
+		}
+	}
+	switch {
+	case th.Ask != nil && th.Ask.Kind == "permission":
+		what = strings.TrimSpace(th.Ask.Tool + " " + th.Ask.Input)
+	case th.Ask != nil && th.Ask.Message != "":
+		what = th.Ask.Message
+	case th.Waiting != "":
+		what = th.Waiting
+	}
+	return strings.Join(strings.Fields(what), " ")
 }
 
 // isShellName says whether a window name is just a shell program's name, which
