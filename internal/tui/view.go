@@ -198,11 +198,6 @@ func (m *Model) viewList(w, h int) string {
 	if len(m.rows) == 0 && (m.filter != "" || m.attentionOnly) {
 		lines = append(lines, dim.Render("  nothing matches"))
 	}
-	card := m.cardLines(cw)
-	if len(card) > h/2 {
-		card = nil // too short a pane for both
-	}
-	h -= len(card)
 	start := m.scroll()
 	for i := start; i < len(m.rows) && len(lines) < h; i++ {
 		r := m.rows[i]
@@ -232,7 +227,6 @@ func (m *Model) viewList(w, h int) string {
 	for len(lines) < h {
 		lines = append(lines, "")
 	}
-	lines = append(lines, card...)
 	for i, l := range lines {
 		// One column of gutter on the left, so rows do not touch the edge.
 		l = " " + ansi.Truncate(l, cw, "")

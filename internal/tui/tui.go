@@ -1662,7 +1662,7 @@ func (m *Model) toggleEnv() tea.Cmd {
 	case r.group != "":
 		m.toggleGroup(r.group)
 	case r.thread != nil && m.byState:
-		m.toggleCard(r)
+		return nil // a card does not open; its windows are the right panel's
 	case r.envHeader:
 		r.env.collapsed = !r.env.collapsed
 	case r.wsID != "":
@@ -2313,7 +2313,7 @@ func (m *Model) click(mo tea.Mouse) (tea.Model, tea.Cmd) {
 
 // scroll is the first visible row of the list.
 func (m *Model) scroll() int {
-	h := m.bodyHeight() - len(m.cardLines(m.listWidth()-1))
+	h := m.bodyHeight()
 	if h > 0 && m.cursor >= h {
 		return m.cursor - h + 1
 	}

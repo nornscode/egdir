@@ -5,9 +5,8 @@ import (
 	"testing"
 )
 
-// By state, the waiting agent comes first, the working thread is a card
-// with its windows in the context card, and settled is folded behind
-// its count until it is opened.
+// By state the list is threads only: a card for the working thread, no
+// windows, and settled folded behind its count until it is opened.
 func TestSidebarByState(t *testing.T) {
 	m := mixedModel()
 	press(m, "L")
@@ -19,22 +18,13 @@ func TestSidebarByState(t *testing.T) {
 		}
 		keys = append(keys, k)
 	}
-	want := "group:needs you agent:a4 group:working thread:box/th1 detail:main group:settled"
+	want := "group:working thread:box/th1 detail:main group:settled"
 	if strings.Join(keys, " ") != want {
 		t.Fatalf("rows\n got %s\nwant %s", strings.Join(keys, " "), want)
 	}
-	for i, r := range m.rows {
-		if r.thread != nil {
-			m.cursor = i
-		}
-	}
-	out := strings.Join(view(m), "\n")
-	if !strings.Contains(out, "fix-login · box") || !strings.Contains(out, "fix-login-sh") {
-		t.Fatalf("no context card for the selected thread:\n%s", out)
-	}
 	m.cursor = len(m.rows) - 1
 	press(m, "enter")
-	if n := len(m.rows); m.rows[n-1].agent == nil && m.rows[n-1].wsID == "" {
+	if n := len(m.rows); m.rows[n-1].wsID != "ws1" {
 		t.Fatalf("settled did not open: %+v", m.rows[n-1])
 	}
 	press(m, "L")

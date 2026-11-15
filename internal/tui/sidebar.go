@@ -1,12 +1,13 @@
 package tui
 
-// The list by state: an alternative to host > workspace > thread. Threads
-// fall into three groups, what needs you, what is working, and what has
-// settled (folded behind its count), each a card of two lines: the
-// thread and its state, then its workspace and host. A card's windows are
-// not rows; the selected card's are in a context card at the foot of the
-// list, with its branch, host, and services. Enter or z on a card opens
-// its windows beneath it. L switches; [tmux] sidebar = "state" starts here.
+// The list by state: an alternative to host > workspace > thread. It holds
+// threads and nothing else, in three groups, what needs you, what is
+// working, and what has settled (folded behind its count), each a card of
+// two lines: the thread and its state, then its workspace and host. A
+// thread's shells, services, and repositories belong to a panel on the
+// right, not to this list. A workspace with no open thread is a settled
+// row, the one place to start its first thread. L switches; [tmux]
+// sidebar = "state" starts here.
 
 import (
 	"fmt"
@@ -50,19 +51,7 @@ func (m *Model) toggleGroup(g string) {
 	m.rebuild()
 }
 
-func cardKey(r row) string { return "card:" + r.env.Name + "/" + r.thread.ID }
-
-func (m *Model) toggleCard(r row) {
-	if m.opened == nil {
-		m.opened = map[string]bool{}
-	}
-	m.opened[cardKey(r)] = !m.opened[cardKey(r)]
-	m.rebuild()
-}
-
-// stateRows is every host's threads, and the windows outside any thread,
-// in the three groups. A workspace with nothing open in it is a settled
-// row of its own, so a thread can still be started there.
+// stateRows is every host's open threads in the three groups.
 func (m *Model) stateRows(q string) []row {
 	type unit struct {
 		at   time.Time
@@ -78,21 +67,25 @@ func (m *Model) stateRows(q string) []row {
 		}
 		for _, w := range e.state.Workspaces {
 			body, _, _ := m.workspaceRows(e, w, q)
-			if len(body) == 0 {
+			threads := 0
+			for _, r := range body {
+				if r.thread != nil {
+					threads++
+				}
+			}
+			if threads == 0 {
 				if q == "" && !m.attentionOnly {
-					put(groupSettled, time.Time{}, m.workspaceHeader(e, w, model.ActivityUnknown, false, false))
+					r := m.workspaceHeader(e, w, model.ActivityUnknown, false, false)
+					r.header = w.Name // nothing beneath it to fold
+					put(groupSettled, time.Time{}, r)
 				}
 				continue
 			}
 			// workspaceRows lays a thread out with its windows beneath it;
-			// a card takes the thread and, opened, those windows.
-			for i := 0; i < len(body); i++ {
-				r := body[i]
+			// a card takes the thread alone.
+			for _, r := range body {
 				if r.thread == nil {
-					if r.agent != nil && !r.indent {
-						put(agentGroup(r.agent), r.agent.CreatedAt, r)
-					}
-					continue // a workspace's own services, listeners, and tunnels are its business, not a thread's
+					continue
 				}
 				th := r.thread
 				r.header = "" // a card is never folded the old way
@@ -106,15 +99,7 @@ func (m *Model) stateRows(q string) []row {
 				if len(th.PRs) > 0 {
 					detail += " · ↗"
 				}
-				card := []row{r, {env: e, detail: detail}}
-				open := m.opened[cardKey(r)]
-				for i+1 < len(body) && body[i+1].indent {
-					i++
-					if open {
-						card = append(card, body[i])
-					}
-				}
-				put(threadGroup(th), th.CreatedAt, card...)
+				put(threadGroup(th), th.CreatedAt, r, row{env: e, detail: detail})
 			}
 		}
 	}
@@ -141,16 +126,6 @@ func threadGroup(th *proto.ThreadView) string {
 	case th.Attention != model.AttentionNone || th.Review:
 		return groupNeeds
 	case th.Activity == model.ActivityWorking:
-		return groupWorking
-	}
-	return groupSettled
-}
-
-func agentGroup(a *proto.AgentView) string {
-	switch {
-	case a.Attention != model.AttentionNone:
-		return groupNeeds
-	case a.Lifecycle == model.LifecycleLive && a.Activity == model.ActivityWorking:
 		return groupWorking
 	}
 	return groupSettled
@@ -223,41 +198,4 @@ func (m *Model) renderCard(r row, w int, selected bool) string {
 // renderDetail is a card's second line, under the thread's name.
 func renderDetail(r row, w int) string {
 	return dim.Render(ansi.Truncate("     "+r.detail, w, "…"))
-}
-
-// cardLines is the context card for the selected thread, drawn at the
-// foot of the list: its branch and host, its windows, and its services.
-// Nothing when the list is by place, nothing is selected, or the card is
-// opened in the list already.
-func (m *Model) cardLines(w int) []string {
-	if !m.byState || m.cursor < 0 || m.cursor >= len(m.rows) {
-		return nil
-	}
-	r := m.rows[m.cursor]
-	if r.thread == nil || m.opened[cardKey(r)] {
-		return nil
-	}
-	e, th := r.env, r.thread
-	where := th.Branch
-	if where == "" {
-		where = th.Name
-	}
-	lines := []string{dim.Render(strings.Repeat("─", max(0, w))), dim.Render(ansi.Truncate(" "+where+" · "+e.Name, w, "…"))}
-	for i := range e.state.Agents {
-		a := &e.state.Agents[i]
-		if a.ThreadID == th.ID && a.Lifecycle != model.LifecycleGone {
-			lines = append(lines, m.renderAgent(e, a, w, false, false))
-		}
-	}
-	for _, ws := range e.state.Workspaces {
-		if ws.ID != th.WorkspaceID {
-			continue
-		}
-		for _, s := range ws.Services {
-			if s.ThreadID == th.ID {
-				lines = append(lines, m.renderItem(&item{kind: "service", host: e.Name, managed: ws.Kind == "managed", ws: ws.ID, wsName: ws.Name, thread: th.Name, own: s}, w, false))
-			}
-		}
-	}
-	return lines
 }
