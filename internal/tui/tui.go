@@ -143,34 +143,43 @@ type Model struct {
 	selKey        string // rowKey of the selected thread or agent, kept across rebuilds
 	lastFocused   string
 	attentionOnly bool
-	byState       bool            // the list by state (sidebar.go), not by host and workspace
-	opened        map[string]bool // fold rows (shells, listeners) Enter has opened, by key
-	places        map[string]int  // "host/agent id" -> its place among windows, given the first time eg sees it
-	kinds         map[string]bool // "host/agent id" -> a shell, decided the first time it could be
-	folded        map[string]bool // "env/ws" or "env/th:id" -> folded
-	filter        string
-	flash         string
-	flashAt       time.Time
-	errText       string                   // the error above the prompt, until the next key
-	messages      []message                // the last errors and flashes, oldest first
-	paged         func(width int) []string // what the pane shows in modeHelp when no popup can
-	mode          mode
-	focus         focus
-	pendingKey    string
-	column        bool   // eg's pane is folded to a column on the desk
-	wide          int    // its width before it folded
-	stageAsked    bool   // the stage has been asked for (stage.go)
-	stage         string // the stage's pane beside eg, "" in a shared window or before the answer
-	prefsPath     string // where column and wide are remembered; "" remembers nothing
-	resizePane    func(pane string, width int) error
-	popup         func(client proto.ClientInfo, lines []string) error   // help over the whole window; nil draws it in eg's pane
-	windowWidth   func(client proto.ClientInfo) int                     // the client's width, the popup's bound; nil is eg's own
-	modal         func(client proto.ClientInfo, kind, dir string) error // the palette and long-line popup; nil draws in eg's pane
-	popupDir      string                                                // set while one opens or is open
-	pendingThread string                                                // a thread just asked for; its row is selected when it appears
-	pendingText   string                                                // the first prompt of a thread that still needs its project
-	pendingLater  bool                                                  // and that thread is to be planned, not started
-	launch        *launcher                                             // the act of making the launcher is asking for (launcher.go)
+	byState       bool // the list by state (sidebar.go), not by host and workspace
+	// The panel (panel.go): its pane and file, whether it is wanted, and
+	// the cursor while it is in there; each thread's distance from main.
+	panelPane, panelFile, panelLast string
+	panelOpening, panelOff, inPanel bool
+	panelSel                        int
+	stats                           map[string]statEntry
+	statPending                     map[string]bool
+	openPanel                       func(pane, command string, width int) (string, error)
+	killPane                        func(pane string) error
+	opened                          map[string]bool // fold rows (shells, listeners) Enter has opened, by key
+	places                          map[string]int  // "host/agent id" -> its place among windows, given the first time eg sees it
+	kinds                           map[string]bool // "host/agent id" -> a shell, decided the first time it could be
+	folded                          map[string]bool // "env/ws" or "env/th:id" -> folded
+	filter                          string
+	flash                           string
+	flashAt                         time.Time
+	errText                         string                   // the error above the prompt, until the next key
+	messages                        []message                // the last errors and flashes, oldest first
+	paged                           func(width int) []string // what the pane shows in modeHelp when no popup can
+	mode                            mode
+	focus                           focus
+	pendingKey                      string
+	column                          bool   // eg's pane is folded to a column on the desk
+	wide                            int    // its width before it folded
+	stageAsked                      bool   // the stage has been asked for (stage.go)
+	stage                           string // the stage's pane beside eg, "" in a shared window or before the answer
+	prefsPath                       string // where column and wide are remembered; "" remembers nothing
+	resizePane                      func(pane string, width int) error
+	popup                           func(client proto.ClientInfo, lines []string) error   // help over the whole window; nil draws it in eg's pane
+	windowWidth                     func(client proto.ClientInfo) int                     // the client's width, the popup's bound; nil is eg's own
+	modal                           func(client proto.ClientInfo, kind, dir string) error // the palette and long-line popup; nil draws in eg's pane
+	popupDir                        string                                                // set while one opens or is open
+	pendingThread                   string                                                // a thread just asked for; its row is selected when it appears
+	pendingText                     string                                                // the first prompt of a thread that still needs its project
+	pendingLater                    bool                                                  // and that thread is to be planned, not started
+	launch                          *launcher                                             // the act of making the launcher is asking for (launcher.go)
 
 	line       textinput.Model // the prompt: the one permanent element
 	input      textinput.Model // the footer line for the filter, the palette, and named prompts
@@ -271,6 +280,9 @@ func Run(cfg config.Config, envs []Host) error {
 	m.prefsPath = filepath.Join(filepath.Dir(cfg.Paths.Socket), "tui.json")
 	p := readPrefs(m.prefsPath)
 	m.column, m.wide = p.Column, p.Wide
+	m.panelOff = p.PanelOff
+	m.openPanel = openPanelTmux(cfg.Tmux.SocketName)
+	m.killPane = killPaneTmux(cfg.Tmux.SocketName)
 	m.resizePane = resizeTmux(cfg.Tmux.SocketName)
 	m.popup = popupTmux(cfg.Tmux.SocketName)
 	m.modal = modalTmux(cfg.Tmux.SocketName)
@@ -283,6 +295,7 @@ func Run(cfg config.Config, envs []Host) error {
 		m.envs = append(m.envs, ev)
 	}
 	_, err := tea.NewProgram(m).Run()
+	m.closePanel()
 	m.closeTunnels()
 	for _, r := range m.remoteDesk {
 		// desk.clear below closes the panes; the boxes drop their viewers.
@@ -453,6 +466,9 @@ func (m *Model) listWidth() int { return max(10, m.width-2) }
 
 // selected is the agent under the cursor, if the row is a window.
 func (m *Model) selected() *proto.AgentView {
+	if p := m.panelSelected(); p != nil {
+		return p.agent
+	}
 	if m.cursor >= 0 && m.cursor < len(m.rows) {
 		return m.rows[m.cursor].agent
 	}
@@ -468,6 +484,9 @@ func (m *Model) selectedThread() *proto.ThreadView {
 }
 
 func (m *Model) selectedItem() *item {
+	if p := m.panelSelected(); p != nil {
+		return p.item
+	}
 	if m.cursor >= 0 && m.cursor < len(m.rows) {
 		return m.rows[m.cursor].item
 	}
@@ -552,6 +571,10 @@ func (m *Model) snap(dir int) {
 }
 
 func (m *Model) move(delta int) {
+	if m.inPanel {
+		m.panelMove(delta)
+		return
+	}
 	if len(m.rows) == 0 {
 		return
 	}
@@ -566,6 +589,7 @@ func (m *Model) move(delta int) {
 }
 
 func (m *Model) moveTo(i int) {
+	m.inPanel = false
 	if len(m.rows) == 0 {
 		return
 	}
@@ -1711,12 +1735,30 @@ func (m *Model) quit() tea.Cmd { m.closeTunnels(); return tea.Quit }
 // Update.
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	mm, cmd := m.update(msg)
+	if m.inPanel && m.panelSelected() == nil {
+		m.inPanel = false // its thread left the cursor, or its window went
+	}
+	m.writePanel()
+	return mm, tea.Batch(cmd, m.maybeStat())
+}
+
+func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case statMsg:
+		m.gotStat(msg)
+		return m, nil
+	case panelOpened:
+		return m, m.panelOpened(msg)
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.line.SetWidth(max(10, m.width-4))
 		m.input.SetWidth(max(10, m.width-6))
-		return m, m.keepDeskWidth()
+		var panel tea.Cmd
+		if pane, resize := m.panelPane, m.resizePane; pane != "" && resize != nil {
+			panel = func() tea.Msg { _ = resize(pane, panelWidth); return nil }
+		}
+		return m, tea.Batch(m.keepDeskWidth(), panel, m.ensurePanel())
 	case stateMsg:
 		if msg.env < len(m.envs) {
 			m.envs[msg.env].state = msg.st
@@ -1725,7 +1767,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.rebuild()
 		return m, m.askStage()
 	case stagedMsg:
-		return m, m.staged(msg)
+		cmd := m.staged(msg)
+		return m, tea.Batch(cmd, m.ensurePanel())
 	case eventMsg:
 		if msg.env >= len(m.envs) {
 			return m, nil
@@ -2299,6 +2342,7 @@ func (m *Model) click(mo tea.Mouse) (tea.Model, tea.Cmd) {
 	if !m.inBody(mo.Y) {
 		return m, nil
 	}
+	m.inPanel = false
 	row := mo.Y - m.bodyTop() + m.scroll()
 	if row >= 0 && row < len(m.rows) && m.rows[row].selectable() {
 		r := m.rows[row]
@@ -2327,6 +2371,9 @@ func (m *Model) applyEvent(e *env, ev proto.Event) {
 	case "agent.changed":
 		if ev.Agent == nil {
 			return
+		}
+		if ev.Agent.ThreadID != "" && ev.Agent.Observation.Event == "Stop" {
+			delete(m.stats, e.Name+"/"+ev.Agent.ThreadID) // the panel reads its distance from main again
 		}
 		replaced := false
 		for i := range st.Agents {

@@ -20,6 +20,8 @@ import (
 type prefs struct {
 	Column bool `json:"column,omitempty"`
 	Wide   int  `json:"wide,omitempty"` // eg's width before it folded
+	// PanelOff hides the panel at the right of the desk (panel.go).
+	PanelOff bool `json:"panel_off,omitempty"`
 }
 
 func readPrefs(path string) prefs {

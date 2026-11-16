@@ -387,8 +387,34 @@ func (m *Model) actions() []Action {
 		{"view.sidebar", "Group the list by state (needs you, working, settled) or by host and workspace", always, func(m *Model) tea.Cmd {
 			m.byState = !m.byState
 			m.rebuild()
-			return nil
+			return m.layoutChanged()
 		}},
+		{"view.panel", "Hide or show the panel at the right of the desk; remembered", func(m *Model) (bool, string) {
+			if !m.byState {
+				return false, "the panel comes with the list by state (L)"
+			}
+			if m.deskEnv() == nil {
+				return false, "the desk is eg's own tmux window; run eg inside tmux"
+			}
+			return true, ""
+		}, (*Model).togglePanel},
+		{"panel.enter", "Move into the panel: the selected thread's windows and services", func(m *Model) (bool, string) {
+			switch {
+			case m.inPanel:
+				return false, "already in the panel"
+			case !m.panelShown():
+				return false, "no panel"
+			case m.panelCount() == 0:
+				return false, "nothing in the panel to select"
+			}
+			return true, ""
+		}, (*Model).enterPanel},
+		{"panel.leave", "Back from the panel to the list", func(m *Model) (bool, string) {
+			if !m.inPanel {
+				return false, "not in the panel"
+			}
+			return true, ""
+		}, (*Model).leavePanel},
 		{"view.refresh", "Refresh from tmux now", always, func(m *Model) tea.Cmd { return m.reload(true) }},
 		{"view.messages", "Messages: the last twenty errors and flashes, with their times", always, (*Model).showMessages},
 		{"view.column", "Fold eg's pane on the desk to a column as wide as its names, or back to the width it had; remembered", func(m *Model) (bool, string) {

@@ -114,6 +114,9 @@ type Pane struct {
 	// window option). See stage.go.
 	Stage  bool
 	Staged bool
+	// Panel marks the pane at the right of a desk that shows the selected
+	// thread (@eg_panel): eg's, never an agent's, and never a desk pane.
+	Panel bool
 }
 
 // sep separates fields in list formats. Tabs and control characters come out
@@ -123,7 +126,7 @@ const sep = "|||"
 const paneFormat = "#{session_name}" + sep + "#{window_id}" + sep + "#{window_name}" + sep + "#{pane_id}" + sep +
 	"#{pane_index}" + sep + "#{pane_current_command}" + sep + "#{pane_current_path}" + sep + "#{pane_pid}" + sep + "#{window_activity}" + sep + "#{window_index}" + sep + "#{pane_dead}" + sep + "#{pid}" + sep + "#{pane_tty}" +
 	sep + "#{@eg_home}" + sep + "#{@eg_name}" + sep + "#{@eg_hold}" + sep + "#{@eg_desk}" + sep + "#{@eg_service}" + sep + "#{@eg_diff}" + sep + "#{@eg_remote}" +
-	sep + "#{@eg_stage}" + sep + "#{@eg_staged}"
+	sep + "#{@eg_stage}" + sep + "#{@eg_staged}" + sep + "#{@eg_panel}"
 
 // Panes lists every pane of one session. A missing session is not an error:
 // it returns no panes and ok=false.
@@ -146,7 +149,7 @@ func ParsePanes(out string) []Pane {
 	var panes []Pane
 	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		f := strings.Split(line, sep)
-		if len(f) != 13 && len(f) != 17 && len(f) != 18 && len(f) != 19 && len(f) != 20 && len(f) != 22 { // 13: output recorded before the desk marks, 17 before the service mark, 18 before diff panes, 19 before remote panes, 20 before the stage
+		if len(f) != 13 && len(f) != 17 && len(f) != 18 && len(f) != 19 && len(f) != 20 && len(f) != 22 && len(f) != 23 { // 13: output recorded before the desk marks, 17 before the service mark, 18 before diff panes, 19 before remote panes, 20 before the stage, 22 before the panel
 			continue
 		}
 		idx, _ := strconv.Atoi(f[4])
@@ -166,8 +169,11 @@ func ParsePanes(out string) []Pane {
 		if len(f) >= 20 {
 			p.Remote = f[19]
 		}
-		if len(f) == 22 {
+		if len(f) >= 22 {
 			p.Stage, p.Staged = f[20] != "", f[21] != ""
+		}
+		if len(f) >= 23 {
+			p.Panel = f[22] != ""
 		}
 		if act > 0 {
 			p.Activity = time.Unix(act, 0)
@@ -225,13 +231,33 @@ func (s Server) DeskPanes(ctx context.Context) ([]Pane, error) {
 	return ParsePanes(out), nil
 }
 
-// WindowPanes lists the panes of one window.
+// WindowPanes lists the panes of one window, the panel aside: the desk
+// is eg, the stage or what is pulled, and nothing else.
 func (s Server) WindowPanes(ctx context.Context, window string) ([]Pane, error) {
 	out, err := s.run(ctx, "list-panes", "-t", window, "-F", paneFormat)
 	if err != nil {
 		return nil, err
 	}
-	return ParsePanes(out), nil
+	var panes []Pane
+	for _, p := range ParsePanes(out) {
+		if !p.Panel {
+			panes = append(panes, p)
+		}
+	}
+	return panes, nil
+}
+
+// OpenPanel opens the panel at the right edge of window, the full height,
+// width cells wide, running shellCommand, and marks it; the keys stay where
+// they were. It returns the pane's id.
+func (s Server) OpenPanel(ctx context.Context, window, shellCommand string, width int) (string, error) {
+	out, err := s.run(ctx, "split-window", "-d", "-h", "-f", "-l", strconv.Itoa(width), "-P", "-F", "#{pane_id}", "-t", window, shellCommand)
+	if err != nil {
+		return "", err
+	}
+	pane := strings.TrimSpace(out)
+	_, err = s.run(ctx, "set-option", "-p", "-t", pane, "@eg_panel", "1")
+	return pane, err
 }
 
 // JoinPane moves src into dst's window beside dst: to its right when

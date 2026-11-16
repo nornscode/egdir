@@ -3,6 +3,9 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/nornscode/egdir/internal/proto"
 )
 
 // By state the list is threads only: a card for the working thread, no
@@ -30,5 +33,42 @@ func TestSidebarByState(t *testing.T) {
 	press(m, "L")
 	if m.rows[0].group != "" {
 		t.Fatal("L goes back to the list by place")
+	}
+}
+
+// The panel shows the selected thread's windows; l moves the cursor into
+// it, j moves within it, the selection and the desk follow it there, and h
+// comes back to the card.
+func TestPanelCursor(t *testing.T) {
+	m := mixedModel()
+	press(m, "L")
+	m.panelPane = "%99" // as if eg panel were up beside the stage
+	for i, r := range m.rows {
+		if r.thread != nil {
+			m.cursor = i
+		}
+	}
+	m.stats = map[string]statEntry{"box/th1": {at: time.Now(), repos: []proto.RepoStat{{Name: "egdir", Added: 12, Removed: 3}}}}
+	m.rows[m.cursor].thread.Components = []string{"egdir"}
+	text := m.panelText(panelWidth - 1)
+	for _, want := range []string{"fix-login", "repositories", "+12", "agents", "shells"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("panel has no %q:\n%s", want, text)
+		}
+	}
+	press(m, "l")
+	if a := m.target(); a == nil || a.ID != "a1" {
+		t.Fatalf("l lands on the thread's agent: %+v", a)
+	}
+	press(m, "j")
+	if a := m.selected(); a == nil || a.ID != "a2" {
+		t.Fatalf("j moves to its shell: %+v", a)
+	}
+	if m.restKey() != "panel:agent:a2" {
+		t.Fatalf("the desk follows the panel's cursor: %q", m.restKey())
+	}
+	press(m, "h")
+	if m.inPanel || m.selectedThread() == nil {
+		t.Fatal("h goes back to the card")
 	}
 }

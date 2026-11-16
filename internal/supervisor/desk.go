@@ -622,6 +622,9 @@ func (s *Service) sweepDesks(ctx context.Context) {
 	windows := map[string][]tmux.Pane{}
 	var order []string
 	for _, p := range panes {
+		if p.Panel {
+			continue // eg's own; it goes when eg does
+		}
 		if _, ok := windows[p.WindowID]; !ok {
 			order = append(order, p.WindowID)
 		}

@@ -1,0 +1,398 @@
+package tui
+
+// The panel (docs/desk.md, slice O): with the list by state, the desk's
+// window holds eg, the stage, and at the right edge a pane that shows the
+// selected thread: its repositories and how far each has moved from main,
+// its agents, shells, and services, and what can be done to it. eg draws
+// it and writes the lines to a file; the pane runs eg panel, which shows
+// the file. eg owns the keys: l or → moves the cursor into the panel, j and
+// k move within it, and the desk follows it there as it does in the list;
+// h or ← comes back. | hides or shows it, remembered. It is not opened when
+// the window is too narrow for the list, the stage, and the panel.
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/nornscode/egdir/internal/model"
+	"github.com/nornscode/egdir/internal/proto"
+	"github.com/nornscode/egdir/internal/tmux"
+)
+
+const panelWidth = 36
+
+var (
+	addSt = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
+	delSt = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
+)
+
+// panelEntry is one line of the panel. A line with an agent or an item is
+// one the cursor can rest on.
+type panelEntry struct {
+	key   string
+	line  func(w int, selected bool) string
+	agent *proto.AgentView
+	item  *item
+}
+
+func (p panelEntry) selectable() bool { return p.agent != nil || p.item != nil }
+
+// statEntry is a thread's distance from main, as last read.
+type statEntry struct {
+	at    time.Time
+	repos []proto.RepoStat
+}
+
+type statMsg struct {
+	key   string
+	repos []proto.RepoStat
+	ok    bool
+}
+
+type panelOpened struct {
+	pane string
+	err  error
+}
+
+// panelShown says whether the list is by state with the panel up.
+func (m *Model) panelShown() bool { return m.byState && m.panelPane != "" }
+
+// panelThread is the thread the panel shows: the selected card.
+func (m *Model) panelThread() (*env, *proto.ThreadView) {
+	if !m.byState || m.cursor < 0 || m.cursor >= len(m.rows) {
+		return nil, nil
+	}
+	r := m.rows[m.cursor]
+	if r.thread == nil {
+		return nil, nil
+	}
+	return r.env, r.thread
+}
+
+func statKey(e *env, th *proto.ThreadView) string { return e.Name + "/" + th.ID }
+
+// panelEntries lays out the panel for the selected thread.
+func (m *Model) panelEntries() []panelEntry {
+	e, th := m.panelThread()
+	if th == nil {
+		return nil
+	}
+	text := func(s string) panelEntry {
+		return panelEntry{line: func(w int, _ bool) string { return ansi.Truncate(s, w, "…") }}
+	}
+	blank := text("")
+	heading := func(s string) panelEntry { return text(dim.Render(" " + s)) }
+	var out []panelEntry
+	out = append(out, text(" "+bold.Render(th.Name)))
+	where := th.Workspace + " · " + e.Name
+	if th.Branch != "" && th.Branch != th.Name {
+		where = th.Branch + " · " + where
+	}
+	out = append(out, text(dim.Render(" "+where)))
+
+	stats := map[string]proto.RepoStat{}
+	st, haveStat := m.stats[statKey(e, th)]
+	for _, r := range st.repos {
+		stats[r.Name] = r
+	}
+	repos := append([]string{}, th.Components...)
+	if len(repos) == 0 {
+		for _, r := range st.repos {
+			repos = append(repos, r.Name)
+		}
+	}
+	if len(repos) > 0 {
+		out = append(out, blank, heading("repositories"))
+		for _, name := range repos {
+			name := name
+			pr := th.PRFor(name) != ""
+			r, moved := stats[name]
+			out = append(out, panelEntry{line: func(w int, _ bool) string {
+				right := ""
+				switch {
+				case moved:
+					right = addSt.Render(fmt.Sprintf("+%d", r.Added)) + " " + delSt.Render(fmt.Sprintf("−%d", r.Removed))
+				case haveStat:
+					right = dim.Render("no changes")
+				}
+				if pr {
+					right += " ↗"
+				}
+				n := ansi.Truncate(name, max(4, w-3-ansi.StringWidth(right)), "…")
+				return "   " + n + strings.Repeat(" ", max(1, w-3-ansi.StringWidth(n)-ansi.StringWidth(right))) + right
+			}})
+		}
+	}
+
+	var agents, shells []*proto.AgentView
+	for i := range e.state.Agents {
+		a := &e.state.Agents[i]
+		if a.ThreadID != th.ID || a.Lifecycle == model.LifecycleGone {
+			continue
+		}
+		if m.shellKind(e, a) {
+			shells = append(shells, a)
+		} else {
+			agents = append(agents, a)
+		}
+	}
+	windows := func(title string, as []*proto.AgentView) {
+		if len(as) == 0 {
+			return
+		}
+		out = append(out, blank, heading(title))
+		for _, a := range as {
+			a := a
+			out = append(out, panelEntry{key: "agent:" + a.ID, agent: a, line: func(w int, sel bool) string { return m.renderAgent(e, a, w, sel, false) }})
+		}
+	}
+	windows("agents", agents)
+	windows("shells", shells)
+
+	var services []*item
+	for _, ws := range e.state.Workspaces {
+		if ws.ID != th.WorkspaceID {
+			continue
+		}
+		for _, s := range ws.Services {
+			if s.ThreadID == th.ID {
+				services = append(services, &item{kind: "service", host: e.Name, managed: ws.Kind == "managed", ws: ws.ID, wsName: ws.Name, thread: th.Name, own: s})
+			}
+		}
+	}
+	if len(services) > 0 {
+		out = append(out, blank, heading("services"))
+		for _, it := range services {
+			it := it
+			out = append(out, panelEntry{key: "service:" + it.own.Component, item: it, line: func(w int, sel bool) string { return m.renderItem(it, w, sel) }})
+		}
+	}
+	out = append(out, blank, text(dim.Render(" o folder · d diff · | hide")))
+	return out
+}
+
+// panelSelected is the entry the panel's cursor is on, while it is there.
+func (m *Model) panelSelected() *panelEntry {
+	if !m.inPanel || !m.panelShown() {
+		return nil
+	}
+	n := 0
+	for _, p := range m.panelEntries() {
+		if !p.selectable() {
+			continue
+		}
+		if n == m.panelSel {
+			return &p
+		}
+		n++
+	}
+	return nil
+}
+
+func (m *Model) panelCount() int {
+	n := 0
+	for _, p := range m.panelEntries() {
+		if p.selectable() {
+			n++
+		}
+	}
+	return n
+}
+
+// enterPanel moves the cursor into the panel, onto its first window.
+func (m *Model) enterPanel() tea.Cmd {
+	if !m.panelShown() || m.panelCount() == 0 {
+		return nil
+	}
+	m.inPanel, m.panelSel = true, 0
+	return nil
+}
+
+func (m *Model) leavePanel() tea.Cmd {
+	m.inPanel = false
+	return nil
+}
+
+func (m *Model) panelMove(delta int) {
+	m.panelSel = max(0, min(m.panelCount()-1, m.panelSel+delta))
+}
+
+// panelText is the panel as eg writes it for the pane.
+func (m *Model) panelText(w int) string {
+	sel := m.panelSelected()
+	var lines []string
+	for _, p := range m.panelEntries() {
+		lines = append(lines, p.line(w, sel != nil && p.key != "" && p.key == sel.key))
+	}
+	if len(lines) == 0 {
+		lines = []string{"", dim.Render(" select a thread")}
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+// writePanel gives the pane what the panel shows now, when that changed.
+func (m *Model) writePanel() {
+	if m.panelPane == "" || m.panelFile == "" {
+		return
+	}
+	s := ""
+	if m.byState {
+		s = m.panelText(panelWidth - 1)
+	}
+	if s == m.panelLast {
+		return
+	}
+	m.panelLast = s
+	tmp := m.panelFile + ".tmp"
+	if os.WriteFile(tmp, []byte(s), 0o644) == nil {
+		_ = os.Rename(tmp, m.panelFile)
+	}
+}
+
+// ensurePanel opens the panel when the list is by state, the panel is
+// wanted, eg is on a desk with its stage, and the window has the room.
+func (m *Model) ensurePanel() tea.Cmd {
+	d := m.deskEnv()
+	if !m.byState || m.panelOff || m.panelPane != "" || m.panelOpening || d == nil || d.client.Pane == "" || m.stage == "" || m.openPanel == nil {
+		return nil
+	}
+	if m.windowWidth != nil && m.windowWidth(d.client) < m.cfg.Tmux.DeskWidth+40+panelWidth {
+		return nil
+	}
+	m.panelOpening = true
+	if m.panelFile == "" {
+		m.panelFile = filepath.Join(filepath.Dir(m.cfg.Paths.Socket), fmt.Sprintf("panel-%d.txt", os.Getpid()))
+	}
+	m.panelLast = ""
+	_ = os.WriteFile(m.panelFile, nil, 0o644)
+	open, pane, file := m.openPanel, d.client.Pane, m.panelFile
+	return func() tea.Msg {
+		self, err := os.Executable()
+		if err != nil {
+			return panelOpened{err: err}
+		}
+		id, err := open(pane, fmt.Sprintf("%q panel %q %d", self, file, os.Getpid()), panelWidth)
+		return panelOpened{pane: id, err: err}
+	}
+}
+
+func (m *Model) panelOpened(msg panelOpened) tea.Cmd {
+	m.panelOpening = false
+	if msg.err != nil {
+		m.setFlash("panel: " + msg.err.Error())
+		return nil
+	}
+	m.panelPane = msg.pane
+	m.writePanel()
+	return m.keepDeskWidth()
+}
+
+// closePanel takes the pane away; removing the file ends eg panel.
+func (m *Model) closePanel() {
+	if m.panelPane != "" && m.killPane != nil {
+		_ = m.killPane(m.panelPane)
+	}
+	if m.panelFile != "" {
+		_ = os.Remove(m.panelFile)
+	}
+	m.panelPane, m.panelLast, m.inPanel = "", "", false
+}
+
+// togglePanel hides or shows the panel, and remembers which.
+func (m *Model) togglePanel() tea.Cmd {
+	m.panelOff = !m.panelOff
+	p := readPrefs(m.prefsPath)
+	p.PanelOff = m.panelOff
+	writePrefs(m.prefsPath, p)
+	if m.panelOff {
+		m.closePanel()
+		return nil
+	}
+	return m.ensurePanel()
+}
+
+// layoutChanged follows L: the panel comes with the list by state and
+// goes with the list by place.
+func (m *Model) layoutChanged() tea.Cmd {
+	if m.byState {
+		return m.ensurePanel()
+	}
+	m.closePanel()
+	return nil
+}
+
+// maybeStat reads the selected thread's distance from main when the panel
+// shows it and the last reading is older than five seconds; a Stop of one
+// of its agents drops the reading (applyEvent).
+func (m *Model) maybeStat() tea.Cmd {
+	if !m.panelShown() {
+		return nil
+	}
+	e, th := m.panelThread()
+	if th == nil || th.Planned {
+		return nil
+	}
+	key := statKey(e, th)
+	if m.statPending[key] {
+		return nil
+	}
+	if st, ok := m.stats[key]; ok && time.Since(st.at) < 5*time.Second {
+		return nil
+	}
+	c := m.dial(e)
+	if c == nil {
+		return nil
+	}
+	if m.statPending == nil {
+		m.statPending = map[string]bool{}
+	}
+	m.statPending[key] = true
+	id := th.ID
+	return func() tea.Msg {
+		var res proto.ThreadStatResult
+		if err := c("thread.stat", proto.ThreadRef{Thread: id}, &res); err != nil {
+			return statMsg{key: key}
+		}
+		return statMsg{key: key, repos: res.Repos, ok: true}
+	}
+}
+
+func (m *Model) gotStat(msg statMsg) {
+	delete(m.statPending, msg.key)
+	if m.stats == nil {
+		m.stats = map[string]statEntry{}
+	}
+	if msg.ok {
+		m.stats[msg.key] = statEntry{at: time.Now(), repos: msg.repos}
+	} else if _, ok := m.stats[msg.key]; !ok {
+		m.stats[msg.key] = statEntry{at: time.Now()} // not again for five seconds
+	}
+}
+
+// openPanelTmux and killPaneTmux are the panel's tmux on eg's server.
+func openPanelTmux(socket string) func(pane, command string, width int) (string, error) {
+	return func(pane, command string, width int) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return tmux.Server{SocketName: socket}.OpenPanel(ctx, pane, command, width)
+	}
+}
+
+func killPaneTmux(socket string) func(pane string) error {
+	return func(pane string) error {
+		args := []string{}
+		if socket != "" {
+			args = append(args, "-L", socket)
+		}
+		return exec.Command("tmux", append(args, "kill-pane", "-t", pane)...).Run()
+	}
+}

@@ -614,6 +614,32 @@ The section above. Files: `internal/tui` (launcher steps for `C`, `t`,
 window, no shell), `cmd/eg` (`eg launch THREAD [-p PROFILE] [-m MODEL]`),
 `docs/eg.md`. Tests on the private tmux server.
 
+### Slice O: the list by state, and the panel (built, on trial)
+
+An alternative layout, after T3 Code's: `L` switches, `[tmux] sidebar =
+"state"` starts there, and the list by place stays the default until
+this one has been lived with.
+
+- The list holds threads and nothing else, in three groups: what needs
+  you, what is working, and what has settled (folded behind its count).
+  A thread is a card of two lines: its state and name, then its
+  workspace, its branch where that differs, its host when there are two,
+  and a PR. A workspace with no open thread is a settled row, the place
+  to start its first one.
+- The panel is a full-height pane at the right edge of the desk, 36
+  columns, running `eg panel`; eg writes what it shows to a file. For the
+  selected thread it shows its repositories with lines added and removed
+  against main (`thread.stat`, read on selection, again after five
+  seconds or an agent's Stop), its agents, its shells, its services, and
+  what can be done. It is marked `@eg_panel`, and the desk never counts
+  it: pulls and releases swap the stage, so it never moves.
+- eg keeps the one cursor: `l` or `→` moves it into the panel, `j` and
+  `k` within it, `h` or `←` back. The desk follows it there as in the
+  list. `|` hides or shows the panel, remembered; it does not open when
+  the window cannot hold the list, a stage of 40, and the panel.
+- Not yet: a thread's title in its own words, a workspace's own services
+  and tunnels (the list by place has them).
+
 ## Merge order
 
 A first; everything else becomes a pane on it. Then B, since review is

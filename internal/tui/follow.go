@@ -183,6 +183,9 @@ func (m *Model) settling(input func() (tea.Model, tea.Cmd)) (tea.Model, tea.Cmd)
 
 // restKey names the row under the cursor, "" when there is none.
 func (m *Model) restKey() string {
+	if p := m.panelSelected(); p != nil {
+		return "panel:" + p.key
+	}
 	if m.cursor >= 0 && m.cursor < len(m.rows) {
 		return rowKey(m.rows[m.cursor])
 	}
