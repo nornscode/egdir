@@ -50,6 +50,7 @@ func (p panelEntry) selectable() bool { return p.agent != nil || p.item != nil }
 type statEntry struct {
 	at    time.Time
 	repos []proto.RepoStat
+	ok    bool // false: the supervisor could not say, so nothing is shown
 }
 
 type statMsg struct {
@@ -100,7 +101,8 @@ func (m *Model) panelEntries() []panelEntry {
 	out = append(out, text(dim.Render(" "+where)))
 
 	stats := map[string]proto.RepoStat{}
-	st, haveStat := m.stats[statKey(e, th)]
+	st := m.stats[statKey(e, th)]
+	haveStat := st.ok
 	for _, r := range st.repos {
 		stats[r.Name] = r
 	}
@@ -372,7 +374,7 @@ func (m *Model) gotStat(msg statMsg) {
 		m.stats = map[string]statEntry{}
 	}
 	if msg.ok {
-		m.stats[msg.key] = statEntry{at: time.Now(), repos: msg.repos}
+		m.stats[msg.key] = statEntry{at: time.Now(), repos: msg.repos, ok: true}
 	} else if _, ok := m.stats[msg.key]; !ok {
 		m.stats[msg.key] = statEntry{at: time.Now()} // not again for five seconds
 	}

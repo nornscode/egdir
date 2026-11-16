@@ -48,7 +48,7 @@ func TestPanelCursor(t *testing.T) {
 			m.cursor = i
 		}
 	}
-	m.stats = map[string]statEntry{"box/th1": {at: time.Now(), repos: []proto.RepoStat{{Name: "egdir", Added: 12, Removed: 3}}}}
+	m.stats = map[string]statEntry{"box/th1": {at: time.Now(), repos: []proto.RepoStat{{Name: "egdir", Added: 12, Removed: 3}}, ok: true}}
 	m.rows[m.cursor].thread.Components = []string{"egdir"}
 	text := m.panelText(panelWidth - 1)
 	for _, want := range []string{"fix-login", "repositories", "+12", "agents", "shells"} {
