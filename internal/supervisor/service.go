@@ -462,11 +462,26 @@ func ptr[T any](v T) *T { return &v }
 // save writes an agent and announces it. Call with s.mu held.
 func (s *Service) save(ctx context.Context, a *model.Agent) {
 	a.UpdatedAt = s.now()
+	s.freeName(ctx, a)
 	if err := s.store.PutAgent(ctx, *a); err != nil {
 		s.log.Printf("store agent %s: %v", a.ID, err)
 	}
 	s.markDesk(a)
 	s.publishAgent(a)
+}
+
+// freeName forgets a gone agent that holds a's name in a's workspace: a
+// window renamed to, or opened as, the name of one that closed. Its row
+// would refuse a's for good. The caller holds s.mu.
+func (s *Service) freeName(ctx context.Context, a *model.Agent) {
+	for id, b := range s.agents {
+		if id == a.ID || b.WorkspaceID != a.WorkspaceID || b.Name != a.Name || b.Lifecycle != model.LifecycleGone {
+			continue
+		}
+		delete(s.agents, id)
+		_ = s.store.DeleteAgent(ctx, id)
+		s.hub.Publish(proto.Event{Type: "agent.removed", At: s.now(), Agent: ptr(s.view(b))})
+	}
 }
 
 // resolve finds an agent by id, by name, or by workspace and name joined
