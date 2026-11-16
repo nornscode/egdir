@@ -2181,6 +2181,7 @@ func TestWFoldsAgainstTheStage(t *testing.T) {
 		return nil
 	}
 	press(m, "esc")
+	m.width = m.cfg.Tmux.DeskWidth
 	m2, cmd := m.Update(stagedMsg{pane: "%2", made: true})
 	run(m2.(*Model), cmd)
 	if len(widths) != 0 {
@@ -2195,5 +2196,25 @@ func TestWFoldsAgainstTheStage(t *testing.T) {
 	run(m2.(*Model), cmd)
 	if len(widths) != 2 || widths[1] != widths[0] {
 		t.Fatalf("a stage already there did not fold eg again: %v", widths)
+	}
+}
+
+// eg's window can open smaller than the client that attaches to it, and
+// grow before the stage's answer comes: eg, handed a share of the growth,
+// takes its width again once it knows the stage is there.
+func TestStageAfterGrowth(t *testing.T) {
+	m, _ := testModel(mixedState())
+	m.envs[0].client = proto.ClientInfo{TTY: "/dev/pts/1", Overview: "@1", Pane: "%1"}
+	var widths []int
+	m.resizePane = func(pane string, w int) error {
+		widths = append(widths, w)
+		return nil
+	}
+	m2, cmd := m.Update(tea.WindowSizeMsg{Width: 121, Height: 60})
+	run(m2.(*Model), cmd)
+	m2, cmd = m.Update(stagedMsg{pane: "%2", made: true})
+	run(m2.(*Model), cmd)
+	if len(widths) == 0 || widths[len(widths)-1] != m.cfg.Tmux.DeskWidth {
+		t.Fatalf("eg at 121 beside a new stage: widths %v", widths)
 	}
 }
