@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/nornscode/egdir/internal/proto"
 )
 
@@ -70,5 +72,34 @@ func TestPanelCursor(t *testing.T) {
 	press(m, "h")
 	if m.inPanel || m.selectedThread() == nil {
 		t.Fatal("h goes back to the card")
+	}
+}
+
+// A question too long for the narrow list wraps above the line the answer
+// is typed on, hint and all, instead of running off its edge.
+func TestNarrowQuestion(t *testing.T) {
+	m := mixedModel()
+	press(m, "L")
+	m.width, m.height = stateWidth, 30
+	for i, r := range m.rows {
+		if r.thread != nil {
+			m.cursor = i
+		}
+	}
+	m.openPrompt(promptCloseThread)
+	lines := strings.Split(m.View().Content, "\n")
+	text := strings.Join(lines, " ")
+	for _, want := range []string{"branch stays", "y to close"} {
+		if !strings.Contains(strings.Join(strings.Fields(ansi.Strip(text)), " "), want) {
+			t.Fatalf("no %q in\n%s", want, strings.Join(lines, "\n"))
+		}
+	}
+	for _, l := range lines {
+		if ansi.StringWidth(l) > stateWidth {
+			t.Fatalf("line wider than %d: %q", stateWidth, ansi.Strip(l))
+		}
+	}
+	if len(lines) != m.height {
+		t.Fatalf("%d lines for a height of %d", len(lines), m.height)
 	}
 }

@@ -60,7 +60,7 @@ func (m *Model) bodyTop() int {
 
 // bodyHeight is what the list and panel get once the lines that exist are taken.
 func (m *Model) bodyHeight() int {
-	h := m.height - 1 - m.bodyTop() - len(m.askLines(m.width)) - len(m.errLines(m.width))
+	h := m.height - 1 - m.bodyTop() - len(m.askLines(m.width)) - len(m.errLines(m.width)) - len(m.questionLines(m.width))
 	if m.showFooter() {
 		h -= 2 // the footer and a blank line above it
 	}
@@ -95,6 +95,7 @@ func (m *Model) View() tea.View {
 	}
 	parts = append(parts, m.askLines(m.width)...)
 	parts = append(parts, m.errLines(m.width)...)
+	parts = append(parts, m.questionLines(m.width)...)
 	if m.showFooter() {
 		parts = append(parts, m.viewFooter())
 	}
@@ -713,9 +714,32 @@ func (m *Model) helpLines(width int) []string {
 	return out
 }
 
+// questionLines is a prompt's question and its hint, wrapped, when they
+// do not fit on the line the answer is typed on; nil when they do.
+func (m *Model) questionLines(w int) []string {
+	if m.mode != modePrompt || 1+ansi.StringWidth(m.input.Prompt+m.input.Placeholder) <= w {
+		return nil
+	}
+	text := strings.TrimSpace(m.input.Prompt)
+	if m.input.Placeholder != "" && m.input.Value() == "" {
+		text += " " + dim.Render("("+m.input.Placeholder+")")
+	}
+	lines := strings.Split(ansi.Wrap(text, max(10, w-1), ""), "\n")
+	for i, l := range lines {
+		lines[i] = " " + l
+	}
+	return lines
+}
+
 func (m *Model) viewFooter() string {
 	switch m.mode {
 	case modeFilter, modePrompt:
+		if m.questionLines(m.width) != nil {
+			// The question is on the lines above; the line keeps only the answer.
+			prompt, hint := m.input.Prompt, m.input.Placeholder
+			m.input.Prompt, m.input.Placeholder = "> ", ""
+			defer func() { m.input.Prompt, m.input.Placeholder = prompt, hint }()
+		}
 		return " " + m.input.View()
 	case modePalette:
 		return dim.Render(" enter runs, esc closes")
