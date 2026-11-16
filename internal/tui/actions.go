@@ -398,6 +398,18 @@ func (m *Model) actions() []Action {
 			}
 			return true, ""
 		}, (*Model).togglePanel},
+		{"view.drawer", "Open the drawer under the stage past its prompt line, to the thread's shell and its workspace's numbers, or fold it; remembered", func(m *Model) (bool, string) {
+			if !m.drawerShown() {
+				return false, "the drawer comes with the list by state (L) on a desk"
+			}
+			return true, ""
+		}, (*Model).toggleDrawer},
+		{"view.drawer_tab", "Switch the drawer between the thread's shell and its workspace's numbers", func(m *Model) (bool, string) {
+			if !m.drawerShown() {
+				return false, "the drawer comes with the list by state (L) on a desk"
+			}
+			return true, ""
+		}, (*Model).nextTab},
 		{"panel.enter", "Move into the panel: the selected thread's windows and services", func(m *Model) (bool, string) {
 			switch {
 			case m.inPanel:

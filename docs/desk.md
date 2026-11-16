@@ -645,6 +645,15 @@ this one has been lived with.
   its diff, agents, shells, and services, and opens it again, remembered;
   `l` opens a folded one. It does not open when
   the window cannot hold the list, a stage of 40, and the panel.
+- The drawer is a pane under the stage, also eg's (`@eg_panel`), that
+  holds the prompt, so a line is typed under the agent it goes to; eg's
+  own pane has no prompt line while it is up. Folded it is that one
+  line. `_` opens it to 10 rows, remembered, with two tabs above the
+  prompt that `` ` `` switches: the selected thread's shell, its last
+  lines read once a second (`agent.peek`; `s` brings the shell itself),
+  and its workspace in numbers: threads by group, agents, lines against
+  main, services. Panes pulled beside the stage split the stage's row,
+  so the drawer stays under all of them. The keys stay with eg.
 - Not yet: a thread's title in its own words, a workspace's own services
   and tunnels (the list by place has them).
 

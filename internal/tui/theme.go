@@ -43,11 +43,14 @@ var (
 	attnSt   = lipgloss.NewStyle().Foreground(cAmber).Bold(true)
 	errSt    = lipgloss.NewStyle().Foreground(cRed)
 	reviewSt = lipgloss.NewStyle().Foreground(cViolet).Bold(true)
-	claudeSt = lipgloss.NewStyle().Foreground(cOrange)
-	codexSt  = lipgloss.NewStyle().Foreground(cViolet)
-	addSt    = lipgloss.NewStyle().Foreground(cGreen)
-	delSt    = lipgloss.NewStyle().Foreground(cRed)
-	colors   = map[model.Activity]lipgloss.Style{
+	// cursorBlock is the prompt's cursor drawn into the drawer, whose pane
+	// never has the keys.
+	cursorBlock = lipgloss.NewStyle().Background(cAccent).Foreground(lipgloss.Color("#1a1b26"))
+	claudeSt    = lipgloss.NewStyle().Foreground(cOrange)
+	codexSt     = lipgloss.NewStyle().Foreground(cViolet)
+	addSt       = lipgloss.NewStyle().Foreground(cGreen)
+	delSt       = lipgloss.NewStyle().Foreground(cRed)
+	colors      = map[model.Activity]lipgloss.Style{
 		model.ActivityWorking:     lipgloss.NewStyle().Foreground(cAccent),
 		model.ActivityWaiting:     lipgloss.NewStyle().Foreground(cAmber).Bold(true),
 		model.ActivityIdle:        lipgloss.NewStyle().Foreground(cGreen),

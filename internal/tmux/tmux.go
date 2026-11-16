@@ -260,6 +260,20 @@ func (s Server) OpenPanel(ctx context.Context, window, shellCommand string, widt
 	return pane, err
 }
 
+// OpenDrawer opens a pane height rows high under stage, running
+// shellCommand, and marks it eg's as the panel is (@eg_panel), so the desk
+// never counts it. Panes pulled beside the stage later split the stage's
+// row, so the drawer stays under all of them.
+func (s Server) OpenDrawer(ctx context.Context, stage, shellCommand string, height int) (string, error) {
+	out, err := s.run(ctx, "split-window", "-d", "-v", "-l", strconv.Itoa(height), "-P", "-F", "#{pane_id}", "-t", stage, shellCommand)
+	if err != nil {
+		return "", err
+	}
+	pane := strings.TrimSpace(out)
+	_, err = s.run(ctx, "set-option", "-p", "-t", pane, "@eg_panel", "1")
+	return pane, err
+}
+
 // JoinPane moves src into dst's window beside dst: to its right when
 // horizontal, below it otherwise. size is the new pane's width or height in
 // cells; 0 splits dst in half. The moved pane keeps its id and its options.

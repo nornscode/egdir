@@ -36,7 +36,10 @@ func (m *Model) bodyTop() int {
 
 // bodyHeight is what the list and panel get once the lines that exist are taken.
 func (m *Model) bodyHeight() int {
-	h := m.height - 1 - m.bodyTop() - len(m.askLines(m.width)) - len(m.errLines(m.width)) - len(m.questionLines(m.width))
+	h := m.height - m.bodyTop() - len(m.askLines(m.width)) - len(m.errLines(m.width)) - len(m.questionLines(m.width))
+	if !m.drawerShown() {
+		h-- // the prompt line; with the drawer up it is there
+	}
 	if m.showFooter() {
 		h -= 2 // the footer and a blank line above it
 	}
@@ -75,9 +78,13 @@ func (m *Model) View() tea.View {
 	if m.showFooter() {
 		parts = append(parts, m.viewFooter())
 	}
-	parts = append(parts, m.viewPrompt())
+	if !m.drawerShown() {
+		parts = append(parts, m.viewPrompt())
+	}
 	v.SetContent(strings.Join(parts, "\n"))
 	switch {
+	case m.mode == modeNav && m.focus == focusPrompt && m.drawerShown():
+		// the drawer draws the cursor
 	case m.mode == modeNav && m.focus == focusPrompt:
 		if cur := m.line.Cursor(); cur != nil {
 			cur.Y = m.height - 1

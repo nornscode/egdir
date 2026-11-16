@@ -393,9 +393,10 @@ func (m *Model) togglePanel() tea.Cmd {
 // goes with the list by place.
 func (m *Model) layoutChanged() tea.Cmd {
 	if m.byState {
-		return tea.Batch(m.keepDeskWidth(), m.ensurePanel())
+		return tea.Batch(m.keepDeskWidth(), m.ensureSides())
 	}
 	m.closePanel()
+	m.closeDrawer()
 	return m.keepDeskWidth()
 }
 
@@ -464,6 +465,15 @@ func (m *Model) gotStat(msg statMsg) {
 		m.stats[msg.key] = statEntry{at: time.Now(), repos: msg.repos, ok: true}
 	} else if _, ok := m.stats[msg.key]; !ok {
 		m.stats[msg.key] = statEntry{at: time.Now()} // not again for five seconds
+	}
+}
+
+// openDrawerTmux opens the drawer under the stage on eg's server.
+func openDrawerTmux(socket string) func(stage, command string, height int) (string, error) {
+	return func(stage, command string, height int) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return tmux.Server{SocketName: socket}.OpenDrawer(ctx, stage, command, height)
 	}
 }
 

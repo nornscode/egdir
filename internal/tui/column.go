@@ -22,6 +22,8 @@ type prefs struct {
 	Wide   int  `json:"wide,omitempty"` // eg's width before it folded
 	// PanelOff folds the panel at the right of the desk to a strip (panel.go).
 	PanelOff bool `json:"panel_off,omitempty"`
+	// DrawerOpen opens the drawer under the stage past its prompt line (drawer.go).
+	DrawerOpen bool `json:"drawer_open,omitempty"`
 }
 
 func readPrefs(path string) prefs {
@@ -52,6 +54,17 @@ func resizeTmux(socket string) func(pane string, width int) error {
 			args = append(args, "-L", socket)
 		}
 		return exec.Command("tmux", append(args, "resize-pane", "-t", pane, "-x", fmt.Sprint(width))...).Run()
+	}
+}
+
+// resizeHeightTmux sets a pane's height on eg's server.
+func resizeHeightTmux(socket string) func(pane string, height int) error {
+	return func(pane string, height int) error {
+		args := []string{}
+		if socket != "" {
+			args = append(args, "-L", socket)
+		}
+		return exec.Command("tmux", append(args, "resize-pane", "-t", pane, "-y", fmt.Sprint(height))...).Run()
 	}
 }
 
