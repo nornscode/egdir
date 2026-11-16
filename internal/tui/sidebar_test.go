@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
@@ -171,5 +172,24 @@ func TestPanelFolds(t *testing.T) {
 	press(m, "l")
 	if m.panelOff || !m.inPanel || widths[len(widths)-1] != panelWidth {
 		t.Fatalf("l did not open it: off %v in %v widths %v", m.panelOff, m.inPanel, widths)
+	}
+}
+
+// The header's ◉ pings when more need a person than before, and not on
+// eg's first look.
+func TestTrackerPings(t *testing.T) {
+	m := mixedModel()
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
+	if m.pingLeft != 0 || !m.attnKnown {
+		t.Fatalf("first look pinged or was not taken: %d %v", m.pingLeft, m.attnKnown)
+	}
+	st := m.envs[0].state
+	st.Threads[0].Attention = model.AttentionWaiting
+	st.Threads[0].Activity = model.ActivityWaiting
+	m.envs[0].state = st
+	m.rebuild()
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
+	if m.pingLeft != pingFrames || !strings.Contains(m.tracker(), ")") {
+		t.Fatalf("no ping on a rise: %d %q", m.pingLeft, m.tracker())
 	}
 }

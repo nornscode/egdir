@@ -113,9 +113,9 @@ func (m *Model) headerText() string {
 	var parts []string
 	switch n := m.attentionCount(); {
 	case n == 1:
-		parts = append(parts, attnSt.Render("1 needs you"))
+		parts = append(parts, attnSt.Render(m.tracker()+"1 needs you"))
 	case n > 1:
-		parts = append(parts, attnSt.Render(fmt.Sprintf("%d need you", n)))
+		parts = append(parts, attnSt.Render(fmt.Sprintf("%s%d need you", m.tracker(), n)))
 	}
 	if r := len(m.reviewHits()); r > 0 {
 		parts = append(parts, bold.Render(fmt.Sprintf("%d to review", r)))

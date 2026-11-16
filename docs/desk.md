@@ -654,6 +654,8 @@ this one has been lived with.
   and its workspace in numbers: threads by group, agents, lines against
   main, services. Panes pulled beside the stage split the stage's row,
   so the drawer stays under all of them. The keys stay with eg.
+- The header's count of what needs you wears a ◉, which pings, rings
+  going out and back for about a second, when that count grows.
 - Not yet: a thread's title in its own words, a workspace's own services
   and tunnels (the list by place has them).
 

@@ -550,7 +550,7 @@ func TestOneThreadRendersItsGroup(t *testing.T) {
 	m.selectID("a1")
 	lines := view(m)
 	// The header is what needs you and nothing else.
-	if strings.TrimSpace(lines[0]) != "1 needs you" {
+	if strings.TrimSpace(lines[0]) != "◉ 1 needs you" {
 		t.Fatalf("header: %q", lines[0])
 	}
 	// Working and idle are the glyph's; waiting is a word.
