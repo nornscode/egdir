@@ -622,9 +622,14 @@ this one has been lived with.
 
 - The list holds threads and nothing else, in three groups: what needs
   you, what is working, and what has settled (folded behind its count).
-  A thread is a card of two lines: its state and name, then its
-  workspace, its branch where that differs, its host when there are two,
-  and a PR. A workspace with no open thread is a settled row, the place
+  A thread is a card: its workspace (and host, when there are two) with
+  its state as a rune and a word and its age; its name, with ↗ for a PR;
+  its branch, lines added and removed against main (read once per card,
+  dropped on a Stop), and a mark per window (✳ Claude, ◈ Codex, ❯ a
+  shell); and for one that needs you, what it waits on. Only the selected
+  card is filled; one that needs you has a rail in its state's colour.
+  The runes are ᚾ waiting, ᚦ failed, ᚱ working, ᛁ idle, ᛟ done, ᚺ
+  interrupted, ᛉ review, ᛈ planned. Cards never animate. A workspace with no open thread is a settled row, the place
   to start its first one. The list is 32 columns, or `desk_width` if
   that is less.
 - The panel is a full-height pane at the right edge of the desk, 36

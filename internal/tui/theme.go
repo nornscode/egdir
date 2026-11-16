@@ -6,6 +6,8 @@ package tui
 // that can wait. The background is never painted but under the cursor.
 
 import (
+	"strings"
+
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/lipgloss/v2"
@@ -24,6 +26,8 @@ var (
 	cMuted  = lipgloss.Color("#565f89")
 	cText   = lipgloss.Color("#c0caf5")
 	cSel    = lipgloss.Color("#283457")
+	cLift   = lipgloss.Color("#343b4c") // under the selected card, a step above a dark background
+	cOrange = lipgloss.Color("#ff9e64")
 )
 
 var (
@@ -38,6 +42,9 @@ var (
 	edgeSt   = lipgloss.NewStyle().Background(cSel).Foreground(cAccent)
 	attnSt   = lipgloss.NewStyle().Foreground(cAmber).Bold(true)
 	errSt    = lipgloss.NewStyle().Foreground(cRed)
+	reviewSt = lipgloss.NewStyle().Foreground(cViolet).Bold(true)
+	claudeSt = lipgloss.NewStyle().Foreground(cOrange)
+	codexSt  = lipgloss.NewStyle().Foreground(cViolet)
 	addSt    = lipgloss.NewStyle().Foreground(cGreen)
 	delSt    = lipgloss.NewStyle().Foreground(cRed)
 	colors   = map[model.Activity]lipgloss.Style{
@@ -62,6 +69,15 @@ func selRow(plain string) string {
 		return edgeSt.Render("▌") + cursorSt.Render(rest)
 	}
 	return cursorSt.Render(plain)
+}
+
+// onLift fills a line already styled with the selected card's colour,
+// through each of its resets.
+func onLift(s string) string {
+	on := strings.TrimSuffix(lipgloss.NewStyle().Background(cLift).Render("x"), "x\x1b[m")
+	s = strings.ReplaceAll(s, "\x1b[m", "\x1b[m"+on)
+	s = strings.ReplaceAll(s, "\x1b[0m", "\x1b[0m"+on)
+	return on + s + "\x1b[m"
 }
 
 func cutSpace(s string) (string, bool) {

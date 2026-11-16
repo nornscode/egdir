@@ -5,25 +5,31 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/nornscode/egdir/internal/model"
 	"github.com/nornscode/egdir/internal/proto"
 )
 
-// By state the list is threads only: a card for the working thread, no
-// windows, and settled folded behind its count until it is opened.
+// By state the list is threads only: a card for the working thread, its
+// lines after the first, no windows, and settled folded behind its count
+// until it is opened.
 func TestSidebarByState(t *testing.T) {
 	m := mixedModel()
 	press(m, "L")
 	var keys []string
 	for _, r := range m.rows {
 		k := rowKey(r)
-		if r.detail != "" {
-			k = "detail:" + r.detail
+		switch {
+		case r.card != nil:
+			k = "card:" + r.part
+		case r.spacer:
+			k = "spacer"
 		}
 		keys = append(keys, k)
 	}
-	want := "group:working thread:box/th1 detail:main group:settled"
+	want := "group:working thread:box/th1 card:name card:meta spacer group:settled"
 	if strings.Join(keys, " ") != want {
 		t.Fatalf("rows\n got %s\nwant %s", strings.Join(keys, " "), want)
 	}
@@ -101,5 +107,34 @@ func TestNarrowQuestion(t *testing.T) {
 	}
 	if len(lines) != m.height {
 		t.Fatalf("%d lines for a height of %d", len(lines), m.height)
+	}
+}
+
+// A card that needs you reads its state by rune and word, says what it
+// waits on, shows how far it moved once read and who works in it, and has
+// a rail; the selected card is filled.
+func TestWaitingCard(t *testing.T) {
+	st := mixedState()
+	st.Threads[0].Activity = model.ActivityWaiting
+	st.Threads[0].Attention = model.AttentionWaiting
+	st.Threads[0].Waiting = "run make migrate?"
+	m, _ := testModel(st)
+	m.width, m.height = stateWidth, 30
+	m.stats = map[string]statEntry{"box/th1": {at: time.Now(), repos: []proto.RepoStat{{Name: "egdir", Added: 12, Removed: 3}}, ok: true}}
+	press(m, "L")
+	for i, r := range m.rows {
+		if r.thread != nil {
+			m.cursor = i
+		}
+	}
+	text := ansi.Strip(m.View().Content)
+	for _, want := range []string{"Needs you", "ᚾ waiting", "fix-login", "⑂ fix-login", "+12 −3", "✳❯", "run make migrate?", "▎"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("no %q in\n%s", want, text)
+		}
+	}
+	lift := strings.TrimSuffix(lipgloss.NewStyle().Background(cLift).Render("x"), "x\x1b[m")
+	if !strings.Contains(m.View().Content, lift) {
+		t.Fatal("the selected card is not filled")
 	}
 }

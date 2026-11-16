@@ -97,13 +97,15 @@ type row struct {
 	indent    bool // a thread's window, drawn beneath its thread
 	item      *item
 	note      string
-	spacer    bool           // a blank line between groups; never selected
-	state     string         // a workspace header's rolled-up state
-	act       model.Activity // the activity that state names, for its colour
-	dim       bool           // a stopped workspace, or a thread of one
-	group     string         // by state: a group's heading, "needs you", "working", or "settled"
-	count     int            // by state: how many the group holds
-	detail    string         // by state: a card's second line, beneath its thread; never selected
+	spacer    bool              // a blank line between groups; never selected
+	state     string            // a workspace header's rolled-up state
+	act       model.Activity    // the activity that state names, for its colour
+	dim       bool              // a stopped workspace, or a thread of one
+	group     string            // by state: a group's heading, "needs you", "working", or "settled"
+	count     int               // by state: how many the group holds
+	card      *proto.ThreadView // by state: a card's thread, on its lines after the first; never selected
+	part      string            // by state: which of those lines (sidebar.go)
+	many      bool              // by state: a card names its host, there being several
 }
 
 // item is a selectable non-window entry: a service the recipe runs, a

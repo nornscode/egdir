@@ -326,22 +326,42 @@ func (m *Model) layoutChanged() tea.Cmd {
 	return m.keepDeskWidth()
 }
 
-// maybeStat reads the selected thread's distance from main when the panel
-// shows it and the last reading is older than five seconds; a Stop of one
-// of its agents drops the reading (applyEvent).
+// maybeStat reads threads' distance from main for the list by state: the
+// panel's thread when its reading is older than five seconds, and every
+// card's once; a Stop of one of its agents drops the reading (applyEvent).
 func (m *Model) maybeStat() tea.Cmd {
-	if !m.panelShown() {
+	if !m.byState {
 		return nil
 	}
-	e, th := m.panelThread()
-	if th == nil || th.Planned {
-		return nil
+	var cmds []tea.Cmd
+	if m.panelShown() {
+		if e, th := m.panelThread(); th != nil && !th.Planned {
+			if st, ok := m.stats[statKey(e, th)]; !ok || time.Since(st.at) >= 5*time.Second {
+				cmds = append(cmds, m.readStat(e, th))
+			}
+		}
 	}
+	// Each card shows its diff once read; a card never read is read, a few
+	// at a time, and kept until a Stop drops it.
+	for _, r := range m.rows {
+		if len(m.statPending) >= 3 {
+			break
+		}
+		if r.thread == nil || r.thread.Planned {
+			continue
+		}
+		if _, ok := m.stats[statKey(r.env, r.thread)]; !ok {
+			cmds = append(cmds, m.readStat(r.env, r.thread))
+		}
+	}
+	return tea.Batch(cmds...)
+}
+
+// readStat asks the thread's host how far it has moved, unless it is
+// already asking.
+func (m *Model) readStat(e *env, th *proto.ThreadView) tea.Cmd {
 	key := statKey(e, th)
 	if m.statPending[key] {
-		return nil
-	}
-	if st, ok := m.stats[key]; ok && time.Since(st.at) < 5*time.Second {
 		return nil
 	}
 	c := m.dial(e)
