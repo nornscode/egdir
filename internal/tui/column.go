@@ -113,7 +113,7 @@ func (m *Model) applyColumn() tea.Cmd {
 	}
 	width := m.columnWidth()
 	if !m.column {
-		width = max(m.wide, m.cfg.Tmux.DeskWidth)
+		width = max(m.wide, m.deskWidth())
 	}
 	pane, resize := d.client.Pane, m.resizePane
 	return func() tea.Msg {
@@ -141,7 +141,7 @@ func (m *Model) keepDeskWidth() tea.Cmd {
 	if m.stage == "" || m.resizePane == nil {
 		return nil
 	}
-	want := m.cfg.Tmux.DeskWidth
+	want := m.deskWidth()
 	if m.column {
 		want = m.columnWidth()
 	}

@@ -267,7 +267,7 @@ func (m *Model) ensurePanel() tea.Cmd {
 	if !m.byState || m.panelOff || m.panelPane != "" || m.panelOpening || d == nil || d.client.Pane == "" || m.stage == "" || m.openPanel == nil {
 		return nil
 	}
-	if m.windowWidth != nil && m.windowWidth(d.client) < m.cfg.Tmux.DeskWidth+40+panelWidth {
+	if m.windowWidth != nil && m.windowWidth(d.client) < m.deskWidth()+40+panelWidth {
 		return nil
 	}
 	m.panelOpening = true
@@ -326,10 +326,10 @@ func (m *Model) togglePanel() tea.Cmd {
 // goes with the list by place.
 func (m *Model) layoutChanged() tea.Cmd {
 	if m.byState {
-		return m.ensurePanel()
+		return tea.Batch(m.keepDeskWidth(), m.ensurePanel())
 	}
 	m.closePanel()
-	return nil
+	return m.keepDeskWidth()
 }
 
 // maybeStat reads the selected thread's distance from main when the panel

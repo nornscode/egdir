@@ -18,7 +18,7 @@ import (
 
 // settleDelay is how long the cursor has to rest before the desk follows
 // it, so that holding j does not churn tmux.
-const settleDelay = 200 * time.Millisecond
+const settleDelay = 100 * time.Millisecond
 
 type (
 	// settleMsg is the rest timer running out; a later move made it stale.

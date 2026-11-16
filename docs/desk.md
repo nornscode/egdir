@@ -625,7 +625,8 @@ this one has been lived with.
   A thread is a card of two lines: its state and name, then its
   workspace, its branch where that differs, its host when there are two,
   and a PR. A workspace with no open thread is a settled row, the place
-  to start its first one.
+  to start its first one. The list is 32 columns, or `desk_width` if
+  that is less.
 - The panel is a full-height pane at the right edge of the desk, 36
   columns, running `eg panel`; eg writes what it shows to a file. For the
   selected thread it shows its repositories with lines added and removed

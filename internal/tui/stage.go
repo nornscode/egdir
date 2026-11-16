@@ -31,7 +31,7 @@ func (m *Model) askStage() tea.Cmd {
 		return nil
 	}
 	m.stageAsked = true
-	width := m.cfg.Tmux.DeskWidth
+	width := m.deskWidth()
 	if m.column {
 		width = m.columnWidth()
 	}

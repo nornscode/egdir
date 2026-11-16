@@ -21,6 +21,18 @@ import (
 	"github.com/nornscode/egdir/internal/proto"
 )
 
+// stateWidth is eg's width beside the stage in the list by state: a thread
+// card needs less room than the tree, and the panel takes the right.
+const stateWidth = 32
+
+// deskWidth is the width eg keeps beside the stage.
+func (m *Model) deskWidth() int {
+	if m.byState {
+		return min(stateWidth, m.cfg.Tmux.DeskWidth)
+	}
+	return m.cfg.Tmux.DeskWidth
+}
+
 const (
 	groupNeeds   = "needs you"
 	groupWorking = "working"

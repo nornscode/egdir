@@ -192,9 +192,26 @@ func (d *Daemon) serveConn(ctx context.Context, conn net.Conn) {
 			go pump(ctx, w, sub)
 			continue
 		}
-		result, perr := d.dispatch(ctx, req)
-		reply(w, req.ID, result, perr)
+		if concurrent[req.Method] {
+			go d.serve(ctx, w, req)
+			continue
+		}
+		d.serve(ctx, w, req)
 	}
+}
+
+// concurrent are the requests that only read and may be slow: they run
+// beside the connection's others, so a desk pull does not wait behind one.
+var concurrent = map[string]bool{"thread.stat": true}
+
+// serve answers one request, and logs one slow enough for a person to feel.
+func (d *Daemon) serve(ctx context.Context, w *connWriter, req proto.Request) {
+	t0 := time.Now()
+	result, perr := d.dispatch(ctx, req)
+	if took := time.Since(t0); took > 500*time.Millisecond {
+		d.svc.log.Printf("%s took %v", req.Method, took.Round(time.Millisecond))
+	}
+	reply(w, req.ID, result, perr)
 }
 
 func reply(w *connWriter, id string, result any, perr *proto.Error) {

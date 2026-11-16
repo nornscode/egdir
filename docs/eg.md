@@ -439,7 +439,7 @@ Each pulled pane shows its name and state along its top border
 brings them back to eg's pane, unzooming first if `f` zoomed.
 
 The desk follows the selection. When the cursor rests on an agent or a
-shell for 200 ms, its pane takes the place and size of the unpinned pane
+shell for 100 ms, its pane takes the place and size of the unpinned pane
 beside eg and the keys stay in eg: the one that was following becomes
 the stage for a moment, in place, and the new one swaps into it, so only
 the pane's content changes and the stage's column and any pins keep
