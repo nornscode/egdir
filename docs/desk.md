@@ -641,7 +641,9 @@ this one has been lived with.
   it: pulls and releases swap the stage, so it never moves.
 - eg keeps the one cursor: `l` or `→` moves it into the panel, `j` and
   `k` within it, `h` or `←` back. The desk follows it there as in the
-  list. `|` hides or shows the panel, remembered; it does not open when
+  list. `|` folds the panel to a 4-column strip, a mark and a count for
+  its diff, agents, shells, and services, and opens it again, remembered;
+  `l` opens a folded one. It does not open when
   the window cannot hold the list, a stage of 40, and the panel.
 - Not yet: a thread's title in its own words, a workspace's own services
   and tunnels (the list by place has them).

@@ -389,7 +389,7 @@ func (m *Model) actions() []Action {
 			m.rebuild()
 			return m.layoutChanged()
 		}},
-		{"view.panel", "Hide or show the panel at the right of the desk; remembered", func(m *Model) (bool, string) {
+		{"view.panel", "Fold the panel at the right of the desk to a strip, or open it; remembered", func(m *Model) (bool, string) {
 			if !m.byState {
 				return false, "the panel comes with the list by state (L)"
 			}

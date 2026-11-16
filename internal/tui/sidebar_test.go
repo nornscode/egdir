@@ -138,3 +138,38 @@ func TestWaitingCard(t *testing.T) {
 		t.Fatal("the selected card is not filled")
 	}
 }
+
+// | folds the panel to a strip of marks and counts, resizing its pane, and
+// l opens it again with the cursor inside.
+func TestPanelFolds(t *testing.T) {
+	m := mixedModel()
+	m.prefsPath = t.TempDir() + "/prefs.json"
+	press(m, "L")
+	m.panelPane = "%99"
+	var widths []int
+	m.resizePane = func(pane string, w int) error {
+		if pane == "%99" {
+			widths = append(widths, w)
+		}
+		return nil
+	}
+	for i, r := range m.rows {
+		if r.thread != nil {
+			m.cursor = i
+		}
+	}
+	run(m, m.togglePanel())
+	if !m.panelOff || len(widths) == 0 || widths[len(widths)-1] != panelStrip {
+		t.Fatalf("not folded: off %v widths %v", m.panelOff, widths)
+	}
+	strip := ansi.Strip(m.stripText())
+	for _, want := range []string{"‹", "✳", "❯"} {
+		if !strings.Contains(strip, want) {
+			t.Fatalf("strip has no %q:\n%s", want, strip)
+		}
+	}
+	press(m, "l")
+	if m.panelOff || !m.inPanel || widths[len(widths)-1] != panelWidth {
+		t.Fatalf("l did not open it: off %v in %v widths %v", m.panelOff, m.inPanel, widths)
+	}
+}

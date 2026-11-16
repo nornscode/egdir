@@ -1757,8 +1757,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.line.SetWidth(max(10, m.width-4))
 		m.input.SetWidth(max(10, m.width-6))
 		var panel tea.Cmd
-		if pane, resize := m.panelPane, m.resizePane; pane != "" && resize != nil {
-			panel = func() tea.Msg { _ = resize(pane, panelWidth); return nil }
+		if pane, resize, width := m.panelPane, m.resizePane, m.panelW(); pane != "" && resize != nil {
+			panel = func() tea.Msg { _ = resize(pane, width); return nil }
 		}
 		return m, tea.Batch(m.keepDeskWidth(), panel, m.ensurePanel())
 	case stateMsg:

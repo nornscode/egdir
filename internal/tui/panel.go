@@ -7,8 +7,10 @@ package tui
 // it and writes the lines to a file; the pane runs eg panel, which shows
 // the file. eg owns the keys: l or → moves the cursor into the panel, j and
 // k move within it, and the desk follows it there as it does in the list;
-// h or ← comes back. | hides or shows it, remembered. It is not opened when
-// the window is too narrow for the list, the stage, and the panel.
+// h or ← comes back. | folds it to a strip of what it holds, a mark and a
+// count for each part, and opens it again, remembered; l opens a folded
+// one. It is not opened when the window is too narrow for the list, the
+// stage, and the panel.
 
 import (
 	"context"
@@ -27,7 +29,18 @@ import (
 	"github.com/nornscode/egdir/internal/tmux"
 )
 
-const panelWidth = 36
+const (
+	panelWidth = 36
+	panelStrip = 4 // folded
+)
+
+// panelW is the panel's width, open or folded.
+func (m *Model) panelW() int {
+	if m.panelOff {
+		return panelStrip
+	}
+	return panelWidth
+}
 
 // panelEntry is one line of the panel. A line with an agent or an item is
 // one the cursor can rest on.
@@ -172,7 +185,7 @@ func (m *Model) panelEntries() []panelEntry {
 			out = append(out, panelEntry{key: "service:" + it.own.Component, item: it, line: func(w int, sel bool) string { return m.renderItem(it, w, sel) }})
 		}
 	}
-	out = append(out, blank, text(" "+keySt.Render("o")+dim.Render(" folder  ")+keySt.Render("d")+dim.Render(" diff  ")+keySt.Render("|")+dim.Render(" hide")))
+	out = append(out, blank, text(" "+keySt.Render("o")+dim.Render(" folder  ")+keySt.Render("d")+dim.Render(" diff  ")+keySt.Render("|")+dim.Render(" fold")))
 	return out
 }
 
@@ -204,13 +217,18 @@ func (m *Model) panelCount() int {
 	return n
 }
 
-// enterPanel moves the cursor into the panel, onto its first window.
+// enterPanel moves the cursor into the panel, onto its first window,
+// opening it when it is folded.
 func (m *Model) enterPanel() tea.Cmd {
 	if !m.panelShown() || m.panelCount() == 0 {
 		return nil
 	}
+	var cmd tea.Cmd
+	if m.panelOff {
+		cmd = m.togglePanel()
+	}
 	m.inPanel, m.panelSel = true, 0
-	return nil
+	return cmd
 }
 
 func (m *Model) leavePanel() tea.Cmd {
@@ -235,13 +253,61 @@ func (m *Model) panelText(w int) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
+// stripText is the folded panel: a mark and a count for each part of the
+// selected thread, the diff's repositories, its agents, shells, and
+// services, under a › that says it opens.
+func (m *Model) stripText() string {
+	lines := []string{"", " " + keySt.Render("‹")}
+	e, th := m.panelThread()
+	if th != nil {
+		moved := 0
+		for _, r := range m.stats[statKey(e, th)].repos {
+			if r.Added+r.Removed > 0 {
+				moved++
+			}
+		}
+		agents, shells, services := 0, 0, 0
+		for i := range e.state.Agents {
+			a := &e.state.Agents[i]
+			if a.ThreadID != th.ID || a.Lifecycle == model.LifecycleGone {
+				continue
+			}
+			if m.shellKind(e, a) {
+				shells++
+			} else {
+				agents++
+			}
+		}
+		for _, ws := range e.state.Workspaces {
+			for _, s := range ws.Services {
+				if ws.ID == th.WorkspaceID && s.ThreadID == th.ID {
+					services++
+				}
+			}
+		}
+		part := func(mark string, n int) {
+			if n > 0 {
+				lines = append(lines, "", " "+mark, " "+dim.Render(fmt.Sprint(n)))
+			}
+		}
+		part(addSt.Render("±"), moved)
+		part(claudeSt.Render("✳"), agents)
+		part(dim.Render("❯"), shells)
+		part(addSt.Render("ᛁ"), services)
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
 // writePanel gives the pane what the panel shows now, when that changed.
 func (m *Model) writePanel() {
 	if m.panelPane == "" || m.panelFile == "" {
 		return
 	}
 	s := ""
-	if m.byState {
+	switch {
+	case m.byState && m.panelOff:
+		s = m.stripText()
+	case m.byState:
 		s = m.panelText(panelWidth - 1)
 	}
 	if s == m.panelLast {
@@ -254,14 +320,14 @@ func (m *Model) writePanel() {
 	}
 }
 
-// ensurePanel opens the panel when the list is by state, the panel is
-// wanted, eg is on a desk with its stage, and the window has the room.
+// ensurePanel opens the panel, open or folded, when the list is by state,
+// eg is on a desk with its stage, and the window has the room.
 func (m *Model) ensurePanel() tea.Cmd {
 	d := m.deskEnv()
-	if !m.byState || m.panelOff || m.panelPane != "" || m.panelOpening || d == nil || d.client.Pane == "" || m.stage == "" || m.openPanel == nil {
+	if !m.byState || m.panelPane != "" || m.panelOpening || d == nil || d.client.Pane == "" || m.stage == "" || m.openPanel == nil {
 		return nil
 	}
-	if m.windowWidth != nil && m.windowWidth(d.client) < m.deskWidth()+40+panelWidth {
+	if m.windowWidth != nil && m.windowWidth(d.client) < m.deskWidth()+40+m.panelW() {
 		return nil
 	}
 	m.panelOpening = true
@@ -270,13 +336,13 @@ func (m *Model) ensurePanel() tea.Cmd {
 	}
 	m.panelLast = ""
 	_ = os.WriteFile(m.panelFile, nil, 0o644)
-	open, pane, file := m.openPanel, d.client.Pane, m.panelFile
+	open, pane, file, width := m.openPanel, d.client.Pane, m.panelFile, m.panelW()
 	return func() tea.Msg {
 		self, err := os.Executable()
 		if err != nil {
 			return panelOpened{err: err}
 		}
-		id, err := open(pane, fmt.Sprintf("%q panel %q %d", self, file, os.Getpid()), panelWidth)
+		id, err := open(pane, fmt.Sprintf("%q panel %q %d", self, file, os.Getpid()), width)
 		return panelOpened{pane: id, err: err}
 	}
 }
@@ -303,17 +369,24 @@ func (m *Model) closePanel() {
 	m.panelPane, m.panelLast, m.inPanel = "", "", false
 }
 
-// togglePanel hides or shows the panel, and remembers which.
+// togglePanel folds or opens the panel, and remembers which.
 func (m *Model) togglePanel() tea.Cmd {
 	m.panelOff = !m.panelOff
+	if m.panelOff {
+		m.inPanel = false
+	}
 	p := readPrefs(m.prefsPath)
 	p.PanelOff = m.panelOff
 	writePrefs(m.prefsPath, p)
-	if m.panelOff {
-		m.closePanel()
+	if m.panelPane == "" {
+		return m.ensurePanel()
+	}
+	m.writePanel()
+	pane, resize, width := m.panelPane, m.resizePane, m.panelW()
+	if resize == nil {
 		return nil
 	}
-	return m.ensurePanel()
+	return func() tea.Msg { _ = resize(pane, width); return nil }
 }
 
 // layoutChanged follows L: the panel comes with the list by state and
