@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nornscode/egdir/internal/proto"
+	tmuxpkg "github.com/nornscode/egdir/internal/tmux"
 )
 
 // popupWidth is the help popup's width for a window this wide.
@@ -88,6 +89,15 @@ func (m *Model) popupClosed(msg popupDone) tea.Cmd {
 	if msg.req.Kind == popupLauncher {
 		return m.launcherClosed(msg)
 	}
+	if msg.req.Kind == popupConfirm {
+		if !msg.ok {
+			return m.promptHere(m.prompt) // the popup never opened: ask on the footer
+		}
+		if msg.res.Submit {
+			return m.submitPrompt("y")
+		}
+		return nil
+	}
 	if msg.req.Kind == popupEditor {
 		if !msg.ok {
 			return nil // the line never left the prompt
@@ -127,7 +137,7 @@ func (m *Model) popupItems(all []Action) []popupItem {
 // displayPopup runs command in a popup on the client eg runs in, height
 // chosen for the client's. It returns when the popup closes, so it runs off
 // the TUI's loop.
-func displayPopup(socket string, client proto.ClientInfo, height func(clientHeight int) int, command string) error {
+func displayPopup(socket string, client proto.ClientInfo, width, height func(client int) int, command string) error {
 	tmux := func(args ...string) *exec.Cmd {
 		if socket != "" {
 			args = append([]string{"-L", socket}, args...)
@@ -142,7 +152,7 @@ func displayPopup(socket string, client proto.ClientInfo, height func(clientHeig
 			wh, _ = strconv.Atoi(f[1])
 		}
 	}
-	args := []string{"display-popup", "-E", "-w", strconv.Itoa(popupWidth(ww)), "-h", strconv.Itoa(height(wh)), "-T", " eg "}
+	args := []string{"display-popup", "-E", "-w", strconv.Itoa(width(ww)), "-h", strconv.Itoa(height(wh)), "-T", "#[fg=" + tmuxpkg.ThemeViolet + ",bold] eg "}
 	if client.TTY != "" {
 		args = append(args, "-c", client.TTY)
 	}
@@ -167,7 +177,7 @@ func popupTmux(socket string) func(client proto.ClientInfo, lines []string) erro
 		f.Close()
 		// The pager removes the file once it has read it.
 		height := func(wh int) int { return max(10, min(wh-4, len(lines)+2)) }
-		if err := displayPopup(socket, client, height, fmt.Sprintf("%q pager --rm %q", self, f.Name())); err != nil {
+		if err := displayPopup(socket, client, popupWidth, height, fmt.Sprintf("%q pager --rm %q", self, f.Name())); err != nil {
 			os.Remove(f.Name())
 			return err
 		}
@@ -182,15 +192,18 @@ func modalTmux(socket string) func(client proto.ClientInfo, kind, dir string) er
 		if err != nil {
 			return err
 		}
-		tall := 26
+		tall, wide := 26, popupWidth
 		switch kind {
+		case popupConfirm:
+			tall = 8
+			wide = func(cw int) int { return min(60, popupWidth(cw)) }
 		case popupEditor:
 			tall = 12
 		case popupLauncher:
 			tall = 14
 		}
 		height := func(wh int) int { return max(8, min(wh-4, tall)) }
-		return displayPopup(socket, client, height, fmt.Sprintf("%q popup %q", self, dir))
+		return displayPopup(socket, client, wide, height, fmt.Sprintf("%q popup %q", self, dir))
 	}
 }
 

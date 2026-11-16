@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nornscode/egdir/internal/model"
@@ -152,9 +153,13 @@ func (m *Model) renderGroup(r row, w int, selected bool) string {
 	count := fmt.Sprint(r.count)
 	plain := " " + label + strings.Repeat(" ", max(1, w-1-ansi.StringWidth(label)-len(count))) + count
 	if selected {
-		return cursorSt.Render(ansi.Truncate(plain, w, ""))
+		return selRow(ansi.Truncate(plain, w, ""))
 	}
-	return dim.Render(plain)
+	st := map[string]lipgloss.Style{groupNeeds: attnSt, groupWorking: keySt}[r.group]
+	if r.group == groupSettled {
+		st = dim
+	}
+	return " " + st.Render(label) + dim.Render(strings.TrimPrefix(plain, " "+label))
 }
 
 // renderCard is a card's first line: the state's glyph, the thread, and
@@ -192,7 +197,7 @@ func (m *Model) renderCard(r row, w int, selected bool) string {
 	gap := strings.Repeat(" ", max(1, w-5-ansi.StringWidth(name)-rightW))
 	plain := lead + mark + " " + glyph + " " + name + gap + right
 	if selected {
-		return cursorSt.Render(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
+		return selRow(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
 	}
 	if r.dim {
 		return dim.Render(plain)

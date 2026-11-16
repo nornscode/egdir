@@ -349,3 +349,36 @@ func TestPromptTalksOnlyToTheSelectedAgent(t *testing.T) {
 		t.Fatalf("a path to an agent: %v", f.methods())
 	}
 }
+
+// A yes or no is asked in a small popup over the desk: the question, what
+// follows, y and n. n keeps it; y does it.
+func TestConfirmInAPopup(t *testing.T) {
+	for _, key := range []string{"n", "y"} {
+		var screen []string
+		m, f := popupModel(t, func(p *modal) {
+			if p.req.Kind != popupConfirm {
+				t.Fatalf("request: %+v", p.req)
+			}
+			screen = popupScreen(p)
+			popupPress(p, key)
+		})
+		for i, r := range m.rows {
+			if r.thread != nil {
+				m.cursor = i
+			}
+		}
+		run(m, m.openPrompt(promptCloseThread))
+		text := strings.Join(screen, "\n")
+		for _, want := range []string{"close thread fix-login?", "the branch stays", "y close", "n keep it"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("no %q in\n%s", want, text)
+			}
+		}
+		if m.mode != modeNav {
+			t.Fatalf("%s: eg's footer asked too: mode %v", key, m.mode)
+		}
+		if _, closed := f.last("thread.close"); closed != (key == "y") {
+			t.Fatalf("%s: thread.close called %v: %v", key, closed, f.methods())
+		}
+	}
+}

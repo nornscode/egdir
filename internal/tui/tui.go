@@ -323,11 +323,11 @@ func Run(cfg config.Config, envs []Host) error {
 func newModel(cfg config.Config) *Model {
 	line := textinput.New()
 	line.Prompt = "> "
-	line.SetStyles(textinput.DefaultDarkStyles())
+	line.SetStyles(inputStyles())
 	line.SetVirtualCursor(false)
 	input := textinput.New()
 	input.Prompt = "> "
-	input.SetStyles(textinput.DefaultDarkStyles())
+	input.SetStyles(inputStyles())
 	input.SetVirtualCursor(false)
 	m := &Model{cfg: cfg, keys: bindings(cfg.Keys), line: line, input: input, focus: focusPrompt, dial: dialEnv, forward: forwardSSH, settleDelay: settleDelay}
 	m.byState = cfg.Tmux.Sidebar == "state"
@@ -2201,28 +2201,45 @@ func (m *Model) paletteHere(query, prompt string, choices []Action) tea.Cmd {
 	return m.input.Focus()
 }
 
-func (m *Model) openPrompt(kind promptKind) tea.Cmd {
-	m.mode, m.prompt = modePrompt, kind
-	m.input.SetValue("")
+// confirmFor is a question answered y or n: what it asks, what follows a
+// yes, and the verb y stands for. ok is false for a prompt that wants text.
+func (m *Model) confirmFor(kind promptKind) (ask, what, verb string, ok bool) {
 	switch kind {
 	case promptStopWorkspace:
-		ws := m.selectedWorkspace()
-		m.input.Prompt = "stop workspace " + ws.Name + "? its session closes; the folder and its threads stay. "
-		m.input.Placeholder = "y to stop, anything else keeps it"
+		return "stop workspace " + m.selectedWorkspace().Name + "?", "its session closes; the folder and its threads stay.", "stop", true
 	case promptRmWorkspace:
-		ws := m.selectedWorkspace()
-		m.input.Prompt = "forget workspace " + ws.Name + "? its session closes and eg drops it; the folder stays. "
-		m.input.Placeholder = "y to forget, anything else keeps it"
+		return "forget workspace " + m.selectedWorkspace().Name + "?", "its session closes and eg drops it; the folder stays.", "forget", true
+	case promptKill:
+		return "close " + m.selected().Name + "?", "what runs in it ends.", "close", true
+	case promptCloseThread:
+		return "close thread " + m.selectedThread().Name + "?", "its windows close and its worktrees go; the branch stays.", "close", true
+	}
+	return "", "", "", false
+}
+
+// openPrompt asks for kind: a yes or no in a popup over the desk where
+// one can open, anything else on the footer line.
+func (m *Model) openPrompt(kind promptKind) tea.Cmd {
+	if ask, what, verb, ok := m.confirmFor(kind); ok && m.canPopup() {
+		m.prompt = kind
+		return m.startModal(popupReq{Kind: popupConfirm, Prompt: ask, Text: what, Query: verb}, nil)
+	}
+	return m.promptHere(kind)
+}
+
+// promptHere asks for kind on the footer line.
+func (m *Model) promptHere(kind promptKind) tea.Cmd {
+	m.mode, m.prompt = modePrompt, kind
+	m.input.SetValue("")
+	if ask, what, verb, ok := m.confirmFor(kind); ok {
+		m.input.Prompt = ask + " " + what + " "
+		m.input.Placeholder = "y to " + verb + ", anything else keeps it"
+		return m.input.Focus()
+	}
+	switch kind {
 	case promptRename:
 		m.input.Prompt = "rename " + m.selected().Name + " to: "
 		m.input.Placeholder = "a tmux window name"
-	case promptKill:
-		m.input.Prompt = "close " + m.selected().Workspace + "/" + m.selected().Name + " and end what runs in it? "
-		m.input.Placeholder = "y to close, anything else keeps it"
-	case promptCloseThread:
-		th := m.selectedThread()
-		m.input.Prompt = "close thread " + th.Name + "? its windows close and its worktrees go; the branch stays. "
-		m.input.Placeholder = "y to close, anything else keeps it"
 	case promptComment:
 		m.input.Prompt = "comment on " + m.reviewThread().Name + ": "
 		m.input.Placeholder = "[file:line] what to change    e.g. demo/store.go:42 keep the old name"

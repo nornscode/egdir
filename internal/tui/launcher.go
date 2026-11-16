@@ -332,11 +332,12 @@ type launchStepper struct {
 func (p *modal) startLauncher(ahead string) {
 	p.ls = &launchStepper{answers: map[string]string{}}
 	p.filter = textinput.New()
-	p.filter.SetStyles(textinput.DefaultDarkStyles())
+	p.filter.SetStyles(inputStyles())
 	p.filter.SetVirtualCursor(false)
 	p.area = textarea.New()
 	p.area.Prompt = ""
 	p.area.ShowLineNumbers = false
+	p.area.SetStyles(areaStyles())
 	p.area.CharLimit = 0
 	p.area.KeyMap.InsertNewline.SetEnabled(false)
 	p.area.SetVirtualCursor(false)

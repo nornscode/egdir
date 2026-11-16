@@ -505,6 +505,16 @@ func (s Server) NewGroupedSession(ctx context.Context, name, target string) erro
 	return err
 }
 
+// The theme's colours, shared with the TUI: eg's borders and popups are
+// tmux's to draw.
+const (
+	ThemeAccent = "#7dcfff"
+	ThemeViolet = "#bb9af7"
+	ThemeAmber  = "#e0af68"
+	ThemeMuted  = "#565f89"
+	ThemeBorder = "#3b4261"
+)
+
 // StyleServer sets up a server that is eg's own: no status line (eg draws
 // its own header and footer), the mouse on, and prefix+returnKey running
 // `exe back` for the client that pressed it. Options set here override
@@ -518,8 +528,13 @@ func (s Server) StyleServer(ctx context.Context, exe, returnKey string) error {
 		// cursor says where the keys are.
 		{"set-option", "-g", "pane-border-lines", "single"},
 		{"set-option", "-g", "pane-border-indicators", "off"},
-		{"set-option", "-g", "pane-border-style", "fg=#3a3a3a,bg=default"},
-		{"set-option", "-g", "pane-active-border-style", "fg=#3a3a3a,bg=default"},
+		{"set-option", "-g", "pane-border-style", "fg=" + ThemeBorder + ",bg=default"},
+		{"set-option", "-g", "pane-active-border-style", "fg=" + ThemeBorder + ",bg=default"},
+		// Popups sit on the terminal's own background, not tmux 3.8's grey,
+		// in a rounded cyan frame.
+		{"set-option", "-g", "popup-style", "bg=default,fg=default"},
+		{"set-option", "-g", "popup-border-style", "fg=" + ThemeAccent + ",bg=default"},
+		{"set-option", "-g", "popup-border-lines", "rounded"},
 		{"set-option", "-g", "mouse", "on"},
 		{"set-option", "-g", "focus-events", "on"},
 		{"set-option", "-g", "renumber-windows", "on"},

@@ -396,7 +396,9 @@ follow it and what each does.
 There is no pane mirror, no conversation panel, and the supervisor has
 no screen stream: an agent is its own pane, on the desk or attached. The
 input box, its menus, and `AskUserQuestion`'s options are answered there. Closing a thread from the TUI asks first, naming the thread, and
-runs `thread.close`.
+runs `thread.close`. A yes-or-no question (close, stop, forget) opens in
+a small popup over the desk, `y` or `n`, and on the footer line where no
+popup can open.
 
 Attach mode, `f`, hands your whole terminal to the agent's real pane
 for when you want scrollback, copy mode, or the full width. `prefix g`

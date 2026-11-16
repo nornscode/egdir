@@ -20,7 +20,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nornscode/egdir/internal/model"
@@ -29,11 +28,6 @@ import (
 )
 
 const panelWidth = 36
-
-var (
-	addSt = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
-	delSt = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
-)
 
 // panelEntry is one line of the panel. A line with an agent or an item is
 // one the cursor can rest on.
@@ -91,9 +85,9 @@ func (m *Model) panelEntries() []panelEntry {
 		return panelEntry{line: func(w int, _ bool) string { return ansi.Truncate(s, w, "…") }}
 	}
 	blank := text("")
-	heading := func(s string) panelEntry { return text(dim.Render(" " + s)) }
+	heading := func(s string) panelEntry { return text(titleSt.Render(" " + s)) }
 	var out []panelEntry
-	out = append(out, text(" "+bold.Render(th.Name)))
+	out = append(out, text(" "+nameSt.Render(th.Name)))
 	where := th.Workspace + " · " + e.Name
 	if th.Branch != "" && th.Branch != th.Name {
 		where = th.Branch + " · " + where
@@ -178,7 +172,7 @@ func (m *Model) panelEntries() []panelEntry {
 			out = append(out, panelEntry{key: "service:" + it.own.Component, item: it, line: func(w int, sel bool) string { return m.renderItem(it, w, sel) }})
 		}
 	}
-	out = append(out, blank, text(dim.Render(" o folder · d diff · | hide")))
+	out = append(out, blank, text(" "+keySt.Render("o")+dim.Render(" folder  ")+keySt.Render("d")+dim.Render(" diff  ")+keySt.Render("|")+dim.Render(" hide")))
 	return out
 }
 

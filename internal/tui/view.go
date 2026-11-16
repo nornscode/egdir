@@ -7,35 +7,11 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nornscode/egdir/internal/config"
 	"github.com/nornscode/egdir/internal/model"
 	"github.com/nornscode/egdir/internal/proto"
-)
-
-var (
-	dim      = lipgloss.NewStyle().Faint(true)
-	bold     = lipgloss.NewStyle().Bold(true)
-	headerSt = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("4"))
-	promptSt = lipgloss.NewStyle().Foreground(lipgloss.Color("4")) // the prompt, and the lines a person typed
-	cursorSt = lipgloss.NewStyle().Reverse(true)
-	attnSt   = lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true)
-	errSt    = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
-	colors   = map[model.Activity]lipgloss.Style{
-		model.ActivityWorking:     lipgloss.NewStyle().Foreground(lipgloss.Color("6")),
-		model.ActivityWaiting:     lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true),
-		model.ActivityIdle:        lipgloss.NewStyle().Foreground(lipgloss.Color("2")),
-		model.ActivityDone:        lipgloss.NewStyle().Faint(true),
-		model.ActivityFailed:      lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Bold(true),
-		model.ActivityUnknown:     lipgloss.NewStyle().Faint(true),
-		model.ActivityInterrupted: lipgloss.NewStyle().Foreground(lipgloss.Color("5")),
-	}
-	glyphs = map[model.Activity]string{
-		model.ActivityWorking: "●", model.ActivityWaiting: "◆", model.ActivityIdle: "○",
-		model.ActivityDone: "·", model.ActivityFailed: "✕", model.ActivityUnknown: "·", model.ActivityInterrupted: "◌",
-	}
 )
 
 // Geometry. The prompt and the footer are the two lines that are always
@@ -250,7 +226,7 @@ func (m *Model) renderWorkspace(r row, w int, selected bool) string {
 	name = ansi.Truncate(name, nameW, "…")
 	plain := name + strings.Repeat(" ", max(1, w-ansi.StringWidth(name)-stateW)) + state
 	if selected {
-		return cursorSt.Render(ansi.Truncate(plain, w, "…"))
+		return selRow(ansi.Truncate(plain, w, "…"))
 	}
 	if r.dim {
 		return dim.Render(plain)
@@ -323,7 +299,7 @@ func (m *Model) renderThread(r row, w int, selected bool) string {
 	}
 	plain := lead + mark + " " + glyph + " " + name + " " + whatCol + " " + ageCol
 	if selected {
-		return cursorSt.Render(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
+		return selRow(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
 	}
 	if r.dim {
 		return dim.Render(plain)
@@ -453,7 +429,7 @@ func (m *Model) renderAgent(e *env, a *proto.AgentView, w int, selected bool, in
 	lead := m.deskLead(a) // a bar marks a pane on the desk, beside eg
 	if selected {
 		plain := pad + lead + mark + " " + glyph + " " + name + " " + stateCol + " " + ageCol
-		return cursorSt.Render(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
+		return selRow(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
 	}
 	if mark == "!" {
 		mark = attnSt.Render(mark)
@@ -470,7 +446,7 @@ func (m *Model) renderEnv(e *env, w int, selected bool) string {
 	}
 	label := ansi.Truncate(arrow+" "+e.Name, w, "…")
 	if selected {
-		return cursorSt.Render(label + strings.Repeat(" ", max(0, w-ansi.StringWidth(label))))
+		return selRow(label + strings.Repeat(" ", max(0, w-ansi.StringWidth(label))))
 	}
 	if e.Err != "" {
 		return dim.Render(label)
@@ -499,7 +475,7 @@ func (m *Model) renderItem(it *item, w int, selected bool) string {
 		}
 		plain := ansi.Truncate(lead+arrow+" "+label, w, "…")
 		if selected {
-			return cursorSt.Render(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
+			return selRow(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
 		}
 		return dim.Render(plain)
 	case "service":
@@ -542,7 +518,7 @@ func (m *Model) renderItem(it *item, w int, selected bool) string {
 	}
 	plain = ansi.Truncate(plain, w, "…")
 	if selected {
-		return cursorSt.Render(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
+		return selRow(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
 	}
 	return dim.Render(plain)
 }
@@ -626,7 +602,7 @@ func (m *Model) viewPalette(h int) string {
 		}
 		if i == m.paletteIdx {
 			plain := ansi.Strip(line)
-			line = cursorSt.Render(plain + strings.Repeat(" ", max(0, m.width-ansi.StringWidth(plain))))
+			line = selRow(plain + strings.Repeat(" ", max(0, m.width-ansi.StringWidth(plain))))
 		}
 		b.WriteString(ansi.Truncate(line, m.width, "…") + "\n")
 		shown++
@@ -748,7 +724,7 @@ func (m *Model) viewFooter() string {
 	}
 	// ? and q, always, and while no flash wants the room the keys that
 	// matter for the selected row.
-	hint := func(key, label string) string { return bold.Render(key) + dim.Render(" "+label) }
+	hint := func(key, label string) string { return keySt.Render(key) + dim.Render(" "+label) }
 	keys := " " + hint(m.cfg.KeyFor("help.toggle"), "help") + "  " + hint(m.cfg.KeyFor("app.quit"), "quit")
 	if m.pendingKey != "" {
 		return ansi.Truncate(m.viewPending(), m.width, "…")
