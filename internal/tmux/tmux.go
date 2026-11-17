@@ -315,7 +315,10 @@ func (s Server) SplitPane(ctx context.Context, dst, dir, shellCommand string, ho
 // BreakPane makes src the only pane of a new window named name at the end
 // of session, and returns the window's id.
 func (s Server) BreakPane(ctx context.Context, src, session, name string) (string, error) {
-	if _, err := s.run(ctx, "break-pane", "-d", "-s", src, "-t", session+":", "-n", name); err != nil {
+	if err := s.keepDrawer(ctx, src, false, func() error {
+		_, err := s.run(ctx, "break-pane", "-d", "-s", src, "-t", session+":", "-n", name)
+		return err
+	}); err != nil {
 		return "", err
 	}
 	return s.Display(ctx, src, "#{window_id}")
@@ -341,10 +344,156 @@ func (s Server) LowestPane(ctx context.Context, window string) string {
 	return best
 }
 
-// SpreadPanes spreads pane and the panes beside it evenly (select-layout -E).
+// SpreadPanes spreads pane and the panes beside it evenly (select-layout -E),
+// all but eg's own under them: the drawer keeps its height (keepDrawer),
+// and the panes over it share the rest evenly.
 func (s Server) SpreadPanes(ctx context.Context, pane string) error {
-	_, err := s.run(ctx, "select-layout", "-E", "-t", pane)
-	return err
+	return s.keepDrawer(ctx, pane, true, func() error {
+		_, err := s.run(ctx, "select-layout", "-E", "-t", pane)
+		return err
+	})
+}
+
+// keepDrawer runs f, a change to the panes of pane's window, and gives the
+// drawer under the stage (and what it holds) back the heights it had: a
+// spread evens it out with the stage's panes, and a pane leaving the
+// column gives its rows to the one under it. The pane over the drawer takes
+// the difference; with even, the panes of its column then share it. A
+// change to the drawer itself is left as it is.
+func (s Server) keepDrawer(ctx context.Context, pane string, even bool, f func() error) error {
+	before := s.drawerStack(ctx, pane)
+	for _, b := range before {
+		if b.id == pane {
+			before = nil
+		}
+	}
+	if err := f(); err != nil || len(before) == 0 {
+		return err
+	}
+	want := map[string]int{}
+	for _, b := range before {
+		want[b.id] = b.height
+	}
+	s.fitDrawer(ctx, before[0].id, want, even)
+	return nil
+}
+
+// FitDrawer sets the heights of the drawer under the stage and what it
+// holds, by pane, from the pane over them: what a resize of the window
+// spread among every pane goes back to the stage.
+func (s Server) FitDrawer(ctx context.Context, want map[string]int) {
+	for pane := range want {
+		s.fitDrawer(ctx, pane, want, false)
+		return
+	}
+}
+
+func (s Server) fitDrawer(ctx context.Context, pane string, want map[string]int, even bool) {
+	after := s.drawerStack(ctx, pane)
+	if len(after) != len(want) {
+		return
+	}
+	extra := 0
+	for _, a := range after {
+		h, ok := want[a.id]
+		if !ok {
+			return
+		}
+		extra += a.height - h
+	}
+	if extra == 0 {
+		return
+	}
+	// The pane over the stack grows into what it was given (or gives back
+	// what it lacks), taking from the first under it before the next; then
+	// each but the last is set, against the one below, which ends at its
+	// height too.
+	column := s.columnOver(ctx, after[0])
+	if len(column) == 0 {
+		return
+	}
+	over := column[len(column)-1]
+	_, _ = s.run(ctx, "resize-pane", "-t", over.id, "-y", strconv.Itoa(over.height+extra))
+	for _, a := range after[:len(after)-1] {
+		_, _ = s.run(ctx, "resize-pane", "-t", a.id, "-y", strconv.Itoa(want[a.id]))
+	}
+	if even && len(column) > 1 {
+		// Each but the last moves only the border under it.
+		rows := extra
+		for _, c := range column {
+			rows += c.height
+		}
+		each := rows / len(column)
+		for _, c := range column[:len(column)-1] {
+			_, _ = s.run(ctx, "resize-pane", "-t", c.id, "-y", strconv.Itoa(each))
+		}
+	}
+}
+
+// box is a pane's place in its window.
+type box struct {
+	id                       string
+	top, left, width, height int
+	panel                    bool
+}
+
+func (s Server) boxes(ctx context.Context, pane string) []box {
+	out, err := s.run(ctx, "list-panes", "-t", pane, "-F",
+		"#{pane_id}"+sep+"#{pane_top}"+sep+"#{pane_left}"+sep+"#{pane_width}"+sep+"#{pane_height}"+sep+"#{@eg_panel}")
+	if err != nil {
+		return nil
+	}
+	var all []box
+	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		f := strings.Split(line, sep)
+		if len(f) != 6 {
+			continue
+		}
+		n := func(i int) int { v, _ := strconv.Atoi(f[i]); return v }
+		all = append(all, box{id: f[0], top: n(1), left: n(2), width: n(3), height: n(4), panel: f[5] != ""})
+	}
+	return all
+}
+
+// drawerStack is eg's panes under the stage, top first: the drawer and
+// what it holds. The panel at the right starts at the window's top, as eg
+// and the stage do, and is not one.
+func (s Server) drawerStack(ctx context.Context, pane string) []box {
+	all := s.boxes(ctx, pane)
+	top := -1
+	for _, b := range all {
+		if top < 0 || b.top < top {
+			top = b.top
+		}
+	}
+	var out []box
+	for _, b := range all {
+		if b.panel && b.top > top {
+			out = append(out, b)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].top < out[j].top })
+	return out
+}
+
+// columnOver is the panes stacked over b, top first, each just over the
+// next with only a border between: the stage's column over the drawer.
+func (s Server) columnOver(ctx context.Context, b box) []box {
+	all := s.boxes(ctx, b.id)
+	var column []box
+	for at := b; ; {
+		found := false
+		for _, o := range all {
+			if !o.panel && o.top+o.height+1 == at.top && o.left == b.left && o.width == b.width {
+				column = append([]box{o}, column...)
+				at, found = o, true
+				break
+			}
+		}
+		if !found {
+			return column
+		}
+	}
 }
 
 // SelectPane makes pane the active one of its window.
@@ -354,9 +503,12 @@ func (s Server) SelectPane(ctx context.Context, pane string) error {
 }
 
 // KillPane closes one pane; its window closes with it when it was the last.
+// A desk's drawer keeps its height (keepDrawer).
 func (s Server) KillPane(ctx context.Context, pane string) error {
-	_, err := s.run(ctx, "kill-pane", "-t", pane)
-	return err
+	return s.keepDrawer(ctx, pane, false, func() error {
+		_, err := s.run(ctx, "kill-pane", "-t", pane)
+		return err
+	})
 }
 
 // Zoom makes pane fill its window; Unzoom restores the window's layout.
