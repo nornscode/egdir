@@ -2,12 +2,12 @@ package tui
 
 // The drawer: with the list by state, a pane under the stage that holds
 // eg's prompt, so the line is typed where the agent it goes to is. Folded
-// it is that one line; open it also holds two tabs above it, the selected
-// thread's shell (its last lines; s brings the shell itself) and its
-// workspace's numbers. Like the panel, eg draws it and writes the lines to
-// a file that the pane, running eg panel, shows; the keys stay with eg. _
-// folds or opens it, remembered, and ` switches the tab. While it is up,
-// eg's own pane has no prompt line.
+// it is that one line; open it also holds two tabs under it, the selected
+// thread's shell, live (drawershell.go), and its workspace's numbers. Like
+// the panel, eg draws its lines and writes them to a file that the pane,
+// running eg panel, shows; the keys stay with eg until s puts them in the
+// shell. _ folds or opens it, remembered, and ` switches the tab. While it
+// is up, eg's own pane has no prompt line.
 
 import (
 	"fmt"
@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -34,12 +33,6 @@ const (
 type drawerOpened struct {
 	pane string
 	err  error
-}
-
-type drawerTick struct{}
-
-type peekMsg struct {
-	agent, text string
 }
 
 // drawerShown says whether the prompt lives in the drawer now.
@@ -87,11 +80,18 @@ func (m *Model) drawerOpened(msg drawerOpened) tea.Cmd {
 	}
 	m.drawerPane = msg.pane
 	m.writeDrawer()
-	return m.drawerPoll()
+	return nil
 }
 
 // closeDrawer takes the pane away; removing the file ends eg panel.
 func (m *Model) closeDrawer() {
+	if m.shellPane != "" && m.killPane != nil {
+		_ = m.killPane(m.shellPane)
+	}
+	m.shellPane, m.shellKey, m.shellBusy = "", "", false
+	if release := m.releaseShellViewer(); release != nil {
+		release()
+	}
 	if m.drawerPane != "" && m.killPane != nil {
 		_ = m.killPane(m.drawerPane)
 	}
@@ -116,7 +116,7 @@ func (m *Model) toggleDrawer() tea.Cmd {
 	if resize != nil {
 		cmd = func() tea.Msg { _ = resize(pane, h); return nil }
 	}
-	return tea.Batch(cmd, m.drawerPoll())
+	return cmd
 }
 
 // nextTab switches the drawer's tab, opening it if it is folded.
@@ -130,7 +130,7 @@ func (m *Model) nextTab() tea.Cmd {
 		return m.toggleDrawer()
 	}
 	m.writeDrawer()
-	return m.drawerPoll()
+	return nil
 }
 
 func (m *Model) tab() string {
@@ -170,10 +170,11 @@ func (m *Model) writeDrawer() {
 	}
 }
 
-// drawerText is the drawer: open, its tabs and what the tab shows; then
-// the prompt line, with a cursor drawn in while the keys are its.
+// drawerText is the drawer: the prompt line, with a cursor drawn in while
+// the keys are its; open, the tabs under it and what the tab shows, unless
+// that is the live shell, in its own pane below.
 func (m *Model) drawerText(w int) string {
-	var lines []string
+	lines := []string{m.drawerPrompt(w)}
 	if m.drawerUp {
 		var tabs string
 		for _, t := range []struct{ key, label string }{{tabShell, "❯ shell"}, {tabStats, "▤ stats"}} {
@@ -184,18 +185,22 @@ func (m *Model) drawerText(w int) string {
 			}
 		}
 		hint := keySt.Render("`") + dim.Render(" switches  ") + keySt.Render("_") + dim.Render(" folds")
+		if m.shellLive() {
+			hint = keySt.Render(m.keysFor("thread.shell")) + dim.Render(" types in it  ") + hint
+		}
 		lines = append(lines, padLine(" "+tabs, hint+" ", w))
-		body := m.statsLines(w)
-		if m.tab() == tabShell {
-			body = m.shellLines(w)
+		if !m.shellLive() {
+			body := m.statsLines(w)
+			if m.tab() == tabShell {
+				body = m.shellLines(w)
+			}
+			room := drawerOpen - 2
+			for len(body) < room {
+				body = append(body, "")
+			}
+			lines = append(lines, body[len(body)-room:]...)
 		}
-		room := drawerOpen - 2
-		for len(body) < room {
-			body = append(body, "")
-		}
-		lines = append(lines, body[len(body)-room:]...)
 	}
-	lines = append(lines, m.drawerPrompt(w))
 	return strings.Join(lines, "\n") + "\n"
 }
 
@@ -220,22 +225,19 @@ func (m *Model) drawerPrompt(w int) string {
 	return ansi.Truncate(line, w, "…")
 }
 
-// shellLines is the selected thread's shell: its last lines as last read.
+// shellLines is what the shell tab says when the shell cannot be live
+// there: none in the thread, or it is on the stage.
 func (m *Model) shellLines(w int) []string {
 	e, a := m.drawerShell()
-	if a == nil {
-		return []string{"", dim.Render(" no shell in this thread; c opens one")}
+	switch {
+	case e == nil:
+		return []string{"", dim.Render(" select a thread")}
+	case a == nil:
+		return []string{"", dim.Render(" no shell in this thread; " + m.keysFor("thread.shell") + " opens one")}
+	case m.atDesk(a):
+		return []string{"", dim.Render(" " + a.Name + " is on the stage")}
 	}
-	text := strings.TrimRight(m.peeks[e.Name+"/"+a.ID], "\n ")
-	if text == "" {
-		return []string{"", dim.Render(" " + a.Name)}
-	}
-	var out []string
-	for _, l := range strings.Split(text, "\n") {
-		out = append(out, ansi.Truncate(" "+strings.TrimRight(l, " "), w, "…"))
-	}
-	out[len(out)-1] += dim.Render("   s opens it")
-	return out
+	return []string{"", dim.Render(" " + a.Name + " …")}
 }
 
 // drawerShell is the selected thread's first shell.
@@ -321,47 +323,6 @@ func (m *Model) statsLines(w int) []string {
 		}
 	}
 	return out
-}
-
-// drawerPoll reads the shell's last lines once a second while the drawer
-// shows them.
-func (m *Model) drawerPoll() tea.Cmd {
-	if m.drawerPolling || !m.drawerShown() || !m.drawerUp || m.tab() != tabShell {
-		return nil
-	}
-	m.drawerPolling = true
-	return tea.Batch(m.peekShell(), tea.Tick(time.Second, func(time.Time) tea.Msg { return drawerTick{} }))
-}
-
-func (m *Model) drawerTicked() tea.Cmd {
-	m.drawerPolling = false
-	return m.drawerPoll()
-}
-
-func (m *Model) peekShell() tea.Cmd {
-	e, a := m.drawerShell()
-	if a == nil {
-		return nil
-	}
-	c := m.dial(e)
-	if c == nil {
-		return nil
-	}
-	key, id := e.Name+"/"+a.ID, a.ID
-	return func() tea.Msg {
-		var res proto.PeekResult
-		if err := c("agent.peek", proto.PeekParams{AgentRef: proto.AgentRef{Agent: id}, Lines: drawerOpen}, &res); err != nil {
-			return nil
-		}
-		return peekMsg{agent: key, text: res.Text}
-	}
-}
-
-func (m *Model) gotPeek(msg peekMsg) {
-	if m.peeks == nil {
-		m.peeks = map[string]string{}
-	}
-	m.peeks[msg.agent] = msg.text
 }
 
 // padLine puts l at the left and r at the right of a line w wide.

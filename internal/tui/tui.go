@@ -157,8 +157,14 @@ type Model struct {
 	// The drawer (drawer.go): its pane and file, open or folded, its tab,
 	// and the shells' last lines as read.
 	drawerPane, drawerFile, drawerLast, drawerTab string
-	drawerOpening, drawerUp, drawerPolling        bool
-	peeks                                         map[string]string
+	// the drawer's live shell (drawershell.go): its pane, the shell it
+	// shows as "host/agent id", and the viewer it attaches to
+	shellPane, shellKey, shellHost, shellSession string
+	shellBusy                                    bool
+	respawnPane                                  func(pane, command string) error
+	selectPane                                   func(pane string) error
+	fitDrawer                                    func(want map[string]int)
+	drawerOpening, drawerUp                      bool
 	// The tracker (ping.go): how many needed a person when last looked,
 	// and the frames of the ping left.
 	attnSeen, pingLeft int
@@ -298,6 +304,9 @@ func Run(cfg config.Config, envs []Host) error {
 	m.openPanel = openPanelTmux(cfg.Tmux.SocketName)
 	m.openDrawer = openDrawerTmux(cfg.Tmux.SocketName)
 	m.resizeHeight = resizeHeightTmux(cfg.Tmux.SocketName)
+	m.respawnPane = respawnTmux(cfg.Tmux.SocketName)
+	m.selectPane = selectPaneTmux(cfg.Tmux.SocketName)
+	m.fitDrawer = fitDrawerTmux(cfg.Tmux.SocketName)
 	m.killPane = killPaneTmux(cfg.Tmux.SocketName)
 	m.resizePane = resizeTmux(cfg.Tmux.SocketName)
 	m.popup = popupTmux(cfg.Tmux.SocketName)
@@ -1527,7 +1536,7 @@ func (m *Model) newShell() tea.Cmd {
 // there, it comes onto the desk with the keys in it (shellOpened).
 func (m *Model) threadShell() tea.Cmd {
 	th := m.selectedThread()
-	if th == nil {
+	if th == nil || m.enterShell() {
 		return nil
 	}
 	e := m.env()
@@ -1757,8 +1766,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.inPanel = false // its thread left the cursor, or its window went
 	}
 	m.writePanel()
+	shell := m.syncShell()
 	m.writeDrawer()
-	return mm, tea.Batch(cmd, m.maybeStat(), m.maybePing())
+	return mm, tea.Batch(cmd, shell, m.maybeStat(), m.maybePing())
 }
 
 func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -1770,13 +1780,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.panelOpened(msg)
 	case drawerOpened:
 		return m, m.drawerOpened(msg)
-	case drawerTick:
-		return m, m.drawerTicked()
+	case shellShown:
+		return m, m.shellShown(msg)
 	case pingTick:
 		return m, m.pinged()
-	case peekMsg:
-		m.gotPeek(msg)
-		return m, nil
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.line.SetWidth(max(10, m.width-4))
@@ -1785,7 +1792,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if pane, resize, width := m.panelPane, m.resizePane, m.panelW(); pane != "" && resize != nil {
 			panel = func() tea.Msg { _ = resize(pane, width); return nil }
 		}
-		return m, tea.Batch(m.keepDeskWidth(), panel, m.ensureSides())
+		return m, tea.Batch(m.keepDeskWidth(), panel, m.refitDrawer(), m.ensureSides())
 	case stateMsg:
 		if msg.env < len(m.envs) {
 			m.envs[msg.env].state = msg.st

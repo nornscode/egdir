@@ -648,12 +648,18 @@ this one has been lived with.
 - The drawer is a pane under the stage, also eg's (`@eg_panel`), that
   holds the prompt, so a line is typed under the agent it goes to; eg's
   own pane has no prompt line while it is up. Folded it is that one
-  line. `_` opens it to 10 rows, remembered, with two tabs above the
-  prompt that `` ` `` switches: the selected thread's shell, its last
-  lines read once a second (`agent.peek`; `s` brings the shell itself),
-  and its workspace in numbers: threads by group, agents, lines against
-  main, services. Panes pulled beside the stage split the stage's row,
-  so the drawer stays under all of them. The keys stay with eg.
+  line. `_` opens it to 10 rows, remembered: the prompt, then two tabs
+  that `` ` `` switches. The shell tab is the selected thread's shell,
+  live: a pane under the drawer's two lines (also `@eg_panel`) running a
+  bare attach to it, f's viewer, through ssh for a box's. Moving the
+  cursor to another thread points the same pane at that thread's shell;
+  folding, the stats tab, or the shell going onto the stage closes it and
+  drops its viewer. `s` puts the keys in it, and prefix `g` brings them
+  back. The stats tab is the workspace in numbers: threads by group,
+  agents, lines against main, services. Panes pulled beside the stage
+  split the stage's row, so the drawer stays under all of them; a spread,
+  a release, or a kill on the desk gives the drawer its heights back, and
+  eg does the same when the window changes size.
 - The header's count of what needs you wears a ◉, which pings, rings
   going out and back for about a second, when that count grows.
 - Not yet: a thread's title in its own words, a workspace's own services
