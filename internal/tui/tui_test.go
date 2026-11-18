@@ -62,7 +62,7 @@ func (f *fake) last(method string) (call, bool) {
 
 // testModel is a Model on one host with the given state, 120 by 24.
 func testModel(st proto.State) (*Model, *fake) {
-	m := newModel(config.Default())
+	m := newModel(testConfig())
 	m.width, m.height = 120, 24
 	f := &fake{replies: map[string]func(params, out any) error{}}
 	m.dial = f.dial
@@ -70,6 +70,22 @@ func testModel(st proto.State) (*Model, *fake) {
 	m.envs[0].state = st
 	m.rebuild()
 	return m, f
+}
+
+// testConfig is the default config with keys on the actions that are only
+// in the palette by default, so tests can reach them by key as before.
+func testConfig() config.Config {
+	cfg := config.Default()
+	for id, keys := range map[string][]string{
+		"agent.focus": {"f"}, "agent.last": {"'"}, "agent.interrupt": {"X"}, "agent.ack": {"a"},
+		"desk.pull": {"p"}, "desk.release": {"P"}, "agent.resume": {"R"}, "workspace.new": {"C"},
+		"thread.launch": {"A"}, "window.close": {"D"}, "window.rename": {"e"}, "window.move_up": {"["},
+		"window.move_down": {"]"}, "view.column": {"w"}, "view.refresh": {"ctrl+r"}, "host.toggle": {"tab", "z"},
+		"open.dir": {"o"}, "service.tunnel": {"t"},
+	} {
+		cfg.Keys[id] = keys
+	}
+	return cfg
 }
 
 // mixedState is the fixture most tests share: a workspace, a thread with an
@@ -999,7 +1015,7 @@ func TestUnavailableActionExplains(t *testing.T) {
 	m.envs[0].state.Agents[2].Lifecycle = model.LifecycleExited
 	m.rebuild()
 	m.selectID("a3")
-	press(m, "x") // interrupt an exited agent
+	press(m, "X") // interrupt an exited agent
 	if !strings.Contains(m.errText, "exited") {
 		t.Fatalf("error %q", m.errText)
 	}

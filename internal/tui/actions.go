@@ -181,15 +181,7 @@ func (m *Model) actions() []Action {
 			}
 			return tea.Batch(cmds...)
 		}},
-		{"agent.interrupt", "Interrupt the agent (its profile's interrupt key); on a thread's row, close the thread", func(m *Model) (bool, string) {
-			if m.selectedThread() != nil {
-				return true, ""
-			}
-			return needsLive(m)
-		}, func(m *Model) tea.Cmd {
-			if m.selectedThread() != nil {
-				return m.closeThread()
-			}
+		{"agent.interrupt", "Interrupt the agent (its profile's interrupt key); in its pane, Esc does the same", needsLive, func(m *Model) tea.Cmd {
 			return m.call(m.env(), "agent.interrupt", m.selectedRef(), nil, "interrupt sent to "+m.target().Name)
 		}},
 		{"service.tunnel", "Tunnel: carry the service's port on its host to a port here with ssh -L, or close the tunnel it has", canTunnel, (*Model).toggleTunnel},

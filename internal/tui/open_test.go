@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nornscode/egdir/internal/config"
 	"github.com/nornscode/egdir/internal/model"
 	"github.com/nornscode/egdir/internal/proto"
 )
@@ -21,7 +20,7 @@ func TestOpenArgvPicksTheOpenerForThePlace(t *testing.T) {
 			return "", errors.New("not found")
 		}
 	}
-	cfg := config.Default()
+	cfg := testConfig()
 	if argv, name, why := openArgv(cfg, true, "", "/p/x", "darwin", have()); why != "" || name != "Finder" || strings.Join(argv, " ") != "open /p/x" {
 		t.Fatalf("mac: %v %q %q", argv, name, why)
 	}

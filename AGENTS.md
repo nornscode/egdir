@@ -83,8 +83,8 @@ returns from an agent to it, with no supervisor needed. The TUI is the
 list, the prompt, and the footer; there is no conversation panel. Inside
 tmux its window is a desk: Enter on an agent or shell pulls its real pane
 beside `eg` with the keys (a box's, from a laptop, as a pane running the
-ssh attach), `n` pulls the next agent that needs a person, `p` and `P`
-pull and release by hand, `c` opens a shell named `shell` in the selected
+ssh attach), `n` pulls the next agent that needs a person, `x` closes the
+selected thread after a y, `c` opens a shell named `shell` in the selected
 thread or workspace, and `eg desk pull|release AGENT`
 and `eg desk clear` do the same from a shell; `r` pulls the next thread in
 review with its diff in a pane beside it, and `eg desk diff THREAD` opens

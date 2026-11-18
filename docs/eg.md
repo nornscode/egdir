@@ -363,35 +363,42 @@ action by name or id, and one that does not apply says why. A key that
 waits for a second one (`g`, for `g g`) shows in the footer what may
 follow it and what each does.
 
+The keys are few: Enter goes into a pane (Esc there interrupts an
+agent), the desk follows the cursor, and everything else is in the
+palette by its id, where `[keys]` in eg.toml can bind it.
+
 | key            | action                                                   |
 |----------------|----------------------------------------------------------|
-| `j` `k`        | move (headers are skipped); `g g` `G` top and bottom |
+| `j` `k`        | move (headers are skipped); `g g` `G` top and bottom; `ctrl+d` `ctrl+u` a page |
 | `i`, `m`       | type at the prompt: text goes to the selected agent or thread's agent; with no agent, a folder or git URL opens the launcher for a workspace, and a sentence the launcher for a thread's or a thread's agent, the sentence its first message; `:` runs a command; `esc` clears, then returns to the list; up past the first row selects nothing |
-| `o`            | open the row's directory outside the terminal: Finder or the file manager on this machine, VS Code over ssh on a box (`[defaults] open` and `open_remote` in eg.toml override; `{dir}` and `{host}` are replaced); nothing can open a directory inside a container |
 | `enter`        | on an agent, a shell, or a thread with an agent, put the keys in its real pane on the desk, pulled first if the cursor's rest has not brought it yet (attach where it cannot be pulled: outside tmux, or inside this machine's container); on a thread with no window, resume it; on a planned thread, start it; on a service row, attach to its window, which is its log; on a stopped workspace, start it; on any other heading, fold or unfold |
-| `f`            | attach: hand this whole terminal to the agent's pane (on a thread, its agent's); on the desk, zoom its pane |
-| `'`            | attach to the agent you were in last                      |
 | `n`            | next thread that needs you, then next window outside a thread; inside tmux its pane comes onto the desk; threads in review are `r`'s |
 | `r`            | next thread in review: inside tmux its agent comes onto the desk and its diff opens beside it |
 | `d`            | the thread's diff in a pane on the desk, since you last reviewed it; `thread.comment` and `thread.hold` are in the palette |
-| `p`, `P`       | pin the agent's pane on the desk, pulling it if need be, so it stays through selection changes and Enter; release it to its own window, pinned or not (`desk.clear` in the palette releases them all) |
+| `x`            | close the thread, after a y that names it: its windows close, its worktrees go, its branch stays |
 | `1` `2` `3`, `y` `n` | answer an open permission ask (shown above the prompt); a digit on an empty prompt line answers too |
 | `tab`, `z`     | fold or unfold this level: the host, workspace, or thread under the cursor (on a window, what holds it) |
+| `t`            | on a workspace, a new thread in the launcher from a name: worktrees and its shell, no agent |
 | `c`            | new shell named `shell` in the selected thread's worktree, else the workspace's folder; asks nothing (`shell.new`) |
-| `s`            | the thread's shell, `<thread>/shell` in its first worktree, onto the desk with the keys in it; opened first when it has none, with the ports and database URLs of the services the thread owns (`thread.shell`, `eg thread shell THREAD`) |
-| `e`            | rename the window                                          |
-| `[` `]`        | move the window up or down in its session                 |
-| `D`            | close the window, after a y; a gone window's record is forgotten; on a thread, close the thread; on a workspace's row, stop it (its folder and threads stay) |
-| `x`            | interrupt: send the profile's interrupt key to that pane; on a thread's row, close the thread after a y that names it |
+| `s`            | the thread's shell, `<thread>/shell` in its first worktree, onto the desk with the keys in it; opened first when it has none, with the ports and database URLs of the services the thread owns (`thread.shell`, `eg thread shell THREAD`); into the drawer's live shell when that shows it |
 | `/`            | filter by workspace, thread, agent, state, directory      |
-| `w`            | on the desk, fold eg's pane to a column as wide as its names, or back to the width it had; remembered |
-| `a`            | acknowledge: clear its attention until it reports again   |
-| `C`            | new workspace, in the launcher: its name, then its repositories (git URLs or checkouts) |
-| `t`            | on a workspace, a new thread in the launcher from a name: worktrees and its shell, no agent; on a service or listener row on a box, tunnel its port here, and again closes it |
-| `A`            | on a thread, a new agent in it, in the launcher: its profile, its model, and an optional first message |
-| `R`            | resume; `workspace.start`, `workspace.stop`, `workspace.rm`, `workspace.up`, `workspace.down`, `workspace.snapshot`, `thread.resume`, `thread.serve`, `thread.pr`, and `view.attention` (only what needs you) have no key and live in the palette |
-| `ctrl+r`       | refresh from tmux now                                     |
+| `L` `\|` `_` `` ` `` | the list by state or by place; fold the panel; fold the drawer; the drawer's tab |
+| `l` `h`        | into the panel and back                                   |
+| `:` `ctrl+p`, `?` | the palette; help                                     |
 | `q`            | quit; agents keep running. From a terminal eg opened its tmux in, quitting also leaves that tmux, so you are back where you started; a client attached by hand stays |
+
+In the palette only: `agent.focus` (attach: hand this whole terminal to
+the agent's pane; on the desk, zoom it), `agent.last`, `agent.interrupt`,
+`agent.ack`, `desk.pull` and `desk.release` (pin a pane on the desk so it
+stays through selection changes and Enter, and give it back),
+`agent.resume`, `thread.launch` (a new agent in the thread, in the
+launcher), `workspace.new` (in the launcher: its name, then its
+repositories), `window.close`, `window.rename`, `window.move_up` and
+`window.move_down`, `view.column` (fold eg's pane to a column),
+`service.tunnel` (on a service or listener row on a box, tunnel its port
+here, and again closes it), `open.dir`, `view.refresh`, and every
+`workspace.*`, `thread.resume`, `thread.serve`, `thread.pr`, and
+`view.attention`.
 
 There is no pane mirror, no conversation panel, and the supervisor has
 no screen stream: an agent is its own pane, on the desk or attached. The

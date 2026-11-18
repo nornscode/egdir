@@ -150,17 +150,19 @@ var Actions = []string{
 
 func DefaultKeys() map[string][]string {
 	return map[string][]string{
+		// Few keys: Enter goes into a pane (Esc there interrupts an agent),
+		// the desk follows the cursor, and the rest is in the palette.
 		"nav.down": {"j", "down"}, "nav.up": {"k", "up"}, "nav.top": {"g g", "home"}, "nav.bottom": {"G", "end"},
 		"nav.page_down": {"ctrl+d", "pgdown"}, "nav.page_up": {"ctrl+u", "pgup"},
-		"agent.enter": {"enter"}, "agent.focus": {"f"}, "agent.last": {"'"}, "agent.next_attention": {"n"},
-		"agent.interrupt": {"x"}, "agent.ack": {"a"}, "desk.pull": {"p"}, "desk.release": {"P"},
-		"thread.review": {"r"}, "thread.diff": {"d"}, "thread.comment": {}, "thread.hold": {},
-		"shell.new": {"c"}, "agent.resume": {"R"}, "workspace.new": {"C"}, "thread.new": {"t"}, "thread.launch": {"A"},
-		"window.close": {"D"}, "thread.shell": {"s"}, "window.rename": {"e"}, "window.move_up": {"["}, "window.move_down": {"]"},
+		"agent.enter": {"enter"}, "agent.focus": {}, "agent.last": {}, "agent.next_attention": {"n"},
+		"agent.interrupt": {}, "agent.ack": {}, "desk.pull": {}, "desk.release": {},
+		"thread.review": {"r"}, "thread.diff": {"d"}, "thread.comment": {}, "thread.hold": {}, "thread.close": {"x"},
+		"shell.new": {"c"}, "agent.resume": {}, "workspace.new": {}, "thread.new": {"t"}, "thread.launch": {},
+		"window.close": {}, "thread.shell": {"s"}, "window.rename": {}, "window.move_up": {}, "window.move_down": {},
 		"prompt.focus": {"i", "m"},
-		"view.filter":  {"/"}, "view.column": {"w"}, "view.sidebar": {"L"}, "view.panel": {"|"}, "view.drawer": {"_"}, "view.drawer_tab": {"`"}, "panel.enter": {"l", "right"}, "panel.leave": {"h", "left"}, "view.attention": {}, "view.messages": {}, "view.refresh": {"ctrl+r"},
-		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "host.toggle": {"tab", "z"}, "open.dir": {"o"},
-		"service.tunnel": {"t"},
+		"view.filter":  {"/"}, "view.column": {}, "view.sidebar": {"L"}, "view.panel": {"|"}, "view.drawer": {"_"}, "view.drawer_tab": {"`"}, "panel.enter": {"l", "right"}, "panel.leave": {"h", "left"}, "view.attention": {}, "view.messages": {}, "view.refresh": {},
+		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "host.toggle": {"tab", "z"}, "open.dir": {},
+		"service.tunnel": {},
 	}
 }
 

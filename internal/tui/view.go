@@ -637,12 +637,13 @@ func (m *Model) viewHelp(h int) string {
 // prompt, the desk, and the states.
 func (m *Model) helpLines(width int) []string {
 	// Only the keys that apply to what is selected now; the rest appear
-	// when their row is selected, and the palette lists them all.
+	// when their row is selected, and the palette lists them all, with the
+	// actions that have no key.
 	ids := make([]string, 0, len(m.cfg.Keys))
 	titles := map[string]string{}
 	elsewhere := 0
 	for _, a := range m.actions() {
-		if ok, _ := a.Enabled(m); !ok {
+		if ok, _ := a.Enabled(m); !ok || m.keysFor(a.ID) == "" {
 			elsewhere++
 			continue
 		}
@@ -660,7 +661,7 @@ func (m *Model) helpLines(width int) []string {
 		b.WriteString(fmt.Sprintf(" %-16s %-*s %s\n", m.keysFor(id), titleW, ansi.Truncate(titles[id], titleW, "…"), dim.Render(id)))
 	}
 	if elsewhere > 0 {
-		b.WriteString(dim.Render(fmt.Sprintf(" %d more apply to other rows; : lists every command", elsewhere)) + "\n")
+		b.WriteString(dim.Render(fmt.Sprintf(" %d more apply to other rows or have no key; : lists every command", elsewhere)) + "\n")
 	}
 	b.WriteString("\n" + bold.Render(" the list") + "\n")
 	b.WriteString(" host › workspace › thread › its windows, each one step in. ▾ and ▸ fold a host, a workspace, or a thread; a folded thread's arrow takes its agents' state\n")
@@ -673,7 +674,7 @@ func (m *Model) helpLines(width int) []string {
 	b.WriteString(" an error stays above the prompt until the next key; :messages lists the last twenty errors and flashes\n")
 	b.WriteString(" esc clears the line, then returns to the list; up and down pick another target without leaving the line, and up past the first row selects nothing\n")
 	b.WriteString("\n" + bold.Render(" the desk") + "\n")
-	b.WriteString(" " + m.keysFor("agent.enter") + " puts the keys in the pane beside eg; the pane follows the cursor when it rests on an agent or shell; " + m.keysFor("desk.pull") + " pins a pane so it stays, " + m.keysFor("desk.release") + " gives one back to its window\n")
+	b.WriteString(" " + m.keysFor("agent.enter") + " puts the keys in the pane beside eg, and Esc there interrupts an agent; the pane follows the cursor when it rests on an agent or shell; desk.pull pins a pane so it stays, desk.release gives one back to its window\n")
 	b.WriteString(" a permission ask is answered here with 1 2 3 or y n; any other ask in the agent's pane\n")
 	b.WriteString(" eg log AGENT and eg thread log THREAD print a conversation in a shell\n")
 	b.WriteString("\n" + bold.Render(" inside an agent's pane") + "\n")
