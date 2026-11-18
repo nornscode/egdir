@@ -705,7 +705,7 @@ const (
 	ThemeAccent = "#7dcfff"
 	ThemeViolet = "#bb9af7"
 	ThemeAmber  = "#e0af68"
-	ThemeMuted  = "#565f89"
+	ThemeMuted  = "#737aa2" // 3.4:1 on a grey terminal background
 	ThemeBorder = "#3b4261"
 )
 

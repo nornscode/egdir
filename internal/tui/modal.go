@@ -193,10 +193,11 @@ func (p *modal) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return p, nil
 }
 
-// confirmKey: y or enter says yes, anything else no.
+// confirmKey: y says yes, anything else no; Enter too, as on the footer,
+// so a reflex never closes anything.
 func (p *modal) confirmKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
-	case "y", "Y", "enter":
+	case "y", "Y":
 		return p.finish(popupResult{Submit: true})
 	}
 	return p.finish(popupResult{})

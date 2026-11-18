@@ -1805,7 +1805,7 @@ func (m *Model) confirmFor(kind promptKind) (ask, what, verb string, ok bool) {
 	case promptRmWorkspace:
 		return "forget workspace " + m.selectedWorkspace().Name + "?", "its session closes and eg drops it; the folder stays.", "forget", true
 	case promptKill:
-		return "close " + m.selected().Name + "?", "what runs in it ends.", "close", true
+		return "close " + m.selected().Workspace + "/" + m.selected().Name + "?", "what runs in it ends.", "close", true
 	case promptCloseThread:
 		return "close thread " + m.selectedThread().Name + "?", "its windows close and its worktrees go; the branch stays.", "close", true
 	}
