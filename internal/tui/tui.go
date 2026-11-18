@@ -191,9 +191,10 @@ type Model struct {
 	pinned     map[string]bool             // agent id -> p keeps its pane on the desk; true once seen there
 	coming     map[string]*comingPull      // agent id -> a box's attach on its way to the desk
 
-	settleDelay time.Duration // how long the cursor rests before the desk follows
-	settleSeq   int           // the rest timer that still counts
-	noSettle    bool          // this input already decided the desk
+	settleDelay  time.Duration // how long the cursor rests before the desk follows
+	bootFollowed bool          // the row eg started on has been brought onto the stage (bootFollow)
+	settleSeq    int           // the rest timer that still counts
+	noSettle     bool          // this input already decided the desk
 
 	tunnels map[string]*tunnelState                                 // "host/ws/port" -> the ssh -L t opened, while eg runs
 	forward func(box *remote.Target, port int) (*liveTunnel, error) // how t opens one; tests swap it
@@ -1446,10 +1447,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.envs[msg.env].Err = ""
 		}
 		m.rebuild()
-		return m, m.askStage()
+		return m, tea.Batch(m.askStage(), m.bootFollow())
 	case stagedMsg:
 		cmd := m.staged(msg)
-		return m, tea.Batch(cmd, m.ensureSides())
+		return m, tea.Batch(cmd, m.ensureSides(), m.bootFollow())
 	case eventMsg:
 		if msg.env >= len(m.envs) {
 			return m, nil

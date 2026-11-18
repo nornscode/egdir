@@ -181,6 +181,17 @@ func (m *Model) settling(input func() (tea.Model, tea.Cmd)) (tea.Model, tea.Cmd)
 	return mm, tea.Batch(cmd, tea.Tick(m.settleDelay, func(time.Time) tea.Msg { return settleMsg(seq) }))
 }
 
+// bootFollow brings the row eg starts on onto the stage, once: the desk
+// follows the cursor's rests, and the first selection is not a move. It
+// waits for both the stage and a selected row.
+func (m *Model) bootFollow() tea.Cmd {
+	if m.bootFollowed || m.stage == "" || m.deskEnv() == nil || m.restKey() == "" {
+		return nil
+	}
+	m.bootFollowed = true
+	return m.follow()
+}
+
 // restKey names the row under the cursor, "" when there is none.
 func (m *Model) restKey() string {
 	if p := m.panelSelected(); p != nil {

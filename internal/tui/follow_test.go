@@ -537,3 +537,22 @@ func TestThreadRowsAreAgentsThenShellsAndHoldStill(t *testing.T) {
 		}
 	}
 }
+
+// eg starting on a thread brings its agent onto the stage once the stage is
+// there, as a rest would; it happens once, not on every stage answer.
+func TestBootBringsTheFirstSelectionOntoTheStage(t *testing.T) {
+	m, f := deskModel()
+	m.moveTo(indexOfThread(m, "th1"))
+	run(m, func() tea.Msg { return stagedMsg{pane: "%50"} })
+	c, ok := f.last("desk.pull")
+	if !ok || c.params.(proto.DeskParams).Agent != "a1" || !c.params.(proto.DeskParams).Follow {
+		t.Fatalf("the thread eg starts on was not brought onto the stage: %v", f.methods())
+	}
+	n := len(f.calls)
+	run(m, func() tea.Msg { return stagedMsg{pane: "%50"} })
+	for _, c := range f.calls[n:] {
+		if c.method == "desk.pull" {
+			t.Fatal("a second stage answer pulled again")
+		}
+	}
+}
