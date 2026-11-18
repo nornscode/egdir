@@ -19,6 +19,7 @@ const (
 	OptDesk   = "@eg_desk"   // on eg's own pane
 	OptStage  = "@eg_stage"  // on the placeholder
 	OptStaged = "@eg_staged" // on eg's window, while it keeps a stage
+	OptHeight = "@eg_height" // on a drawer pane: the height eg gave it
 	// DeskBorder shows the agent's name and state along the top of its pane,
 	// the state in the attention colour while it ends in "!"; nothing over
 	// the placeholder, "eg" over eg.
@@ -64,6 +65,36 @@ func (s Server) OpenStage(ctx context.Context, egPane, command string, width int
 	}
 	_ = s.SetPaneOption(ctx, pane, OptStage, "1")
 	s.MarkDesk(ctx, window, egPane)
+	return pane, nil
+}
+
+// OpenStageOverDrawer brings the stage back over the drawer: when the last
+// pane over it closed by itself, tmux gave its rows to the drawer, so the
+// stage takes them back, leaving the drawer the height eg last gave it
+// (@eg_height), else one row. It returns "" when the window has no drawer.
+func (s Server) OpenStageOverDrawer(ctx context.Context, egPane, command string) (string, error) {
+	stack := s.drawerStack(ctx, egPane)
+	if len(stack) == 0 {
+		return "", nil
+	}
+	top := stack[0]
+	keep := 1
+	if h, err := s.Display(ctx, top.id, "#{"+OptHeight+"}"); err == nil {
+		if n, _ := strconv.Atoi(h); n > 0 {
+			keep = n
+		}
+	}
+	size := top.height - keep - 1
+	if size < 1 {
+		return "", fmt.Errorf("the drawer is %d rows, too short for a stage over it", top.height)
+	}
+	out, err := s.run(ctx, "split-window", "-d", "-b", "-v", "-l", strconv.Itoa(size), "-P", "-F", "#{pane_id}", "-t", top.id, command)
+	if err != nil {
+		return "", err
+	}
+	pane := strings.TrimSpace(out)
+	_ = s.SetPaneOption(ctx, pane, OptStage, "1")
+	_, _ = s.run(ctx, "resize-pane", "-t", top.id, "-y", strconv.Itoa(keep)) // a border row can go either way
 	return pane, nil
 }
 

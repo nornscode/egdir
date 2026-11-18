@@ -867,3 +867,35 @@ func TestDrawerKeepsItsHeight(t *testing.T) {
 		t.Fatalf("a fit naming only the drawer changed it: %s rows", d)
 	}
 }
+
+// When the stage closes by itself the drawer under it takes its rows; the
+// stage comes back over the drawer, which keeps the height eg gave it, and
+// not as a sliver beside eg.
+func TestStageComesBackOverTheDrawer(t *testing.T) {
+	srv, svc, client := stageFixture(t)
+	ctx := context.Background()
+	stage := srv.StagePane(ctx, client.Overview)
+	drawer, err := srv.OpenDrawer(ctx, stage, "sleep 300", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stageW, _ := srv.Display(ctx, stage, "#{pane_width}")
+	if err := srv.KillPane(ctx, stage); err != nil {
+		t.Fatal(err)
+	}
+	svc.sweepDesks(ctx)
+	back := srv.StagePane(ctx, client.Overview)
+	if back == "" {
+		t.Fatal("no stage came back")
+	}
+	w, _ := srv.Display(ctx, back, "#{pane_width}")
+	top, _ := srv.Display(ctx, back, "#{pane_top}")
+	dtop, _ := srv.Display(ctx, drawer, "#{pane_top}")
+	dh, _ := srv.Display(ctx, drawer, "#{pane_height}")
+	bt, _ := strconv.Atoi(top)
+	dt, _ := strconv.Atoi(dtop)
+	if w != stageW || bt >= dt || dh != "3" {
+		_, panes := deskLayout(t, srv, client)
+		t.Fatalf("stage %sx at %d, drawer %s rows at %d; want the stage %s wide over a 3-row drawer (%v)", w, bt, dh, dt, stageW, panes)
+	}
+}

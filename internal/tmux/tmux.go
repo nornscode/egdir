@@ -270,6 +270,7 @@ func (s Server) OpenDrawer(ctx context.Context, stage, shellCommand string, heig
 		return "", err
 	}
 	pane := strings.TrimSpace(out)
+	_, _ = s.run(ctx, "set-option", "-p", "-t", pane, OptHeight, strconv.Itoa(height))
 	_, err = s.run(ctx, "set-option", "-p", "-t", pane, "@eg_panel", "1")
 	return pane, err
 }
@@ -389,6 +390,9 @@ func (s Server) FitDrawer(ctx context.Context, want map[string]int) {
 }
 
 func (s Server) fitDrawer(ctx context.Context, pane string, want map[string]int, even bool) {
+	for id, h := range want {
+		_, _ = s.run(ctx, "set-option", "-p", "-t", id, OptHeight, strconv.Itoa(h))
+	}
 	after := s.drawerStack(ctx, pane)
 	if len(after) != len(want) {
 		return
@@ -434,30 +438,30 @@ func (s Server) fitDrawer(ctx context.Context, pane string, want map[string]int,
 type box struct {
 	id                       string
 	top, left, width, height int
-	panel                    bool
+	panel, drawer            bool // eg's; and of those, under the stage (@eg_height)
 }
 
 func (s Server) boxes(ctx context.Context, pane string) []box {
 	out, err := s.run(ctx, "list-panes", "-t", pane, "-F",
-		"#{pane_id}"+sep+"#{pane_top}"+sep+"#{pane_left}"+sep+"#{pane_width}"+sep+"#{pane_height}"+sep+"#{@eg_panel}")
+		"#{pane_id}"+sep+"#{pane_top}"+sep+"#{pane_left}"+sep+"#{pane_width}"+sep+"#{pane_height}"+sep+"#{@eg_panel}"+sep+"#{"+OptHeight+"}")
 	if err != nil {
 		return nil
 	}
 	var all []box
 	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		f := strings.Split(line, sep)
-		if len(f) != 6 {
+		if len(f) != 7 {
 			continue
 		}
 		n := func(i int) int { v, _ := strconv.Atoi(f[i]); return v }
-		all = append(all, box{id: f[0], top: n(1), left: n(2), width: n(3), height: n(4), panel: f[5] != ""})
+		all = append(all, box{id: f[0], top: n(1), left: n(2), width: n(3), height: n(4), panel: f[5] != "", drawer: f[6] != ""})
 	}
 	return all
 }
 
 // drawerStack is eg's panes under the stage, top first: the drawer and
-// what it holds. The panel at the right starts at the window's top, as eg
-// and the stage do, and is not one.
+// what it holds. They are marked with the height eg gave them, or lie
+// below the window's top, where eg, the stage and the panel start.
 func (s Server) drawerStack(ctx context.Context, pane string) []box {
 	all := s.boxes(ctx, pane)
 	top := -1
@@ -468,7 +472,7 @@ func (s Server) drawerStack(ctx context.Context, pane string) []box {
 	}
 	var out []box
 	for _, b := range all {
-		if b.panel && b.top > top {
+		if b.panel && (b.drawer || b.top > top) {
 			out = append(out, b)
 		}
 	}
@@ -539,6 +543,30 @@ func (s Server) SetPaneOption(ctx context.Context, pane, name, value string) err
 func (s Server) UnsetPaneOption(ctx context.Context, pane, name string) error {
 	_, err := s.run(ctx, "set-option", "-p", "-u", "-t", pane, name)
 	return err
+}
+
+// TintDesk draws the desk without border lines: the borders and eg's own
+// panes (eg, the panel, the drawer) take the colour bg, so an agent's pane
+// stands out from them with a column of it around it. panes are eg's;
+// the window is theirs.
+func (s Server) TintDesk(ctx context.Context, bg string, panes ...string) error {
+	if len(panes) == 0 {
+		return nil
+	}
+	style := "bg=" + bg + ",fg=" + bg
+	for _, o := range [][2]string{{"pane-border-lines", "spaces"}, {"pane-border-style", style}, {"pane-active-border-style", style}} {
+		if _, err := s.run(ctx, "set-option", "-w", "-t", panes[0], o[0], o[1]); err != nil {
+			return err
+		}
+	}
+	for _, p := range panes {
+		for _, o := range []string{"window-style", "window-active-style"} {
+			if _, err := s.run(ctx, "set-option", "-p", "-t", p, o, "bg="+bg); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // SetWindowOption sets an option on one window.

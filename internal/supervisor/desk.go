@@ -123,8 +123,10 @@ func (s *Service) DeskPull(ctx context.Context, p proto.DeskParams) (proto.DeskR
 		}
 		return res, nil
 	}
-	if agent.Desk == "" {
-		// Leaving its window: keep the session alive, and remember the way back.
+	if home, _ := s.local.Display(ctx, agent.PaneID, "#{"+optHome+"}"); agent.Desk == "" || home == "" {
+		// Leaving its window: keep the session alive, and remember the way
+		// back. The marks decide, not the record, which a poll during an
+		// earlier move can leave saying it is away.
 		if err := s.holdSession(ctx, session, agent.WindowID); err != nil {
 			return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 		}
@@ -657,7 +659,13 @@ func (s *Service) sweepDesks(ctx context.Context) {
 			s.unstage(ctx, window)
 		case eg != "" && staged && len(all) == 1:
 			s.log.Printf("desk %s lost its stage; it comes back", window)
-			if _, err := s.local.OpenStage(ctx, eg, s.stageCmd(false), s.cfg.Tmux.DeskWidth); err != nil {
+			// Over the drawer when there is one: the rows the last pane left
+			// went to it. Beside eg otherwise.
+			if stage, err := s.local.OpenStageOverDrawer(ctx, eg, s.stageCmd(false)); stage != "" || err != nil {
+				if err != nil {
+					s.log.Printf("desk %s: stage: %v", window, err)
+				}
+			} else if _, err := s.local.OpenStage(ctx, eg, s.stageCmd(false), s.cfg.Tmux.DeskWidth); err != nil {
 				s.log.Printf("desk %s: stage: %v", window, err)
 			}
 		}
