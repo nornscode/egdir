@@ -157,12 +157,6 @@ const (
 	partNote = "note" // what it waits on, for one that needs you
 )
 
-// marks are the states a card reads by, the same as an agent's anywhere.
-var marks = map[model.Activity]string{
-	model.ActivityWaiting: "◆", model.ActivityFailed: "✕", model.ActivityWorking: "●",
-	model.ActivityIdle: "○", model.ActivityDone: "·", model.ActivityInterrupted: "◇",
-}
-
 const markReview, markPlanned = "»", "◌"
 
 // cardState is a card's state in a mark and a word, and its colour: a
@@ -176,7 +170,7 @@ func cardState(th *proto.ThreadView) (string, lipgloss.Style) {
 	case th.Review:
 		return markReview + " review", reviewSt
 	}
-	r, ok := marks[th.Activity]
+	r, ok := glyphs[th.Activity]
 	if !ok {
 		return "· " + string(th.Activity), dim
 	}

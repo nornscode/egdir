@@ -162,8 +162,10 @@ func TestPanelFolds(t *testing.T) {
 	if !m.panelOff || len(widths) == 0 || widths[len(widths)-1] != panelStrip {
 		t.Fatalf("not folded: off %v widths %v", m.panelOff, widths)
 	}
+	m.stats = map[string]statEntry{"box/th1": {at: time.Now(), repos: []proto.RepoStat{{Name: "egdir", Added: 1534, Removed: 134}}, ok: true}}
 	strip := ansi.Strip(m.stripText())
-	for _, want := range []string{"‹", "✳", "❯"} {
+	// the diff in lines, short; the agent by its state; the shells counted
+	for _, want := range []string{"‹", "±\n 1k", "✳\n ●", "❯\n 1"} {
 		if !strings.Contains(strip, want) {
 			t.Fatalf("strip has no %q:\n%s", want, strip)
 		}
@@ -190,5 +192,16 @@ func TestTrackerPings(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
 	if m.pingLeft != pingFrames || !strings.Contains(m.tracker(), ")") {
 		t.Fatalf("no ping on a rise: %d %q", m.pingLeft, m.tracker())
+	}
+}
+
+// The cursor's edge is a coloured first cell that keeps what was in it, so
+// a selected row still shows whether its pane is on the desk.
+func TestSelectionKeepsTheDeskBar(t *testing.T) {
+	for _, lead := range []string{" ", "▌", "▏", "┆"} {
+		row := selRow(lead + "! ● fix-login")
+		if got := ansi.Strip(row); got != lead+"! ● fix-login" {
+			t.Fatalf("lead %q: %q", lead, got)
+		}
 	}
 }

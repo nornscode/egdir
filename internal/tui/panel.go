@@ -260,13 +260,17 @@ func (m *Model) stripText() string {
 	lines := []string{"", " " + keySt.Render("‹")}
 	e, th := m.panelThread()
 	if th != nil {
-		moved := 0
-		for _, r := range m.stats[statKey(e, th)].repos {
-			if r.Added+r.Removed > 0 {
-				moved++
+		// How far the thread moved, in lines, once read: 0 says nothing yet.
+		if st := m.stats[statKey(e, th)]; st.ok {
+			n := 0
+			for _, r := range st.repos {
+				n += r.Added + r.Removed
 			}
+			lines = append(lines, "", " "+addSt.Render("±"), " "+dim.Render(shortCount(n)))
 		}
-		agents, shells, services := 0, 0, 0
+		// Each agent by its state, so a folded panel still says what it does.
+		var agents []string
+		shells, services := 0, 0
 		for i := range e.state.Agents {
 			a := &e.state.Agents[i]
 			if a.ThreadID != th.ID || a.Lifecycle == model.LifecycleGone {
@@ -274,9 +278,20 @@ func (m *Model) stripText() string {
 			}
 			if m.shellKind(e, a) {
 				shells++
-			} else {
-				agents++
+				continue
 			}
+			mark, ok := glyphs[a.Activity]
+			if !ok {
+				mark = "·"
+			}
+			st, ok := colors[a.Activity]
+			if !ok {
+				st = dim
+			}
+			agents = append(agents, " "+st.Render(mark))
+		}
+		if len(agents) > 0 {
+			lines = append(append(lines, "", " "+claudeSt.Render("✳")), agents...)
 		}
 		for _, ws := range e.state.Workspaces {
 			for _, s := range ws.Services {
@@ -290,12 +305,21 @@ func (m *Model) stripText() string {
 				lines = append(lines, "", " "+mark, " "+dim.Render(fmt.Sprint(n)))
 			}
 		}
-		part(addSt.Render("±"), moved)
-		part(claudeSt.Render("✳"), agents)
 		part(dim.Render("❯"), shells)
 		part(addSt.Render("⇄"), services)
 	}
 	return strings.Join(lines, "\n") + "\n"
+}
+
+// shortCount fits a count in the strip's three columns: 1534 is 1k.
+func shortCount(n int) string {
+	switch {
+	case n < 1000:
+		return fmt.Sprint(n)
+	case n < 100000:
+		return fmt.Sprintf("%dk", n/1000)
+	}
+	return "99k"
 }
 
 // writePanel gives the pane what the panel shows now, when that changed.
