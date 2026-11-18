@@ -18,7 +18,7 @@ import (
 
 // settleDelay is how long the cursor has to rest before the desk follows
 // it, so that holding j does not churn tmux.
-const settleDelay = 200 * time.Millisecond
+const settleDelay = 100 * time.Millisecond
 
 type (
 	// settleMsg is the rest timer running out; a later move made it stale.
@@ -181,8 +181,22 @@ func (m *Model) settling(input func() (tea.Model, tea.Cmd)) (tea.Model, tea.Cmd)
 	return mm, tea.Batch(cmd, tea.Tick(m.settleDelay, func(time.Time) tea.Msg { return settleMsg(seq) }))
 }
 
+// bootFollow brings the row eg starts on onto the stage, once: the desk
+// follows the cursor's rests, and the first selection is not a move. It
+// waits for both the stage and a selected row.
+func (m *Model) bootFollow() tea.Cmd {
+	if m.bootFollowed || m.stage == "" || m.deskEnv() == nil || m.restKey() == "" {
+		return nil
+	}
+	m.bootFollowed = true
+	return m.follow()
+}
+
 // restKey names the row under the cursor, "" when there is none.
 func (m *Model) restKey() string {
+	if p := m.panelSelected(); p != nil {
+		return "panel:" + p.key
+	}
 	if m.cursor >= 0 && m.cursor < len(m.rows) {
 		return rowKey(m.rows[m.cursor])
 	}
@@ -197,15 +211,10 @@ func (m *Model) holdSettle() {
 }
 
 // follow is the rest timer's end: the desk takes what the cursor is on. A
-// row with nothing to show (a host, a workspace, a folded thread) empties
-// it: the following pane goes back and the stage returns, and only pins
-// stay. A fold line ("3 shells") is passed over: the desk keeps what it
-// has, so moving across it pulls and releases nothing. An agent that
+// row with nothing to show (a group's heading) empties it: the following
+// pane goes back and the stage returns, and only pins stay. An agent that
 // cannot come here leaves the desk as it is.
 func (m *Model) follow() tea.Cmd {
-	if it := m.selectedItem(); it != nil && it.fold != "" {
-		return nil
-	}
 	a := m.target()
 	if a == nil {
 		return m.dropFollowing("")

@@ -19,11 +19,42 @@ const (
 	OptDesk   = "@eg_desk"   // on eg's own pane
 	OptStage  = "@eg_stage"  // on the placeholder
 	OptStaged = "@eg_staged" // on eg's window, while it keeps a stage
+	OptHeight = "@eg_height" // on a drawer pane: the height eg gave it
+	OptHint   = "@eg_hint"   // on a pane of eg's: the keys for it, at the right of its border
 	// DeskBorder shows the agent's name and state along the top of its pane,
 	// the state in the attention colour while it ends in "!"; nothing over
-	// the placeholder, "eg" over eg.
-	DeskBorder = "#{?#{@eg_stage},, #{?#{@eg_name},#{@eg_name}  #{?#{m:*!,#{@eg_state}},#[fg=colour3#,bold],}#{@eg_state}#[default],eg} }"
+	// the placeholder, its hint (@eg_hint) at the right over a pane of eg's
+	// (the panel, the drawer's shell), "eg" over eg.
+	DeskBorder = "#{?#{@eg_stage},,#{?#{@eg_panel},#[align=right]#{@eg_hint} , #{?#{@eg_name},#[fg=" + ThemeAccent + "#,bold]#{@eg_name}#[default]  #{?#{m:*!,#{@eg_state}},#[fg=" + ThemeAmber + "#,bold],#[fg=" + ThemeMuted + "]}#{@eg_state}#[default],#[fg=" + ThemeViolet + "#,bold]eg#[default]} }}"
+	// DrawerHint is the drawer's shell's hint: s puts the keys in it, _ folds it.
+	DrawerHint = "#[fg=" + ThemeAccent + "]s#[fg=" + ThemeMuted + "] types in it · #[fg=" + ThemeAccent + "]_#[fg=" + ThemeMuted + "] folds#[default]"
 )
+
+// StageBottom is the lowest pane of the column beside egPane: among its
+// window's panes that are neither eg's (@eg_desk) nor eg's panel or drawer
+// (@eg_panel), the one whose bottom edge is lowest, the leftmost of those
+// that tie. The drawer opens under it, so it spans the stage's column.
+func (s Server) StageBottom(ctx context.Context, egPane string) string {
+	out, err := s.run(ctx, "list-panes", "-t", egPane, "-F",
+		"#{pane_id}"+sep+"#{pane_top}"+sep+"#{pane_left}"+sep+"#{pane_height}"+sep+"#{@eg_desk}"+sep+"#{@eg_panel}")
+	if err != nil {
+		return ""
+	}
+	best, bottom, left := "", -1, 0
+	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		f := strings.Split(line, sep)
+		if len(f) != 6 || f[0] == egPane || f[4] != "" || f[5] != "" {
+			continue
+		}
+		top, _ := strconv.Atoi(f[1])
+		l, _ := strconv.Atoi(f[2])
+		h, _ := strconv.Atoi(f[3])
+		if b := top + h; b > bottom || b == bottom && l < left {
+			best, bottom, left = f[0], b, l
+		}
+	}
+	return best
+}
 
 // StageCommand is the placeholder's command line for the eg at exe; with
 // then, it runs after another command ends, and keeps the pane only when it
@@ -64,6 +95,36 @@ func (s Server) OpenStage(ctx context.Context, egPane, command string, width int
 	}
 	_ = s.SetPaneOption(ctx, pane, OptStage, "1")
 	s.MarkDesk(ctx, window, egPane)
+	return pane, nil
+}
+
+// OpenStageOverDrawer brings the stage back over the drawer: when the last
+// pane over it closed by itself, tmux gave its rows to the drawer, so the
+// stage takes them back, leaving the drawer the height eg last gave it
+// (@eg_height), else one row. It returns "" when the window has no drawer.
+func (s Server) OpenStageOverDrawer(ctx context.Context, egPane, command string) (string, error) {
+	stack := s.drawerStack(ctx, egPane)
+	if len(stack) == 0 {
+		return "", nil
+	}
+	top := stack[0]
+	keep := 1
+	if h, err := s.Display(ctx, top.id, "#{"+OptHeight+"}"); err == nil {
+		if n, _ := strconv.Atoi(h); n > 0 {
+			keep = n
+		}
+	}
+	size := top.height - keep - 1
+	if size < 1 {
+		return "", fmt.Errorf("the drawer is %d rows, too short for a stage over it", top.height)
+	}
+	out, err := s.run(ctx, "split-window", "-d", "-b", "-v", "-l", strconv.Itoa(size), "-P", "-F", "#{pane_id}", "-t", top.id, command)
+	if err != nil {
+		return "", err
+	}
+	pane := strings.TrimSpace(out)
+	_ = s.SetPaneOption(ctx, pane, OptStage, "1")
+	_, _ = s.run(ctx, "resize-pane", "-t", top.id, "-y", strconv.Itoa(keep)) // a border row can go either way
 	return pane, nil
 }
 

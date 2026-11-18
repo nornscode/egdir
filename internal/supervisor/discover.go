@@ -330,9 +330,16 @@ func (s *Service) agentPanes(ctx context.Context, w *model.Workspace, server tmu
 	var out []candidate
 	for _, p := range panes {
 		switch {
-		case p.Hold || p.IsDesk || p.Stage || p.Service != "" || p.Diff != "" || p.Remote != "" || p.Command == s.skipCmd:
+		case p.Hold || p.IsDesk || p.Stage || p.Panel || p.Service != "" || p.Diff != "" || p.Remote != "" || p.Command == s.skipCmd:
 		case p.Home == w.Session:
-			out = append(out, candidate{Pane: p, Name: p.Name, Desk: p.WindowID})
+			// Marked and still in its own window is a pull or a release
+			// between its steps: home, not on a desk, or the next pull would
+			// take it for one already away and leave it unmarked there.
+			desk := p.WindowID
+			if p.Session == p.Home && p.WindowName == p.Name {
+				desk = ""
+			}
+			out = append(out, candidate{Pane: p, Name: p.Name, Desk: desk})
 		case p.Home != "":
 		default:
 			own = append(own, p)

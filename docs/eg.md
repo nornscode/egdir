@@ -121,113 +121,56 @@ start on a laptop, drop `session` from its `[hosts.local]` and kill the
 old `main` session on `tmux -L eg`; the threads under `~/threads` keep
 working, and new ones go under their workspace's folder.
 
-## The prompt and threads
+## The list and threads
 
-`eg` opens as two lines: a footer that says `?` and `q`, and the prompt.
-Nothing is listed because nothing exists yet. The prompt talks to the
-selected agent and to nothing else; everything that makes something opens
-the launcher ([Making things, in order](#making-things-in-order)) and
-starts only once its last step is answered. The line typed at the prompt,
-together with what is selected, decides what happens:
+`eg` opens as one line: a footer that says `?` and `q`. Nothing is listed
+because nothing exists yet, and the keys are on the list from the start;
+there is no prompt line. Everything that makes something opens the
+launcher ([Making things, in order](#making-things-in-order)) and starts
+only once its last step is answered: `workspace.new` in the palette (`:`
+or `ctrl+p`) makes a workspace, `t` a thread in the workspace it asks for
+(the selected card's first), and `thread.launch`, or Enter on a thread
+with a shell and no agent, an agent in it. Text for an agent is typed in
+its own pane: Enter puts the keys there.
 
-- text with an agent selected, or a thread with one, goes to that agent
-  (`agent.send`, the same as `eg send`), whatever it looks like, a path
-  included; a thread with several agents sends to its own-named one, else
-  its first;
-- on a thread with no agent, the line opens the launcher for a new agent
-  in it with the line as the first message, and the prompt says `new
-  agent in NAME >`;
-- with no agent selected, a folder (`/…` or `~/…`) or a git URL
-  (`git@…`, `https://…`, or anything ending in `.git`) opens the launcher
-  for a workspace, named after its last element, with the line as its
-  repositories (`workspace.new`), on the selected row's host, else on this
-  machine. A URL is cloned into `<[paths] work>/<name>`. A folder is the
-  workspace itself, unless it is a checkout on this machine, which is
-  linked into a new folder of its name instead: a workspace is never
-  itself a repository. The workspace's row appears with its session open,
-  and nothing under it: the session's one window is its hold
-  (`eg-workspace`, marked `@eg_hold`), which the list never shows and a
-  release never closes, so the session lives until it is stopped. `c`
-  opens a shell when one is wanted;
-- text with a workspace selected, or one of its windows outside a thread,
-  or with nothing selected and only one workspace, opens the launcher for
-  a thread there with an agent, the line as its first message and the
-  name filled in from its first three words ("Fix the login, please"
-  becomes `fix-the-login`); `thread.new` runs once the launcher is done.
-  On `main` the launcher also asks which checkouts under `~/projects` the
-  thread is about, offering the last focused window's; any other
-  workspace's thread covers the whole folder;
-- any other text, with no workspace to put a thread in, is an error line
-  saying that a folder or URL makes a workspace;
-- a line starting with `:` runs a command, the same ones the palette lists.
-
-The rows above the prompt are grouped by host, then workspace, then
-thread, then the windows outside any thread, indented beneath what holds
-them. A level with one member draws no heading: one host draws no host
-row, and a workspace that is alone stands as its rows, so the screen is as
-tall as the work. A workspace with nothing under it is itself a row, its
-name and rolled-up state and nothing else. A stopped workspace (its
-session gone, its record kept) is one dim folded row; unfolding it shows
-its threads dim with no state. Enter on the row starts it
-(`workspace.start`); Enter on one of its threads starts the workspace and
-resumes that thread's agents in one step (`thread.resume`). `D` on a
-workspace's row stops it after a `y`; `workspace.rm`,
-which also drops the record, is in the palette and the CLI only. Nothing
-eg does deletes a folder. Closed threads are not shown.
+The list is threads as cards, in three groups: needs you, working, and
+settled, which is folded behind its count until Enter opens it. A window
+outside any thread is a row of its own only while it needs you or works.
+A card's windows and its own services are in the panel at the right of
+the desk; `l` moves the cursor into it and `h` back. A workspace has no
+row: `t` asks for one, and the palette starts, stops (`workspace.stop`,
+after a `y`), and forgets (`workspace.rm`) the selected card's. Enter on a
+thread of a stopped workspace starts the workspace and resumes that
+thread's agents in one step (`thread.resume`). Nothing eg does deletes a
+folder. Closed threads are not shown.
 
 The column is read a hundred times a day, so it carries only what changes
 what you do next:
 
 - The header is what needs you, "1 needs you · 1 to review", and is not
   there when nothing does: no agent or window counts, no clock. A filter
-  or `A` adds itself to it while it is on.
-- A host is one word, its name, and has a row only when there are two
-  hosts; an unreachable one is dim. One host's workspaces are one block,
-  with no blank line between them.
-- The glyph carries working (`●`) and idle (`○`); a word appears only for
-  waiting (with what it waits on, on a thread), review, and failed. A
-  shell is `$`. The age of the last report stays right-aligned.
-- Listeners nobody declared fold into one dim line, `▸ 6 listening`;
-  Enter unfolds and folds it. Two or more shells outside any thread fold
-  into `▸ 2 shells` the same way; one shell is a row, and a shell that
-  needs you or is on the desk stays one. Shells under a thread never
-  fold.
-- Under a thread come its agents, then its shells, each in the order they
-  were made: the record's age to the second, then the place eg gave the
-  window when it first saw it. A pull, a release, or a follow changes no
-  row's place, however tmux renumbers the windows they pass through.
+  adds itself to it while it is on.
+- A card is the thread's workspace, its state and age, its name, its
+  branch with the lines it moved against main, and a mark per window. A
+  waiting thread says what it waits on.
 - Gone windows are not listed at all; `eg ls -a` lists them and `eg
   forget` drops them.
 
-eg's pane holds the list, the prompt, and the footer, and nothing else.
-There is no second way to look at an agent: Enter on one pulls its real
-pane beside eg on the desk and puts the keys in it ([The desk](#the-desk)).
-A conversation is read in a shell with `eg log AGENT` or `eg thread log
+eg's pane holds the list and the footer, and nothing else. There is no
+second way to look at an agent: Enter on one pulls its real pane beside
+eg on the desk and puts the keys in it ([The desk](#the-desk)). A
+conversation is read in a shell with `eg log AGENT` or `eg thread log
 THREAD`, one line per entry, a subagent's lines folded under the call
 that started it as one line with its name and a count (`▸ Explore · 14
 entries`); `-a` prints them there instead.
 
-The prompt line is local: you see what you type, and Enter acts on it as
-above. The line is never echoed by eg; the agent's pane shows it when
-the agent takes it. The prompt says what Enter does
-when that matters: `fix-login >` names the agent the line goes to, `new
-thread in norns >` the workspace a thread starts in, a bare `>` that
-nothing is selected. `esc` clears the line, then returns the keys to the
-list; `:` on an empty line opens the palette, `?` opens help; up and down
-pick another target without leaving the line, and up past the first row
-selects nothing, so a thread can be started in the only workspace when
-every row is a thread. The prompt stays one line. A line that outgrows
-eg's pane, typed or pasted, moves into a popup over the whole window where
-it wraps, keeping the keys you are still typing: Enter there acts on it as
-Enter here does, `esc` hands it back to the prompt unsent.
-
 An error is a red block above the footer, wrapped to the pane and as many
 lines as it needs, and it stays until the next key, which still does what
-it does: it can land while you type. An action that does not apply says
-why the same way. The footer's flash is for successes. `:messages` lists
-the last twenty errors and flashes, newest first, with their times.
+it does. An action that does not apply says why the same way. The
+footer's flash is for successes. `view.messages` in the palette lists the
+last twenty errors and flashes, newest first, with their times.
 
-While the selected agent has an ask open, a card sits above the prompt. A
+While the selected agent has an ask open, a card sits above the footer. A
 permission ask shows the tool, its argument, and the answers: `1` allow,
 `2` allow always, `3` deny, or `y` and `n`, each sent to the pane with
 `agent.send`. Any other ask (a question with options, a dialog) is one line
@@ -331,8 +274,8 @@ the agent. When the thread owns services (`eg thread serve`) the shell
 starts with what they were given: `PORT_<COMPONENT>` for each, `PORT`
 when there is one, the `DB_*` settings, `DB_URL_<db>` for each clone, and
 the components' own env. A shell opened before the services keeps the
-environment it had. Agents come only from threads: `A` on one, or a line
-typed at it (Making things, in order, below); `eg launch NAME -w main` is
+environment it had. Agents come only from threads: `thread.launch` on one, or
+Enter on one with no agent (Making things, in order, below); `eg launch NAME -w main` is
 the one way to open an agent outside a thread, on the box's `main`. The
 list keeps the order windows were made in, so `[` and `]` move a window
 in its tmux session and not its row. The CLI has the same verbs: `eg launch`, `eg rename`, `eg
@@ -351,8 +294,8 @@ no state, and Enter pulls its pane like an agent's.
 Navigate mode is the overview. The footer names `?` and `q`, and up to
 three keys that matter for the selected row, chosen as help chooses:
 the action applies now and that key reaches it here, on one line at 48
-columns; a fresh flash takes their room, and at the prompt, where those
-keys are text, they are not named. `?` shows the keys that apply, in a
+columns; a fresh flash takes their room, and while the footer asks
+something they are not named. `?` shows the keys that apply, in a
 tmux popup centred over eg's window as wide as the terminal allows (eg's
 own pager: `j` `k` and space scroll, `q` or `esc` close; drawn in eg's
 pane under `EG_TMUX=no` or where the popup cannot open). `:` or `ctrl+p`
@@ -363,40 +306,48 @@ action by name or id, and one that does not apply says why. A key that
 waits for a second one (`g`, for `g g`) shows in the footer what may
 follow it and what each does.
 
+The keys are few: Enter goes into a pane (Esc there interrupts an
+agent), the desk follows the cursor, and everything else is in the
+palette by its id, where `[keys]` in eg.toml can bind it.
+
 | key            | action                                                   |
 |----------------|----------------------------------------------------------|
-| `j` `k`        | move (headers are skipped); `g g` `G` top and bottom |
-| `i`, `m`       | type at the prompt: text goes to the selected agent or thread's agent; with no agent, a folder or git URL opens the launcher for a workspace, and a sentence the launcher for a thread's or a thread's agent, the sentence its first message; `:` runs a command; `esc` clears, then returns to the list; up past the first row selects nothing |
-| `o`            | open the row's directory outside the terminal: Finder or the file manager on this machine, VS Code over ssh on a box (`[defaults] open` and `open_remote` in eg.toml override; `{dir}` and `{host}` are replaced); nothing can open a directory inside a container |
+| `j` `k`        | move (headers are skipped); `g g` `G` top and bottom; `ctrl+d` `ctrl+u` a page |
 | `enter`        | on an agent, a shell, or a thread with an agent, put the keys in its real pane on the desk, pulled first if the cursor's rest has not brought it yet (attach where it cannot be pulled: outside tmux, or inside this machine's container); on a thread with no window, resume it; on a planned thread, start it; on a service row, attach to its window, which is its log; on a stopped workspace, start it; on any other heading, fold or unfold |
-| `f`            | attach: hand this whole terminal to the agent's pane (on a thread, its agent's); on the desk, zoom its pane |
-| `'`            | attach to the agent you were in last                      |
 | `n`            | next thread that needs you, then next window outside a thread; inside tmux its pane comes onto the desk; threads in review are `r`'s |
 | `r`            | next thread in review: inside tmux its agent comes onto the desk and its diff opens beside it |
 | `d`            | the thread's diff in a pane on the desk, since you last reviewed it; `thread.comment` and `thread.hold` are in the palette |
-| `p`, `P`       | pin the agent's pane on the desk, pulling it if need be, so it stays through selection changes and Enter; release it to its own window, pinned or not (`desk.clear` in the palette releases them all) |
-| `1` `2` `3`, `y` `n` | answer an open permission ask (shown above the prompt); a digit on an empty prompt line answers too |
+| `x`            | close the thread, after a y that names it: its windows close, its worktrees go, its branch stays |
+| `1` `2` `3`, `y` `n` | answer an open permission ask (shown above the footer); `y` and `n` only while one is open |
 | `tab`, `z`     | fold or unfold this level: the host, workspace, or thread under the cursor (on a window, what holds it) |
+| `t`            | a new thread, in the launcher: which workspace (the selected thread's first; one alone is not asked), then its name: worktrees and its shell, no agent |
 | `c`            | new shell named `shell` in the selected thread's worktree, else the workspace's folder; asks nothing (`shell.new`) |
-| `s`            | the thread's shell, `<thread>/shell` in its first worktree, onto the desk with the keys in it; opened first when it has none, with the ports and database URLs of the services the thread owns (`thread.shell`, `eg thread shell THREAD`) |
-| `e`            | rename the window                                          |
-| `[` `]`        | move the window up or down in its session                 |
-| `D`            | close the window, after a y; a gone window's record is forgotten; on a thread, close the thread; on a workspace's row, stop it (its folder and threads stay) |
-| `x`            | interrupt: send the profile's interrupt key to that pane; on a thread's row, close the thread after a y that names it |
+| `s`            | the thread's shell, `<thread>/shell` in its first worktree, onto the desk with the keys in it; opened first when it has none, with the ports and database URLs of the services the thread owns (`thread.shell`, `eg thread shell THREAD`); into the drawer's live shell when that shows it |
 | `/`            | filter by workspace, thread, agent, state, directory      |
-| `w`            | on the desk, fold eg's pane to a column as wide as its names, or back to the width it had; remembered |
-| `a`            | acknowledge: clear its attention until it reports again   |
-| `C`            | new workspace, in the launcher: its name, then its repositories (git URLs or checkouts) |
-| `t`            | on a workspace, a new thread in the launcher from a name: worktrees and its shell, no agent; on a service or listener row on a box, tunnel its port here, and again closes it |
-| `A`            | on a thread, a new agent in it, in the launcher: its profile, its model, and an optional first message |
-| `R`            | resume; `workspace.start`, `workspace.stop`, `workspace.rm`, `workspace.up`, `workspace.down`, `workspace.snapshot`, `thread.resume`, `thread.serve`, `thread.pr`, and `view.attention` (only what needs you) have no key and live in the palette |
-| `ctrl+r`       | refresh from tmux now                                     |
+| `\|` `_`       | fold the panel; fold or open the drawer, the thread's live shell under the stage |
+| `l` `h`        | into the panel and back                                   |
+| `:` `ctrl+p`, `?` | the palette; help                                     |
 | `q`            | quit; agents keep running. From a terminal eg opened its tmux in, quitting also leaves that tmux, so you are back where you started; a client attached by hand stays |
+
+In the palette only: `agent.focus` (attach: hand this whole terminal to
+the agent's pane; on the desk, zoom it), `agent.last`, `agent.interrupt`,
+`agent.ack`, `desk.pull` and `desk.release` (pin a pane on the desk so it
+stays through selection changes and Enter, and give it back),
+`agent.resume`, `thread.launch` (a new agent in the thread, in the
+launcher), `workspace.new` (in the launcher: its name, then its
+repositories), `window.close`, `window.rename`, `window.move_up` and
+`window.move_down`, `view.column` (fold eg's pane to a column),
+`service.tunnel` (on a service or listener row on a box, tunnel its port
+here, and again closes it), `open.dir`, `view.refresh`, and every
+`workspace.*`, `thread.resume`, `thread.serve`, `thread.pr`, and
+`view.attention`.
 
 There is no pane mirror, no conversation panel, and the supervisor has
 no screen stream: an agent is its own pane, on the desk or attached. The
 input box, its menus, and `AskUserQuestion`'s options are answered there. Closing a thread from the TUI asks first, naming the thread, and
-runs `thread.close`.
+runs `thread.close`. A yes-or-no question (close, stop, forget) opens in
+a small popup over the desk, `y` or `n`, and on the footer line where no
+popup can open.
 
 Attach mode, `f`, hands your whole terminal to the agent's real pane
 for when you want scrollback, copy mode, or the full width. `prefix g`
@@ -439,7 +390,7 @@ Each pulled pane shows its name and state along its top border
 brings them back to eg's pane, unzooming first if `f` zoomed.
 
 The desk follows the selection. When the cursor rests on an agent or a
-shell for 200 ms, its pane takes the place and size of the unpinned pane
+shell for 100 ms, its pane takes the place and size of the unpinned pane
 beside eg and the keys stay in eg: the one that was following becomes
 the stage for a moment, in place, and the new one swaps into it, so only
 the pane's content changes and the stage's column and any pins keep
@@ -503,10 +454,8 @@ same from a shell, and `eg attention` lists the review queue under the
 other.
 
 A planned thread is a name and a prompt and nothing else yet: no
-worktrees, no branch, no agent. `:later TEXT` at the prompt plans one in
-the selected workspace (on `main` it asks for the repository first), and
-`eg thread new NAME -m TEXT --later` does the same from a shell. Its row
-is dim with a `◌` and its prompt, and
+worktrees, no branch, no agent. `eg thread new NAME -m TEXT --later`
+plans one from a shell. Its card says planned, and
 Enter on it (`thread.start`, or `eg thread start THREAD`) opens it as
 `thread new` would, with the repositories and profile it recorded. So
 five can be written in the morning and started at the pace you can
@@ -523,24 +472,21 @@ list narrows as you type and offers the default first; a list with one
 choice answers itself and is not shown. Nothing typed as a name is ever
 sent to an agent: only the step called first message is.
 
-`C` makes a workspace in two steps: its name, then its repositories, git
+`workspace.new` makes a workspace in two steps: its name, then its repositories, git
 URLs to clone and paths of checkouts to link in, space separated (Enter
 alone leaves it empty); its folder is `<[paths] work>/<name>`, and `eg
-workspace new --dir` picks another. A path or URL at the prompt opens
-the same steps filled in. `t` on a workspace makes a thread from a name
-alone: the branch, a worktree of every repository (on `main` a second
+workspace new --dir` picks another. `t` asks which workspace (the
+selected card's first) and makes a thread there from a name alone: the branch, a worktree of every repository (on `main` a second
 step asks which), and one shell window, `<thread>/shell`, in the first
 worktree, with no agent; `eg thread new NAME` does the same, and with
-`-m TEXT` (or `--profile`) opens the agent with that brief instead. `t`
-on a service row is still its tunnel: the key is for the row it is
-pressed on. `A` on a thread launches an agent in its first worktree in
+`-m TEXT` (or `--profile`) opens the agent with that brief instead.
+`thread.launch` on a thread launches an agent in its first worktree in
 three steps: its profile, from those configured that run an agent (the
 default first; with one it is not asked); its model, from the profile's
 `models` with its default first, passed to the agent as `--model` (a
 profile without models asks none and passes none); and an optional first
-message, which, left empty, starts the agent with no prompt. A sentence
-typed on a workspace, or on a thread with no agent, opens the same steps
-with the sentence as the first message. `eg launch THREAD [-p PROFILE] [-m MODEL] [-- TEXT]` is the
+message, which, left empty, starts the agent with no prompt. Enter on a
+thread with a shell and no agent opens the same steps. `eg launch THREAD [-p PROFILE] [-m MODEL] [-- TEXT]` is the
 same, `-m` reaching the agent as `--model` before the text (without it
 none is passed, and the agent's own default holds). A
 window in a thread is named for what it is, `<thread>/<profile>`:

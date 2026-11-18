@@ -31,7 +31,7 @@ func (m *Model) askStage() tea.Cmd {
 		return nil
 	}
 	m.stageAsked = true
-	width := m.cfg.Tmux.DeskWidth
+	width := m.deskWidth()
 	if m.column {
 		width = m.columnWidth()
 	}
@@ -48,11 +48,13 @@ func (m *Model) askStage() tea.Cmd {
 }
 
 // staged keeps the answer. A stage that was already there was made at
-// desk_width, so a folded eg folds now.
+// desk_width, so a folded eg folds now. Otherwise eg takes its width
+// again: a window that grew before the answer came (eg's window opening
+// smaller than the client that attaches to it) gave eg a share of it.
 func (m *Model) staged(msg stagedMsg) tea.Cmd {
 	m.stage = msg.pane
 	if m.stage != "" && m.column && !msg.made {
 		return m.applyColumn()
 	}
-	return nil
+	return m.keepDeskWidth()
 }

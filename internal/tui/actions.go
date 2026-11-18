@@ -125,7 +125,6 @@ func (m *Model) actions() []Action {
 		{"nav.page_up", "Page up", always, func(m *Model) tea.Cmd { m.move(-m.bodyHeight() / 2); return nil }},
 		{"agent.enter", "Enter: put the keys in the agent's real pane on the desk (attach where it cannot be pulled); start or resume a thread with no agent; fold a heading", needsRows, (*Model).enter},
 		{"agent.focus", "Attach: hand this whole terminal to the agent's pane; on the desk, zoom its pane", needsWindow, (*Model).focusAgent},
-		{"prompt.focus", "Type at the prompt: Enter sends to the selected agent; with none, what the line could make opens in the launcher", always, func(m *Model) tea.Cmd { return m.setFocus(focusPrompt) }},
 		{"host.toggle", "Fold or unfold this level: the host, workspace, or thread under the cursor (on a window, what holds it)", needsRows, (*Model).toggleEnv},
 		{"agent.last", "Attach to the agent you were in last", func(m *Model) (bool, string) {
 			if m.lastFocused == "" {
@@ -181,15 +180,7 @@ func (m *Model) actions() []Action {
 			}
 			return tea.Batch(cmds...)
 		}},
-		{"agent.interrupt", "Interrupt the agent (its profile's interrupt key); on a thread's row, close the thread", func(m *Model) (bool, string) {
-			if m.selectedThread() != nil {
-				return true, ""
-			}
-			return needsLive(m)
-		}, func(m *Model) tea.Cmd {
-			if m.selectedThread() != nil {
-				return m.closeThread()
-			}
+		{"agent.interrupt", "Interrupt the agent (its profile's interrupt key); in its pane, Esc does the same", needsLive, func(m *Model) tea.Cmd {
 			return m.call(m.env(), "agent.interrupt", m.selectedRef(), nil, "interrupt sent to "+m.target().Name)
 		}},
 		{"service.tunnel", "Tunnel: carry the service's port on its host to a port here with ssh -L, or close the tunnel it has", canTunnel, (*Model).toggleTunnel},
@@ -269,10 +260,8 @@ func (m *Model) actions() []Action {
 			a := m.selected()
 			return m.call(m.env(), "agent.launch", map[string]any{"workspace": a.WorkspaceID, "name": a.Name, "resume": true, "profile": a.Profile}, nil, a.Name+" resumed")
 		}},
-		{"workspace.new", "New workspace, in the launcher: a name, then its repositories, git URLs or checkouts", always, func(m *Model) tea.Cmd { return m.newWorkspaceLauncher("", "") }},
-		{"thread.new", "New thread in this workspace, in the launcher, from a name: its branch, a worktree of every repository, and a shell; no agent", needsWorkspace, func(m *Model) tea.Cmd {
-			return m.newThreadLauncher("")
-		}},
+		{"workspace.new", "New workspace, in the launcher: a name, then its repositories, git URLs or checkouts", always, func(m *Model) tea.Cmd { return m.newWorkspaceLauncher() }},
+		{"thread.new", "New thread, in the launcher: which workspace (the selected thread's first), then its name: its branch, a worktree of every repository, and a shell; no agent", always, (*Model).pickWorkspace},
 		{"thread.launch", "New agent in this thread, in the launcher: its profile, its model, and an optional first message", func(m *Model) (bool, string) {
 			th := m.selectedThread()
 			switch {
@@ -288,7 +277,7 @@ func (m *Model) actions() []Action {
 				return false, "no profile runs an agent"
 			}
 			return true, ""
-		}, func(m *Model) tea.Cmd { return m.newAgentLauncher(m.selectedThread(), "") }},
+		}, func(m *Model) tea.Cmd { return m.newAgentLauncher(m.selectedThread()) }},
 		{"workspace.start", "Start the workspace: open its session at its folder again", func(m *Model) (bool, string) {
 			ws := m.selectedWorkspace()
 			if ws == nil {
@@ -384,6 +373,35 @@ func (m *Model) actions() []Action {
 			m.rebuild()
 			return nil
 		}},
+		{"view.panel", "Fold the panel at the right of the desk to a strip, or open it; remembered", func(m *Model) (bool, string) {
+			if m.deskEnv() == nil {
+				return false, "the desk is eg's own tmux window; run eg inside tmux"
+			}
+			return true, ""
+		}, (*Model).togglePanel},
+		{"view.drawer", "Open the drawer under the stage to the thread's live shell, or fold it; remembered", func(m *Model) (bool, string) {
+			if d := m.deskEnv(); d == nil || d.client.Pane == "" {
+				return false, "the drawer comes on a desk; run eg inside tmux"
+			}
+			return true, ""
+		}, (*Model).toggleDrawer},
+		{"panel.enter", "Move into the panel: the selected thread's windows and services", func(m *Model) (bool, string) {
+			switch {
+			case m.inPanel:
+				return false, "already in the panel"
+			case !m.panelShown():
+				return false, "no panel"
+			case m.panelCount() == 0:
+				return false, "nothing in the panel to select"
+			}
+			return true, ""
+		}, (*Model).enterPanel},
+		{"panel.leave", "Back from the panel to the list", func(m *Model) (bool, string) {
+			if !m.inPanel {
+				return false, "not in the panel"
+			}
+			return true, ""
+		}, (*Model).leavePanel},
 		{"view.refresh", "Refresh from tmux now", always, func(m *Model) tea.Cmd { return m.reload(true) }},
 		{"view.messages", "Messages: the last twenty errors and flashes, with their times", always, (*Model).showMessages},
 		{"view.column", "Fold eg's pane on the desk to a column as wide as its names, or back to the width it had; remembered", func(m *Model) (bool, string) {

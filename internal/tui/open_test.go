@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nornscode/egdir/internal/config"
 	"github.com/nornscode/egdir/internal/model"
 	"github.com/nornscode/egdir/internal/proto"
 )
@@ -21,7 +20,7 @@ func TestOpenArgvPicksTheOpenerForThePlace(t *testing.T) {
 			return "", errors.New("not found")
 		}
 	}
-	cfg := config.Default()
+	cfg := testConfig()
 	if argv, name, why := openArgv(cfg, true, "", "/p/x", "darwin", have()); why != "" || name != "Finder" || strings.Join(argv, " ") != "open /p/x" {
 		t.Fatalf("mac: %v %q %q", argv, name, why)
 	}
@@ -53,7 +52,7 @@ func TestOpenTargetFollowsTheRow(t *testing.T) {
 			{Agent: model.Agent{ID: "a2", WorkspaceID: "ws1", Name: "claude", Dir: "/workspace/app", Lifecycle: model.LifecycleLive}, Workspace: "demo"},
 		},
 	})
-	want := map[string]string{"ws:box/main": "/home/me/projects", "thread:box/th1": "/home/me/threads/fix", "agent:a1": "/home/me/threads/fix/egdir"}
+	want := map[string]string{"thread:box/th1": "/home/me/threads/fix", "agent:a1": "/home/me/threads/fix/egdir"}
 	for i, r := range m.rows {
 		m.cursor = i
 		dir, why := m.openTarget()

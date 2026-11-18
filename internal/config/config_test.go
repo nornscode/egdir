@@ -45,8 +45,8 @@ interrupt = ["C-c"]
 	if strings.Join(cfg.Keys["agent.focus"], ",") != "enter" || strings.Join(cfg.Keys["nav.down"], ",") != "j,down" {
 		t.Fatalf("keys: %v", cfg.Keys)
 	}
-	if strings.Join(cfg.Keys["agent.enter"], ",") != "" || strings.Join(cfg.Keys["prompt.focus"], ",") != "i,m" {
-		t.Fatalf("enter should have moved off agent.enter and left other defaults: %v %v", cfg.Keys["agent.enter"], cfg.Keys["prompt.focus"])
+	if strings.Join(cfg.Keys["agent.enter"], ",") != "" || strings.Join(cfg.Keys["thread.close"], ",") != "x" {
+		t.Fatalf("enter should have moved off agent.enter and left other defaults: %v %v", cfg.Keys["agent.enter"], cfg.Keys["thread.close"])
 	}
 	if cfg.Profiles["claude"].Command[2] != "opus" || cfg.Profiles["aider"].Interrupt[0] != "C-c" || cfg.Profiles["codex"].Command[0] != "codex" {
 		t.Fatalf("profiles: %v", cfg.Profiles)
@@ -192,8 +192,9 @@ func TestSharedKeysValidate(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg.Keys["thread.new"]; len(got) != 1 || got[0] != "t" || cfg.Keys["service.tunnel"][0] != "t" {
-		t.Fatalf("t: %v %v", got, cfg.Keys["service.tunnel"])
+	cfg.Keys["service.tunnel"] = []string{"t"}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("t for the thread and the tunnel: %v", err)
 	}
 	cfg.Keys["thread.launch"] = []string{"t"}
 	if err := cfg.Validate(); err == nil {
@@ -253,5 +254,37 @@ func TestExampleConfigLoads(t *testing.T) {
 	}
 	if len(cfg.Profiles["claude"].Models) != 2 {
 		t.Fatalf("example claude models %v", cfg.Profiles["claude"].Models)
+	}
+}
+
+// The default keys are few: Enter goes into a pane, Esc there interrupts,
+// and x closes a thread; the rest is in the palette.
+func TestDefaultKeysAreFew(t *testing.T) {
+	keys := Default().Keys
+	if got := keys["thread.close"]; len(got) != 1 || got[0] != "x" {
+		t.Fatalf("thread.close: %v", got)
+	}
+	for _, id := range []string{"agent.interrupt", "agent.ack", "agent.focus", "desk.pull", "window.close", "service.tunnel"} {
+		if len(keys[id]) != 0 {
+			t.Fatalf("%s has keys %v; it is in the palette only", id, keys[id])
+		}
+	}
+}
+
+// A config that binds an action eg no longer has still loads, and says so.
+func TestRetiredKeysWarn(t *testing.T) {
+	cfg, err := LoadFile(write(t, "[keys]\n\"prompt.focus\" = [\"i\"]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg.Keys["prompt.focus"]; ok {
+		t.Fatalf("prompt.focus kept: %v", cfg.Keys["prompt.focus"])
+	}
+	found := false
+	for _, w := range cfg.Warnings {
+		found = found || strings.Contains(w, "prompt.focus")
+	}
+	if !found {
+		t.Fatalf("no warning: %v", cfg.Warnings)
 	}
 }

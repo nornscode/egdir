@@ -1,9 +1,9 @@
-// Package tui is eg's pane on the desk: a prompt, and above it the threads
-// and windows that exist. An agent is looked at in its own pane, pulled in
-// beside this one; eg draws no second view of it.
+// Package tui is eg's pane on the desk: the threads and windows that exist,
+// and a footer. An agent is looked at in its own pane, pulled in beside this
+// one; eg draws no second view of it.
 // It keeps presentation state only; the supervisor owns the facts and
 // streams changes to it. Nothing is drawn that a person or an agent did not
-// cause: an empty box is a prompt and nothing else.
+// cause: an empty box is the footer and nothing else.
 package tui
 
 import (
@@ -22,7 +22,6 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nornscode/egdir/internal/client"
 	"github.com/nornscode/egdir/internal/config"
@@ -34,7 +33,7 @@ import (
 type mode int
 
 const (
-	modeNav     mode = iota // the list, the panel, and the prompt share the screen
+	modeNav     mode = iota // the list and the panel share the screen
 	modeFilter              // the footer line edits the filter
 	modePalette             // the body is the palette
 	modePrompt              // the footer line asks one question (a name, a confirm)
@@ -45,8 +44,7 @@ const (
 type focus int
 
 const (
-	focusList   focus = iota
-	focusPrompt       // keys are text for the prompt line
+	focusList focus = iota
 )
 
 type promptKind int
@@ -55,7 +53,6 @@ const (
 	promptRename promptKind = iota
 	promptKill
 	promptCloseThread
-	promptThreadProject // a thread on main needs a project before it can open
 	promptStopWorkspace
 	promptRmWorkspace
 	promptComment // a review comment for the thread's agent
@@ -78,52 +75,45 @@ type Host struct {
 // env is a Host plus what the TUI knows about it.
 type env struct {
 	Host
-	idx       int
-	state     proto.State
-	collapsed bool
-	client    proto.ClientInfo // the tmux client we run in, for the local env
+	idx    int
+	state  proto.State
+	client proto.ClientInfo // the tmux client we run in, for the local env
 }
 
-// row is one line of the list: a host header, a workspace header,
-// a thread, an agent (any window), a server or tunnel, or a note such as
-// "2 gone".
+// row is one line of the list: a group's heading, a thread's card, a
+// window outside any thread, or a note such as an unreachable host.
+// workspaceRows also lays a thread's windows beneath it, for the order n
+// and r visit.
 type row struct {
-	env       *env
-	envHeader bool
-	header    string
-	wsID      string // set on a workspace header row
-	thread    *proto.ThreadView
-	agent     *proto.AgentView
-	indent    bool // a thread's window, drawn beneath its thread
-	item      *item
-	note      string
-	spacer    bool           // a blank line between groups; never selected
-	state     string         // a workspace header's rolled-up state
-	act       model.Activity // the activity that state names, for its colour
-	dim       bool           // a stopped workspace, or a thread of one
+	env    *env
+	thread *proto.ThreadView
+	agent  *proto.AgentView
+	indent bool // a thread's window, drawn beneath its thread
+	item   *item
+	note   string
+	spacer bool              // a blank line between groups; never selected
+	dim    bool              // a thread of a stopped workspace
+	group  string            // by state: a group's heading, "needs you", "working", or "settled"
+	count  int               // by state: how many the group holds
+	card   *proto.ThreadView // by state: a card's thread, on its lines after the first; never selected
+	part   string            // by state: which of those lines (sidebar.go)
+	many   bool              // by state: a card names its host, there being several
 }
 
-// item is a selectable non-window entry: a service the recipe runs, a
-// listening server nobody declared, a tunnel, or the one row that two or
-// more shells, or the listeners, fold into.
+// item is a selectable entry that is not a window: a thread's own copy of
+// a service, a line in its panel.
 type item struct {
-	kind    string // "service", "server", "tunnel", "shells", or "listening"
+	kind    string // "service"
 	host    string // the host's name
 	ws      string // workspace id
 	wsName  string
 	managed bool          // the workspace is a container: its own ports are not the host's
-	thread  string        // a thread's own service: the thread's name
-	own     model.Service // kind service
-	service proto.Service // kind server
-	tunnel  proto.Tunnel
-	// kind "shells" or "listening": a fold of count rows, by key in Model.opened.
-	fold  string
-	count int
-	open  bool
+	thread  string        // the thread's name
+	own     model.Service // the service
 }
 
 func (r row) selectable() bool {
-	return r.agent != nil || r.thread != nil || r.item != nil || r.envHeader || r.wsID != ""
+	return r.agent != nil || r.thread != nil || r.item != nil || r.group != ""
 }
 
 // caller sends one method to a supervisor. nil means unreachable.
@@ -140,35 +130,55 @@ type Model struct {
 	selKey        string // rowKey of the selected thread or agent, kept across rebuilds
 	lastFocused   string
 	attentionOnly bool
-	opened        map[string]bool // fold rows (shells, listeners) Enter has opened, by key
-	places        map[string]int  // "host/agent id" -> its place among windows, given the first time eg sees it
-	kinds         map[string]bool // "host/agent id" -> a shell, decided the first time it could be
-	folded        map[string]bool // "env/ws" or "env/th:id" -> folded
-	filter        string
-	flash         string
-	flashAt       time.Time
-	errText       string                   // the error above the prompt, until the next key
-	messages      []message                // the last errors and flashes, oldest first
-	paged         func(width int) []string // what the pane shows in modeHelp when no popup can
-	mode          mode
-	focus         focus
-	pendingKey    string
-	column        bool   // eg's pane is folded to a column on the desk
-	wide          int    // its width before it folded
-	stageAsked    bool   // the stage has been asked for (stage.go)
-	stage         string // the stage's pane beside eg, "" in a shared window or before the answer
-	prefsPath     string // where column and wide are remembered; "" remembers nothing
-	resizePane    func(pane string, width int) error
-	popup         func(client proto.ClientInfo, lines []string) error   // help over the whole window; nil draws it in eg's pane
-	windowWidth   func(client proto.ClientInfo) int                     // the client's width, the popup's bound; nil is eg's own
-	modal         func(client proto.ClientInfo, kind, dir string) error // the palette and long-line popup; nil draws in eg's pane
-	popupDir      string                                                // set while one opens or is open
-	pendingThread string                                                // a thread just asked for; its row is selected when it appears
-	pendingText   string                                                // the first prompt of a thread that still needs its project
-	pendingLater  bool                                                  // and that thread is to be planned, not started
-	launch        *launcher                                             // the act of making the launcher is asking for (launcher.go)
+	// The panel (panel.go): its pane and file, whether it is wanted, and
+	// the cursor while it is in there; each thread's distance from main.
+	panelPane, panelFile, panelLast string
+	panelOpening, panelOff, inPanel bool
+	panelSel                        int
+	stats                           map[string]statEntry
+	statPending                     map[string]bool
+	openPanel                       func(pane, command string, width int) (string, error)
+	// The drawer's live shell (drawershell.go): its pane, the shell it
+	// shows as "host/agent id", and the viewer it attaches to; drawerUp
+	// says the drawer is open.
+	shellPane, shellKey, shellHost, shellSession string
+	shellBusy                                    bool
+	respawnPane                                  func(pane, command string) error
+	selectPane                                   func(pane string) error
+	fitDrawer                                    func(want map[string]int)
+	drawerUp                                     bool
+	// The tracker (ping.go): how many needed a person when last looked,
+	// and the frames of the ping left.
+	attnSeen, pingLeft int
+	attnKnown          bool
+	openShell          func(egPane, command string, height int) (string, error)
+	killPane           func(pane string) error
+	opened             map[string]bool // fold rows (shells, listeners) Enter has opened, by key
+	places             map[string]int  // "host/agent id" -> its place among windows, given the first time eg sees it
+	kinds              map[string]bool // "host/agent id" -> a shell, decided the first time it could be
+	folded             map[string]bool // "env/ws" or "env/th:id" -> folded
+	filter             string
+	flash              string
+	flashAt            time.Time
+	errText            string                   // the error above the footer, until the next key
+	messages           []message                // the last errors and flashes, oldest first
+	paged              func(width int) []string // what the pane shows in modeHelp when no popup can
+	mode               mode
+	focus              focus
+	pendingKey         string
+	column             bool   // eg's pane is folded to a column on the desk
+	wide               int    // its width before it folded
+	stageAsked         bool   // the stage has been asked for (stage.go)
+	stage              string // the stage's pane beside eg, "" in a shared window or before the answer
+	prefsPath          string // where column and wide are remembered; "" remembers nothing
+	resizePane         func(pane string, width int) error
+	popup              func(client proto.ClientInfo, lines []string) error   // help over the whole window; nil draws it in eg's pane
+	windowWidth        func(client proto.ClientInfo) int                     // the client's width, the popup's bound; nil is eg's own
+	modal              func(client proto.ClientInfo, kind, dir string) error // the palette and long-line popup; nil draws in eg's pane
+	popupDir           string                                                // set while one opens or is open
+	pendingThread      string                                                // a thread just asked for; its row is selected when it appears
+	launch             *launcher                                             // the act of making the launcher is asking for (launcher.go)
 
-	line       textinput.Model // the prompt: the one permanent element
 	input      textinput.Model // the footer line for the filter, the palette, and named prompts
 	prompt     promptKind
 	paletteIdx int
@@ -181,9 +191,10 @@ type Model struct {
 	pinned     map[string]bool             // agent id -> p keeps its pane on the desk; true once seen there
 	coming     map[string]*comingPull      // agent id -> a box's attach on its way to the desk
 
-	settleDelay time.Duration // how long the cursor rests before the desk follows
-	settleSeq   int           // the rest timer that still counts
-	noSettle    bool          // this input already decided the desk
+	settleDelay  time.Duration // how long the cursor rests before the desk follows
+	bootFollowed bool          // the row eg started on has been brought onto the stage (bootFollow)
+	settleSeq    int           // the rest timer that still counts
+	noSettle     bool          // this input already decided the desk
 
 	tunnels map[string]*tunnelState                                 // "host/ws/port" -> the ssh -L t opened, while eg runs
 	forward func(box *remote.Target, port int) (*liveTunnel, error) // how t opens one; tests swap it
@@ -267,6 +278,14 @@ func Run(cfg config.Config, envs []Host) error {
 	m.prefsPath = filepath.Join(filepath.Dir(cfg.Paths.Socket), "tui.json")
 	p := readPrefs(m.prefsPath)
 	m.column, m.wide = p.Column, p.Wide
+	m.panelOff = p.PanelOff
+	m.drawerUp = p.DrawerOpen
+	m.openPanel = openPanelTmux(cfg.Tmux.SocketName)
+	m.openShell = openShellTmux(cfg.Tmux.SocketName)
+	m.respawnPane = respawnTmux(cfg.Tmux.SocketName)
+	m.selectPane = selectPaneTmux(cfg.Tmux.SocketName)
+	m.fitDrawer = fitDrawerTmux(cfg.Tmux.SocketName)
+	m.killPane = killPaneTmux(cfg.Tmux.SocketName)
 	m.resizePane = resizeTmux(cfg.Tmux.SocketName)
 	m.popup = popupTmux(cfg.Tmux.SocketName)
 	m.modal = modalTmux(cfg.Tmux.SocketName)
@@ -279,6 +298,8 @@ func Run(cfg config.Config, envs []Host) error {
 		m.envs = append(m.envs, ev)
 	}
 	_, err := tea.NewProgram(m).Run()
+	m.closePanel()
+	m.closeDrawer()
 	m.closeTunnels()
 	for _, r := range m.remoteDesk {
 		// desk.clear below closes the panes; the boxes drop their viewers.
@@ -302,19 +323,13 @@ func Run(cfg config.Config, envs []Host) error {
 	return err
 }
 
-// newModel is a Model with no hosts: the prompt, focused.
+// newModel is a Model with no hosts, the keys on the list.
 func newModel(cfg config.Config) *Model {
-	line := textinput.New()
-	line.Prompt = "> "
-	line.SetStyles(textinput.DefaultDarkStyles())
-	line.SetVirtualCursor(false)
 	input := textinput.New()
 	input.Prompt = "> "
-	input.SetStyles(textinput.DefaultDarkStyles())
+	input.SetStyles(inputStyles())
 	input.SetVirtualCursor(false)
-	m := &Model{cfg: cfg, keys: bindings(cfg.Keys), line: line, input: input, focus: focusPrompt, dial: dialEnv, forward: forwardSSH, settleDelay: settleDelay}
-	m.line.Focus()
-	return m
+	return &Model{cfg: cfg, keys: bindings(cfg.Keys), input: input, focus: focusList, dial: dialEnv, forward: forwardSSH, settleDelay: settleDelay}
 }
 
 // dialEnv reaches a host's supervisor over its client, with a
@@ -440,14 +455,16 @@ func (m *Model) listenEnv(e *env) tea.Cmd {
 	}
 }
 
-// listWidth is the list: eg's pane, less two columns of air before the
-// border of the pane beside it on the desk.
-func (m *Model) listWidth() int { return max(10, m.width-2) }
+// listWidth is the list: eg's pane, its cards running to the border.
+func (m *Model) listWidth() int { return max(10, m.width) }
 
 // Selection.
 
 // selected is the agent under the cursor, if the row is a window.
 func (m *Model) selected() *proto.AgentView {
+	if p := m.panelSelected(); p != nil {
+		return p.agent
+	}
 	if m.cursor >= 0 && m.cursor < len(m.rows) {
 		return m.rows[m.cursor].agent
 	}
@@ -463,14 +480,17 @@ func (m *Model) selectedThread() *proto.ThreadView {
 }
 
 func (m *Model) selectedItem() *item {
+	if p := m.panelSelected(); p != nil {
+		return p.item
+	}
 	if m.cursor >= 0 && m.cursor < len(m.rows) {
 		return m.rows[m.cursor].item
 	}
 	return nil
 }
 
-// target is the agent the prompt and the panel address: the selected
-// window, or the selected thread's agent.
+// target is the agent the selection addresses: the selected window, or
+// the selected thread's agent.
 func (m *Model) target() *proto.AgentView {
 	if a := m.selected(); a != nil {
 		return a
@@ -547,6 +567,10 @@ func (m *Model) snap(dir int) {
 }
 
 func (m *Model) move(delta int) {
+	if m.inPanel {
+		m.panelMove(delta)
+		return
+	}
 	if len(m.rows) == 0 {
 		return
 	}
@@ -561,6 +585,7 @@ func (m *Model) move(delta int) {
 }
 
 func (m *Model) moveTo(i int) {
+	m.inPanel = false
 	if len(m.rows) == 0 {
 		return
 	}
@@ -595,6 +620,7 @@ func (m *Model) firstSelectable() int {
 }
 
 func (m *Model) selectID(id string) {
+	m.inPanel = false
 	for i, r := range m.rows {
 		if r.agent != nil && r.agent.ID == id {
 			m.cursor = i
@@ -602,21 +628,42 @@ func (m *Model) selectID(id string) {
 			return
 		}
 	}
+	// In a thread, an agent is its card, and its line in the panel when
+	// the panel is up.
+	for _, e := range m.envs {
+		for _, a := range e.state.Agents {
+			if a.ID != id || a.ThreadID == "" {
+				continue
+			}
+			for i, r := range m.rows {
+				if r.thread == nil || r.thread.ID != a.ThreadID || r.env != e {
+					continue
+				}
+				m.cursor = i
+				m.afterMove()
+				n := 0
+				for _, p := range m.panelEntries() {
+					if !p.selectable() {
+						continue
+					}
+					if p.agent != nil && p.agent.ID == id && m.panelShown() {
+						m.inPanel, m.panelSel = true, n
+						return
+					}
+					n++
+				}
+				return
+			}
+		}
+	}
 }
 
-// setFocus moves the keyboard between the list, the panel, and the prompt.
+// setFocus gives the keys to the list, with a row under the cursor.
 func (m *Model) setFocus(f focus) tea.Cmd {
-	if f != focusPrompt && len(m.rows) == 0 {
-		f = focusPrompt // with nothing listed there is only the prompt
-	}
 	m.focus = f
-	if f == focusPrompt {
-		return m.line.Focus()
-	}
-	if m.cursor < 0 {
+	if m.cursor < 0 && len(m.rows) > 0 {
 		m.moveTo(0) // the list always has a row under the cursor
 	}
-	m.line.Blur()
 	return nil
 }
 
@@ -699,133 +746,6 @@ func (m *Model) focusService(it *item) tea.Cmd {
 	}
 }
 
-// submitLine is Enter at the prompt. The line and the selection decide what
-// it means: a line starting with ":" is a command; a folder or a git URL
-// makes a workspace; text goes to the selected agent (or thread's agent);
-// text with a workspace, or one of its rows, selected starts a thread there;
-// anything else is an error that says what would work.
-func (m *Model) submitLine() tea.Cmd {
-	text := strings.TrimSpace(m.line.Value())
-	if text == "" {
-		return nil
-	}
-	m.line.SetValue("")
-	if rest, ok := strings.CutPrefix(text, ":"); ok {
-		rest = strings.TrimSpace(rest)
-		// Review's two commands take the rest of the line.
-		// :later plans a thread from the rest of the line.
-		if rest == "messages" {
-			return m.showMessages()
-		}
-		if verb, arg, _ := strings.Cut(rest, " "); verb == "later" {
-			if strings.TrimSpace(arg) == "" {
-				return func() tea.Msg { return errMsg{fmt.Errorf(":later needs the thread's prompt")} }
-			}
-			return m.startThread(strings.TrimSpace(arg), true)
-		}
-		if verb, arg, _ := strings.Cut(rest, " "); verb == "comment" || verb == "hold" {
-			th := m.reviewThread()
-			if th == nil {
-				return func() tea.Msg { return errMsg{fmt.Errorf(":%s needs a thread selected", verb)} }
-			}
-			if verb == "hold" {
-				return m.hold(m.env(), th, strings.TrimSpace(arg))
-			}
-			if strings.TrimSpace(arg) == "" {
-				return m.openPrompt(promptComment)
-			}
-			return m.comment(m.env(), th, arg)
-		}
-		return m.openPalette(rest)
-	}
-	e := m.env()
-	// A line to a thread in review is a comment on its diff: it marks the
-	// diff seen, and may start with the file:line it is about.
-	if th := m.reviewThread(); th != nil && th.Review && m.target() != nil {
-		m.lastFocused = m.target().ID
-		return m.comment(e, th, text)
-	}
-	if a := m.target(); a != nil {
-		m.lastFocused = a.ID
-		return m.call(e, "agent.send", proto.SendParams{AgentRef: proto.AgentRef{Agent: a.ID}, Text: text}, nil, "")
-	}
-	// No agent to talk to: what the line could make opens in the launcher
-	// with it filled in, and nothing starts until the launcher says so.
-	if isPath(text) || isGitURL(text) {
-		return m.newWorkspaceLauncher(workspaceName(text), text)
-	}
-	if th := m.selectedThread(); th != nil {
-		if th.Planned {
-			return func() tea.Msg { return errMsg{fmt.Errorf("%s is planned; enter starts it", th.Name)} }
-		}
-		if ws := m.selectedWorkspace(); ws != nil && stopped(*ws) {
-			return func() tea.Msg { return errMsg{fmt.Errorf("%s is stopped; enter on %s resumes it", ws.Name, th.Name)} }
-		}
-		if ok, why := actionNamed(m, "thread.launch").Enabled(m); !ok {
-			return func() tea.Msg { return errMsg{fmt.Errorf("%s", why)} }
-		}
-		return m.newAgentLauncher(th, text)
-	}
-	if ok, why := m.canStartThread(); !ok {
-		return func() tea.Msg { return errMsg{why} }
-	}
-	return m.newThreadLauncher(text)
-}
-
-// canStartThread says whether a thread can start in the workspace the
-// prompt names, and why not.
-func (m *Model) canStartThread() (bool, error) {
-	e, wsID := m.promptWorkspace()
-	ws := m.workspace(e, wsID)
-	if ws == nil {
-		if m.workspaceCount() == 0 {
-			return false, fmt.Errorf("a folder or git URL makes a workspace; a thread needs one")
-		}
-		return false, fmt.Errorf("select a workspace to start a thread in it; a folder or git URL makes a new one")
-	}
-	if stopped(*ws) {
-		return false, fmt.Errorf("%s is stopped; enter on its row starts it", ws.Name)
-	}
-	return true, nil
-}
-
-// startThread starts a thread with text as its first prompt in the
-// workspace the prompt names, or with later plans it: the record and the
-// prompt, started with enter when you are ready for it.
-func (m *Model) startThread(text string, later bool) tea.Cmd {
-	e, wsID := m.promptWorkspace()
-	ws := m.workspace(e, wsID)
-	if ws == nil {
-		return func() tea.Msg {
-			if m.workspaceCount() == 0 {
-				return errMsg{fmt.Errorf("a folder or git URL makes a workspace; a thread needs one")}
-			}
-			return errMsg{fmt.Errorf("select a workspace to start a thread in it; a folder or git URL makes a new one")}
-		}
-	}
-	if stopped(*ws) {
-		return func() tea.Msg { return errMsg{fmt.Errorf("%s is stopped; enter on its row starts it", ws.Name)} }
-	}
-	if ws.ID == "main" {
-		// main's folder is every checkout under ~/projects, so its thread
-		// needs to know which one it is about. Any other workspace's thread
-		// covers the whole folder.
-		m.pendingText, m.pendingLater = text, later
-		return m.openPrompt(promptThreadProject)
-	}
-	p := proto.ThreadNewParams{Workspace: wsID, Name: m.threadName(e, text), Message: text, Later: later}
-	m.pendingThread = p.Name
-	return m.call(e, "thread.new", p, nil, threadFlash(p))
-}
-
-// threadFlash is what the flash says once thread.new answers.
-func threadFlash(p proto.ThreadNewParams) string {
-	if p.Later {
-		return "planned " + p.Name + "; enter starts it"
-	}
-	return "opened " + p.Name
-}
-
 // workspaceKind is "host" or "managed" for a workspace id, or "".
 func (m *Model) workspaceKind(e *env, wsID string) string {
 	if ws := m.workspace(e, wsID); ws != nil {
@@ -874,35 +794,6 @@ func stopped(w model.Workspace) bool {
 	return !w.Running
 }
 
-// isPath says whether a line is a folder: absolute, or under ~.
-func isPath(text string) bool {
-	if strings.ContainsAny(text, " \t") {
-		return false
-	}
-	return strings.HasPrefix(text, "/") || text == "~" || strings.HasPrefix(text, "~/")
-}
-
-// isGitURL says whether a line is a repository to clone: git@…, https://…,
-// or anything ending in .git.
-func isGitURL(text string) bool {
-	if strings.ContainsAny(text, " \t") {
-		return false
-	}
-	return strings.HasPrefix(text, "git@") || strings.HasPrefix(text, "https://") || strings.HasSuffix(text, ".git")
-}
-
-// workspaceName is the last path element of a folder or a repository URL,
-// without .git: ~/work/egdir and git@github.com:nornscode/egdir.git both
-// name egdir.
-func workspaceName(text string) string {
-	s := strings.TrimRight(text, "/")
-	s = strings.TrimSuffix(s, ".git")
-	if i := strings.LastIndexAny(s, "/:"); i >= 0 {
-		s = s[i+1:]
-	}
-	return s
-}
-
 // expandHome puts this machine's home in for ~ on a path bound for its own
 // supervisor; a box's supervisor is sent the path as typed.
 func expandHome(e *env, path string) string {
@@ -914,32 +805,6 @@ func expandHome(e *env, path string) string {
 		return path
 	}
 	return filepath.Join(home, strings.TrimPrefix(path, "~"))
-}
-
-// newWorkspaceFrom makes a workspace from a line at the prompt, on the
-// selected row's host, else this machine. A git URL is cloned into a folder
-// named after the repository under [paths] work. A folder is the workspace
-// itself, unless it is a checkout on this machine, which is linked into a
-// new folder of its name instead: a workspace is never itself a repository.
-func (m *Model) newWorkspaceFrom(e *env, text, name string) tea.Cmd {
-	p := proto.WorkspaceNewParams{Name: name}
-	switch {
-	case isGitURL(text):
-		p.Repos = []string{text}
-	default:
-		dir := expandHome(e, text)
-		if e != nil && e.Box == nil {
-			if st, err := os.Stat(filepath.Join(dir, ".git")); err == nil && st.IsDir() {
-				p.Repos = []string{dir}
-				break
-			}
-		}
-		p.Dir = dir
-	}
-	if p.Name == "" {
-		return func() tea.Msg { return errMsg{fmt.Errorf("cannot name a workspace from %q", text)} }
-	}
-	return m.call(e, "workspace.new", p, nil, "workspace "+p.Name+" open")
 }
 
 // startWorkspace opens the selected workspace's session again.
@@ -1104,30 +969,20 @@ func (m *Model) enter() tea.Cmd {
 	}
 	r := m.rows[m.cursor]
 	switch {
-	case r.envHeader:
-		return nil // Tab and z fold; Enter on a host does nothing
-	case r.wsID != "":
-		if ws := m.workspace(r.env, r.wsID); ws != nil && stopped(*ws) {
-			return m.startWorkspace()
-		}
+	case m.inPanel:
+		// the panel's line, below
+	case r.group != "":
 		return m.toggleEnv()
 	}
-	if r.item != nil && r.item.kind == "service" {
-		return m.focusService(r.item)
-	}
-	if r.item != nil && r.item.fold != "" {
-		if m.opened == nil {
-			m.opened = map[string]bool{}
-		}
-		m.opened[r.item.fold] = !m.opened[r.item.fold]
-		m.rebuild()
-		return nil
+	it := m.selectedItem()
+	if it != nil && it.kind == "service" {
+		return m.focusService(it)
 	}
 	a := m.target()
 	if a == nil {
 		if r.thread != nil {
 			if !r.thread.Planned && m.threadHasWindows(r.env, r.thread) {
-				return m.setFocus(focusPrompt) // its shell is up and no agent: a line launches one
+				return m.newAgentLauncher(r.thread) // its shell is up and no agent: the launcher makes one
 			}
 			return m.resumeThread() // no window speaks for it: start its workspace if need be and continue its conversation
 		}
@@ -1388,9 +1243,6 @@ func (m *Model) promptWorkspace() (*env, string) {
 		if ws := m.rowWorkspace(r); ws != "" {
 			return r.env, ws
 		}
-		if r.envHeader && len(r.env.state.Workspaces) == 1 {
-			return r.env, r.env.state.Workspaces[0].ID
-		}
 		return r.env, ""
 	}
 	var only *env
@@ -1479,7 +1331,7 @@ func (m *Model) newShell() tea.Cmd {
 // there, it comes onto the desk with the keys in it (shellOpened).
 func (m *Model) threadShell() tea.Cmd {
 	th := m.selectedThread()
-	if th == nil {
+	if th == nil || m.enterShell() {
 		return nil
 	}
 	e := m.env()
@@ -1530,11 +1382,9 @@ func (m *Model) moveWindow(d int) tea.Cmd {
 	return m.call(m.env(), "window.move", proto.MoveParams{AgentRef: proto.AgentRef{Agent: a.ID}, Delta: d}, nil, "")
 }
 
-// rowWorkspace is the workspace a row belongs to, or "" for a host header.
+// rowWorkspace is the workspace a row belongs to, or "" for a heading.
 func (m *Model) rowWorkspace(r row) string {
 	switch {
-	case r.wsID != "":
-		return r.wsID
 	case r.thread != nil:
 		return r.thread.WorkspaceID
 	case r.agent != nil:
@@ -1545,150 +1395,13 @@ func (m *Model) rowWorkspace(r row) string {
 	return ""
 }
 
-// foldAll folds every host and workspace except the path to the row
-// under the cursor, which stays open as a breadcrumb; when nothing else is
-// open it unfolds everything instead (org-mode's global cycle).
-func (m *Model) foldAll() tea.Cmd {
-	if m.cursor < 0 || m.cursor >= len(m.rows) {
-		return nil
-	}
-	r := m.rows[m.cursor]
-	keepEnv, keepWS := r.env, m.rowWorkspace(r)
-	if m.folded == nil {
-		m.folded = map[string]bool{}
-	}
-	open := false
-	for _, e := range m.envs {
-		if !e.collapsed && e != keepEnv {
-			open = true
-		}
-		for _, ws := range e.state.Workspaces {
-			if !m.folded[e.Name+"/"+ws.ID] && !(e == keepEnv && ws.ID == keepWS) {
-				open = true
-			}
-		}
-	}
-	for _, e := range m.envs {
-		e.collapsed = open && e != keepEnv
-		for _, ws := range e.state.Workspaces {
-			m.folded[e.Name+"/"+ws.ID] = open && !(e == keepEnv && ws.ID == keepWS)
-		}
-	}
-	key := rowKey(r)
-	m.selKey = ""
-	m.rebuild()
-	for i, row := range m.rows {
-		if rowKey(row) == key {
-			m.cursor = i
-		}
-	}
-	m.snap(-1)
-	m.afterMove()
-	return nil
-}
-
-// pickEnv jumps to host n, unfolds it, and folds the others when it
-// was the only one asked for (press the same digit again to see all).
-func (m *Model) pickEnv(n int) tea.Cmd {
-	if n >= len(m.envs) {
-		return nil
-	}
-	target := m.envs[n]
-	alreadySolo := !target.collapsed
-	for _, e := range m.envs {
-		if e != target && !e.collapsed {
-			alreadySolo = false
-		}
-	}
-	for _, e := range m.envs {
-		if alreadySolo {
-			e.collapsed = false // a second press shows everything again
-		} else {
-			e.collapsed = e != target // show this one alone
-		}
-	}
-	m.selKey = ""
-	m.rebuild()
-	for i, r := range m.rows {
-		if r.envHeader && r.env == target {
-			m.cursor = i
-			m.snap(1)
-			m.afterMove()
-			break
-		}
-	}
-	return nil
-}
-
-// wsFolded says whether a workspace's rows are hidden under its heading. A
-// stopped workspace starts folded: one dim row until someone opens it.
-func (m *Model) wsFolded(e *env, wsID string) bool {
-	if v, ok := m.folded[e.Name+"/"+wsID]; ok {
-		return v
-	}
-	ws := m.workspace(e, wsID)
-	return ws != nil && stopped(*ws)
-}
-
-// foldKey is what a row folds: a workspace or a thread.
-func (m *Model) foldKey(r row) string {
-	switch {
-	case r.wsID != "":
-		return r.env.Name + "/" + r.wsID
-	case r.thread != nil:
-		return r.env.Name + "/th:" + r.thread.ID
-	}
-	return ""
-}
-
-// toggleEnv folds or unfolds the host, workspace, or thread under
-// the cursor; on a window, the thread or workspace it is in.
+// toggleEnv folds or opens the group whose heading is under the cursor.
 func (m *Model) toggleEnv() tea.Cmd {
-	if m.cursor < 0 || m.cursor >= len(m.rows) {
+	if m.cursor < 0 || m.cursor >= len(m.rows) || m.rows[m.cursor].group == "" {
 		return nil
 	}
-	r := m.rows[m.cursor]
-	if m.folded == nil {
-		m.folded = map[string]bool{}
-	}
-	switch {
-	case r.envHeader:
-		r.env.collapsed = !r.env.collapsed
-	case r.wsID != "":
-		m.folded[m.foldKey(r)] = !m.wsFolded(r.env, r.wsID)
-	case r.thread != nil:
-		key := m.foldKey(r)
-		m.folded[key] = !m.folded[key]
-	default:
-		// On a window's row: fold what holds it and land on that header.
-		var key string
-		var find func(row) bool
-		if r.agent != nil && r.indent {
-			key = r.env.Name + "/th:" + r.agent.ThreadID
-			find = func(x row) bool { return x.thread != nil && x.thread.ID == r.agent.ThreadID && x.env == r.env }
-		} else {
-			ws := m.rowWorkspace(r)
-			if r.env == nil || ws == "" {
-				return nil
-			}
-			key = r.env.Name + "/" + ws
-			find = func(x row) bool { return x.wsID == ws && x.env == r.env }
-		}
-		m.folded[key] = true
-		m.selKey = ""
-		m.rebuild()
-		for i, x := range m.rows {
-			if find(x) {
-				m.cursor = i
-			}
-		}
-		m.snap(-1)
-		m.afterMove()
-		return nil
-	}
-	m.selKey = ""
 	cur := m.cursor
-	m.rebuild()
+	m.toggleGroup(m.rows[cur].group)
 	m.cursor = min(cur, len(m.rows)-1)
 	m.snap(-1)
 	m.afterMove()
@@ -1700,21 +1413,44 @@ func (m *Model) quit() tea.Cmd { m.closeTunnels(); return tea.Quit }
 // Update.
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	mm, cmd := m.update(msg)
+	if m.inPanel && m.panelSelected() == nil {
+		m.inPanel = false // its thread left the cursor, or its window went
+	}
+	m.writePanel()
+	shell := m.syncShell()
+	return mm, tea.Batch(cmd, shell, m.maybeStat(), m.maybePing())
+}
+
+func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case statMsg:
+		m.gotStat(msg)
+		return m, nil
+	case panelOpened:
+		return m, m.panelOpened(msg)
+	case shellShown:
+		return m, m.shellShown(msg)
+	case pingTick:
+		return m, m.pinged()
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.line.SetWidth(max(10, m.width-4))
 		m.input.SetWidth(max(10, m.width-6))
-		return m, m.keepDeskWidth()
+		var panel tea.Cmd
+		if pane, resize, width := m.panelPane, m.resizePane, m.panelW(); pane != "" && resize != nil {
+			panel = func() tea.Msg { _ = resize(pane, width); return nil }
+		}
+		return m, tea.Batch(m.keepDeskWidth(), panel, m.refitDrawer(), m.ensureSides())
 	case stateMsg:
 		if msg.env < len(m.envs) {
 			m.envs[msg.env].state = msg.st
 			m.envs[msg.env].Err = ""
 		}
 		m.rebuild()
-		return m, m.askStage()
+		return m, tea.Batch(m.askStage(), m.bootFollow())
 	case stagedMsg:
-		return m, m.staged(msg)
+		cmd := m.staged(msg)
+		return m, tea.Batch(cmd, m.ensureSides(), m.bootFollow())
 	case eventMsg:
 		if msg.env >= len(m.envs) {
 			return m, nil
@@ -1789,13 +1525,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.popupDir != "" {
 			appendAhead(m.popupDir, strings.ReplaceAll(msg.Content, "\n", " "))
 			return m, nil
-		}
-		if m.mode == modeNav && m.focus == focusPrompt {
-			m.line.SetValue(m.line.Value() + strings.ReplaceAll(msg.Content, "\n", " "))
-			m.line.CursorEnd()
-			if m.lineOutgrown() {
-				return m, m.openEditor()
-			}
 		}
 		return m, nil
 	case flashMsg:
@@ -1967,16 +1696,9 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.input, cmd = m.input.Update(msg)
 		return m, cmd
 	}
-	if m.focus == focusPrompt {
-		return m.promptKey(msg)
-	}
 	// An open permission ask takes the answer keys first.
 	if cmd, ok := m.answerKey(k); ok {
 		return m, cmd
-	}
-	// A digit picks a host: 1 is the first group, and so on.
-	if len(k) == 1 && k[0] >= '1' && k[0] <= '9' && m.pendingKey == "" {
-		return m, m.pickEnv(int(k[0] - '1'))
 	}
 	// Two-key chords ("g g") wait for their second key.
 	if m.pendingKey != "" {
@@ -2033,79 +1755,6 @@ var actionRows = map[string]func(m *Model) bool{
 	"service.tunnel": func(m *Model) bool { return m.selectedItem() != nil },
 }
 
-// promptKey is a key while the prompt has focus: text, with a few keys
-// kept for the screen. Up and down move the selection without leaving the
-// line, so the next line can go to another agent.
-func (m *Model) promptKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	k := msg.String()
-	switch k {
-	case "ctrl+c":
-		return m, tea.Quit
-	case "ctrl+p":
-		return m, m.openPalette("")
-	case "esc":
-		if m.line.Value() != "" {
-			m.line.SetValue("")
-			return m, nil
-		}
-		return m, m.setFocus(focusList)
-	case "enter":
-		return m, m.submitLine()
-	case "up", "down":
-		// Up above the first row selects nothing, so a line can start a
-		// thread in the only workspace even when every row is a thread.
-		switch {
-		case k == "down" && m.cursor < 0:
-			m.moveTo(0)
-		case k == "up" && m.cursor >= 0 && m.firstSelectable() == m.cursor:
-			m.cursor = -1
-			m.afterMove()
-		case k == "up":
-			m.move(-1)
-		default:
-			m.move(1)
-		}
-		return m, nil
-	case "?":
-		if m.line.Value() == "" {
-			return m, m.openHelp()
-		}
-	case "q":
-		if m.line.Value() == "" && len(m.rows) == 0 {
-			return m, tea.Quit // with nothing listed there is no list for the key to live in
-		}
-	case ":":
-		if m.line.Value() == "" {
-			return m, m.openPalette("")
-		}
-	case "1", "2", "3":
-		// A digit does not start a sentence: on an empty line it answers an open permission ask.
-		if m.line.Value() == "" {
-			if cmd, ok := m.answerKey(k); ok {
-				return m, cmd
-			}
-		}
-	}
-	var cmd tea.Cmd
-	before := len(m.line.Value())
-	m.line, cmd = m.line.Update(msg)
-	if len(m.line.Value()) > before && m.lineOutgrown() {
-		return m, tea.Batch(cmd, m.openEditor())
-	}
-	return m, cmd
-}
-
-// lineOutgrown says the prompt line no longer fits eg's pane and a popup
-// could hold it.
-func (m *Model) lineOutgrown() bool {
-	return m.width > 0 && m.canPopup() && ansi.StringWidth(m.promptText())+ansi.StringWidth(m.line.Value())+1 > m.width
-}
-
-// openEditor moves the line into the popup, where it wraps.
-func (m *Model) openEditor() tea.Cmd {
-	return m.startModal(popupReq{Kind: popupEditor, Prompt: m.promptText(), Text: m.line.Value(), Cursor: m.line.Position()}, nil)
-}
-
 func (m *Model) openFilter() tea.Cmd {
 	m.mode = modeFilter
 	m.input.Prompt = "/ "
@@ -2147,38 +1796,51 @@ func (m *Model) paletteHere(query, prompt string, choices []Action) tea.Cmd {
 	return m.input.Focus()
 }
 
-func (m *Model) openPrompt(kind promptKind) tea.Cmd {
-	m.mode, m.prompt = modePrompt, kind
-	m.input.SetValue("")
+// confirmFor is a question answered y or n: what it asks, what follows a
+// yes, and the verb y stands for. ok is false for a prompt that wants text.
+func (m *Model) confirmFor(kind promptKind) (ask, what, verb string, ok bool) {
 	switch kind {
 	case promptStopWorkspace:
-		ws := m.selectedWorkspace()
-		m.input.Prompt = "stop workspace " + ws.Name + "? its session closes; the folder and its threads stay. "
-		m.input.Placeholder = "y to stop, anything else keeps it"
+		return "stop workspace " + m.selectedWorkspace().Name + "?", "its session closes; the folder and its threads stay.", "stop", true
 	case promptRmWorkspace:
-		ws := m.selectedWorkspace()
-		m.input.Prompt = "forget workspace " + ws.Name + "? its session closes and eg drops it; the folder stays. "
-		m.input.Placeholder = "y to forget, anything else keeps it"
+		return "forget workspace " + m.selectedWorkspace().Name + "?", "its session closes and eg drops it; the folder stays.", "forget", true
+	case promptKill:
+		return "close " + m.selected().Workspace + "/" + m.selected().Name + "?", "what runs in it ends.", "close", true
+	case promptCloseThread:
+		return "close thread " + m.selectedThread().Name + "?", "its windows close and its worktrees go; the branch stays.", "close", true
+	}
+	return "", "", "", false
+}
+
+// openPrompt asks for kind: a yes or no in a popup over the desk where
+// one can open, anything else on the footer line.
+func (m *Model) openPrompt(kind promptKind) tea.Cmd {
+	if ask, what, verb, ok := m.confirmFor(kind); ok && m.canPopup() {
+		m.prompt = kind
+		return m.startModal(popupReq{Kind: popupConfirm, Prompt: ask, Text: what, Query: verb}, nil)
+	}
+	return m.promptHere(kind)
+}
+
+// promptHere asks for kind on the footer line.
+func (m *Model) promptHere(kind promptKind) tea.Cmd {
+	m.mode, m.prompt = modePrompt, kind
+	m.input.SetValue("")
+	if ask, what, verb, ok := m.confirmFor(kind); ok {
+		m.input.Prompt = ask + " " + what + " "
+		m.input.Placeholder = "y to " + verb + ", anything else keeps it"
+		return m.input.Focus()
+	}
+	switch kind {
 	case promptRename:
 		m.input.Prompt = "rename " + m.selected().Name + " to: "
 		m.input.Placeholder = "a tmux window name"
-	case promptKill:
-		m.input.Prompt = "close " + m.selected().Workspace + "/" + m.selected().Name + " and end what runs in it? "
-		m.input.Placeholder = "y to close, anything else keeps it"
-	case promptCloseThread:
-		th := m.selectedThread()
-		m.input.Prompt = "close thread " + th.Name + "? its windows close and its worktrees go; the branch stays. "
-		m.input.Placeholder = "y to close, anything else keeps it"
 	case promptComment:
 		m.input.Prompt = "comment on " + m.reviewThread().Name + ": "
 		m.input.Placeholder = "[file:line] what to change    e.g. demo/store.go:42 keep the old name"
 	case promptHold:
 		m.input.Prompt = "hold " + m.reviewThread().Name + " in review: "
 		m.input.Placeholder = "a note for when you come back"
-	case promptThreadProject:
-		m.input.Prompt = "project for this thread: "
-		m.input.Placeholder = "a checkout under " + m.cfg.Paths.Projects + ", e.g. egdir; several: egdir norns"
-		m.input.SetValue(m.guessProject(m.promptWorkspace()))
 	}
 	return m.input.Focus()
 }
@@ -2230,16 +1892,6 @@ func (m *Model) submitPrompt(text string) tea.Cmd {
 			return m.hold(e, th, text)
 		}
 		return nil
-	case promptThreadProject:
-		text, later := m.pendingText, m.pendingLater
-		m.pendingText, m.pendingLater = "", false
-		pe, ws := m.promptWorkspace()
-		if text == "" {
-			return nil
-		}
-		p := proto.ThreadNewParams{Workspace: ws, Name: m.threadName(pe, text), Message: text, Projects: f, Later: later}
-		m.pendingThread = p.Name
-		return m.call(pe, "thread.new", p, nil, threadFlash(p))
 	}
 	return nil
 }
@@ -2276,22 +1928,20 @@ func extrasEqual(a, b map[string]proto.Extras) bool {
 	return string(x) == string(y)
 }
 
-// click selects a row, or focuses the prompt, by where it lands; a click
-// on the selected heading folds it.
+// click selects the row it lands on; a click on the selected heading folds
+// it.
 func (m *Model) click(mo tea.Mouse) (tea.Model, tea.Cmd) {
 	if m.mode != modeNav || mo.Button != tea.MouseLeft {
 		return m, nil
 	}
-	if mo.Y == m.height-1 {
-		return m, m.setFocus(focusPrompt)
-	}
 	if !m.inBody(mo.Y) {
 		return m, nil
 	}
+	m.inPanel = false
 	row := mo.Y - m.bodyTop() + m.scroll()
 	if row >= 0 && row < len(m.rows) && m.rows[row].selectable() {
 		r := m.rows[row]
-		if row == m.cursor && (r.envHeader || r.wsID != "" || r.thread != nil) {
+		if row == m.cursor && (r.thread != nil || r.group != "") {
 			return m, m.toggleEnv()
 		}
 		m.cursor = row
@@ -2316,6 +1966,9 @@ func (m *Model) applyEvent(e *env, ev proto.Event) {
 	case "agent.changed":
 		if ev.Agent == nil {
 			return
+		}
+		if ev.Agent.ThreadID != "" && ev.Agent.Observation.Event == "Stop" {
+			delete(m.stats, e.Name+"/"+ev.Agent.ThreadID) // the panel reads its distance from main again
 		}
 		replaced := false
 		for i := range st.Agents {
@@ -2398,26 +2051,7 @@ func (m *Model) applyEvent(e *env, ev proto.Event) {
 // selected thread or agent selected.
 func (m *Model) rebuild() {
 	q := strings.ToLower(strings.TrimSpace(m.filter))
-	var rows []row
-	// A host is a heading only when there are two or more to tell apart;
-	// then every configured host has one, so a workspace can be made on it.
-	headings := len(m.envs) >= 2
-	for _, e := range m.envs {
-		body := m.envRows(e, q)
-		if len(body) == 0 && !headings {
-			continue // nothing there: no heading for it
-		}
-		if len(rows) > 0 {
-			rows = append(rows, row{env: e, spacer: true})
-		}
-		if headings {
-			rows = append(rows, row{env: e, envHeader: true})
-			if e.collapsed {
-				continue
-			}
-		}
-		rows = append(rows, body...)
-	}
+	rows := m.stateRows(q)
 	// Keep the cursor on the same thing: the same thread or agent by key,
 	// else the same header, server, or tunnel, else the same place. Only the
 	// very first load picks a row by itself; a deliberate "nothing selected"
@@ -2452,11 +2086,6 @@ func (m *Model) rebuild() {
 		if i := firstInteresting(rows); i >= 0 {
 			m.cursor = i // start on whoever needs you, else on a running agent
 		}
-		// A list that is there when eg opens gets the keys; a prompt with a
-		// line in progress, or a thread just asked for, keeps them.
-		if len(rows) > 0 && m.line.Value() == "" && m.pendingThread == "" {
-			m.setFocus(focusList)
-		}
 	}
 	m.cursor = min(m.cursor, len(rows)-1)
 	m.snap(1)
@@ -2464,7 +2093,7 @@ func (m *Model) rebuild() {
 }
 
 // adopt runs after every rebuild: a thread just asked for is selected when
-// its row appears, and an empty list leaves only the prompt to focus.
+// its row appears.
 func (m *Model) adopt() {
 	if m.pendingThread != "" {
 		for i, r := range m.rows {
@@ -2475,9 +2104,6 @@ func (m *Model) adopt() {
 				break
 			}
 		}
-	}
-	if len(m.rows) == 0 && m.focus != focusPrompt {
-		m.setFocus(focusPrompt)
 	}
 	m.prunePins()
 }
@@ -2493,30 +2119,20 @@ func rowKey(r row) string {
 		return "agent:" + r.agent.ID
 	case r.thread != nil:
 		return "thread:" + name + "/" + r.thread.ID
-	case r.envHeader:
-		return "env:" + name
-	case r.wsID != "":
-		return "ws:" + name + "/" + r.wsID
-	case r.item != nil && r.item.kind == "service":
-		return fmt.Sprintf("service:%s/%s/%s/%s", name, r.item.ws, r.item.own.ThreadID, r.item.own.Component)
-	case r.item != nil && r.item.fold != "":
-		return "fold:" + r.item.fold
-	case r.item != nil && r.item.kind == "server":
-		return fmt.Sprintf("server:%s/%s/%d", name, r.item.ws, r.item.service.Port)
+	case r.group != "":
+		return "group:" + r.group
 	case r.item != nil:
-		return fmt.Sprintf("tunnel:%s/%s/%d", name, r.item.ws, r.item.tunnel.PID)
+		return fmt.Sprintf("service:%s/%s/%s/%s", name, r.item.ws, r.item.own.ThreadID, r.item.own.Component)
 	case r.note != "":
 		return "note:" + name + "/" + r.note
 	}
 	return ""
 }
 
-// envRows lists one host's workspaces, each with its threads and their
-// windows, then the windows outside any thread, servers, and tunnels.
-// A workspace heading is drawn only when the host has two or more
-// workspaces to tell apart, or when the workspace is folded, stopped, or
-// has nothing under it: then the row is the workspace. Closed threads are
-// not shown. A stopped workspace's threads are dim, with no state.
+// envRows lists one host's open threads, each with its windows beneath
+// it, then the windows outside any thread, workspace by workspace: main
+// first, then running before stopped, by name. It is the order n and r
+// visit; the list itself is stateRows. Closed threads are not listed.
 func (m *Model) envRows(e *env, q string) []row {
 	ws := append([]model.Workspace{}, e.state.Workspaces...)
 	sort.SliceStable(ws, func(i, j int) bool {
@@ -2528,69 +2144,19 @@ func (m *Model) envRows(e *env, q string) []row {
 		}
 		return ws[i].Name < ws[j].Name
 	})
-	if e.Err != "" && len(ws) == 0 {
-		return []row{{env: e, note: e.Name + ": " + e.Err}}
-	}
-	type group struct {
-		w    model.Workspace
-		body []row
-		act  model.Activity
-		need bool
-	}
-	var groups []group
-	for _, w := range ws {
-		g := group{w: w}
-		g.body, g.act, g.need = m.workspaceRows(e, w, q)
-		if len(g.body) == 0 && (q != "" || m.attentionOnly) {
-			continue // nothing of it matches
-		}
-		groups = append(groups, g)
-	}
-	headings := len(groups) >= 2
 	var rows []row
-	for _, g := range groups {
-		w := g.w
-		folded := m.wsFolded(e, w.ID) // one host is one block: no blank line between its workspaces
-		if headings || folded || stopped(w) || len(g.body) == 0 {
-			rows = append(rows, m.workspaceHeader(e, w, g.act, g.need, folded))
-			if folded {
-				continue
-			}
-		}
-		rows = append(rows, g.body...)
+	for _, w := range ws {
+		body, _, _ := m.workspaceRows(e, w, q)
+		rows = append(rows, body...)
 	}
 	return rows
 }
 
-// workspaceHeader is a workspace's row: its name and its rolled-up state,
-// nothing else. A stopped workspace is dim and says so.
-func (m *Model) workspaceHeader(e *env, w model.Workspace, act model.Activity, need bool, folded bool) row {
-	arrow := "▾ "
-	if folded {
-		arrow = "▸ "
-	}
-	r := row{env: e, header: arrow + w.Name, wsID: w.ID, act: act}
-	switch {
-	case stopped(w):
-		r.state, r.dim = "stopped", true
-	case w.Kind == "managed" && w.State != "ready":
-		r.state = w.State
-	case act != model.ActivityUnknown && act != "":
-		r.state = string(act)
-	}
-	if need && folded && !stopped(w) {
-		r.state += "!" // the mark lives on the row that needs you; a parent carries it only while that row is hidden
-	}
-	return r
-}
-
 // workspaceRows lists what is under one workspace: its open threads, each
-// with its windows beneath it, then the windows outside any thread, its
-// services, listeners, and tunnels. Gone windows are not listed (eg ls -a
-// and eg forget still know them). Two or more shells in one place fold
-// into one row, and the listeners nobody declared into one dim line; Enter
-// unfolds either. It returns the rolled-up activity of what it listed and
-// whether any of it needs a person.
+// with its windows beneath it, then the windows outside any thread. Gone
+// windows are not listed (eg ls -a and eg forget still know them). It
+// returns the rolled-up activity of what it listed and whether any of it
+// needs a person.
 func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model.Activity, bool) {
 	open := map[string]bool{}
 	for _, th := range e.state.Threads {
@@ -2657,37 +2223,6 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 		}
 	}
 	var body []row
-	// windows lists the windows outside any thread, two or more shells as
-	// one row until it is opened.
-	windows := func(agents []*proto.AgentView, key string) {
-		key = e.Name + "/shells:" + key
-		// A shell that needs you, or is on the desk, stays a row of its own;
-		// in an open fold it is a row already and must not jump out from
-		// under the cursor when the desk follows it.
-		quiet := func(a *proto.AgentView) bool {
-			return m.isShell(a) && a.Attention == model.AttentionNone && (!m.atDesk(a) || m.opened[key])
-		}
-		var shells []*proto.AgentView
-		for _, a := range agents {
-			if quiet(a) {
-				shells = append(shells, a)
-			}
-		}
-		fold := len(shells) >= 2 && q == ""
-		placed := false
-		for _, a := range agents {
-			if fold && quiet(a) {
-				if !placed {
-					placed = true
-					body = append(body, row{env: e, item: &item{kind: "shells", ws: w.ID, wsName: w.Name, fold: key, count: len(shells), open: m.opened[key]}})
-				}
-				if !m.opened[key] {
-					continue
-				}
-			}
-			body = append(body, row{env: e, agent: a})
-		}
-	}
 	for _, th := range threads {
 		wins := byThread[th.ID]
 		order(wins)
@@ -2700,18 +2235,9 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 		if !dim {
 			roll(th.Activity, th.Attention)
 		}
-		if m.folded[e.Name+"/th:"+th.ID] {
-			body = append(body, row{env: e, thread: th, header: "folded", dim: dim})
-			continue
-		}
 		body = append(body, row{env: e, thread: th, dim: dim})
 		for _, a := range wins {
 			body = append(body, row{env: e, agent: a, indent: true})
-		}
-		for _, s := range w.Services {
-			if s.ThreadID == th.ID {
-				body = append(body, row{env: e, indent: true, item: &item{kind: "service", host: e.Name, managed: w.Kind == "managed", ws: w.ID, wsName: w.Name, thread: th.Name, own: s}})
-			}
 		}
 	}
 	for _, a := range loose {
@@ -2719,35 +2245,8 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 			roll(a.Activity, a.Attention)
 		}
 	}
-	windows(loose, w.ID)
-	extras := e.state.Extras[w.ID]
-	if q == "" && !m.attentionOnly {
-		declared := map[int]bool{}
-		for _, s := range w.Services {
-			declared[s.Port] = true
-			if s.ThreadID == "" {
-				body = append(body, row{env: e, item: &item{kind: "service", host: e.Name, managed: w.Kind == "managed", ws: w.ID, wsName: w.Name, own: s}})
-			}
-		}
-		var servers []row
-		for _, svc := range extras.Services {
-			svc := svc
-			if declared[svc.Port] && svc.HostPort == 0 {
-				continue // the recipe's service row says it
-			}
-			servers = append(servers, row{env: e, item: &item{kind: "server", host: e.Name, managed: w.Kind == "managed", ws: w.ID, wsName: w.Name, service: svc}})
-		}
-		if len(servers) > 0 {
-			key := e.Name + "/listening:" + w.ID
-			body = append(body, row{env: e, item: &item{kind: "listening", ws: w.ID, wsName: w.Name, fold: key, count: len(servers), open: m.opened[key]}})
-			if m.opened[key] {
-				body = append(body, servers...)
-			}
-		}
-		for _, tn := range extras.Tunnels {
-			tn := tn
-			body = append(body, row{env: e, item: &item{kind: "tunnel", ws: w.ID, wsName: w.Name, tunnel: tn}})
-		}
+	for _, a := range loose {
+		body = append(body, row{env: e, agent: a})
 	}
 	return body, act, need
 }
@@ -2847,7 +2346,6 @@ func (m *Model) nextReview() *proto.ThreadView {
 		}
 	}
 	h := hits[start%len(hits)]
-	h.env.collapsed = false
 	if m.folded != nil {
 		delete(m.folded, h.env.Name+"/"+m.rowWorkspace(h))
 	}
@@ -2967,7 +2465,6 @@ func (m *Model) nextAttention() {
 		}
 	}
 	h := hits[start%len(hits)]
-	h.env.collapsed = false
 	if m.folded != nil {
 		delete(m.folded, h.env.Name+"/"+m.rowWorkspace(h))
 	}

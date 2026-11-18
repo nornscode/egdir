@@ -820,3 +820,82 @@ func TestSweepLeavesAPullInFlight(t *testing.T) {
 		t.Fatalf("the sweep released a pull in flight: home %q", home)
 	}
 }
+
+// The drawer under the stage, and the live shell it holds, keep their
+// heights as panes come onto the stage, spread, and leave.
+func TestDrawerKeepsItsHeight(t *testing.T) {
+	srv, svc, client := stageFixture(t)
+	ctx := context.Background()
+	norns, fulla := agentNamed(t, svc, "desk/norns"), agentNamed(t, svc, "other/fulla")
+	drawer, err := srv.OpenDrawer(ctx, srv.StagePane(ctx, client.Overview), "sleep 300", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shell, err := srv.OpenDrawer(ctx, drawer, "sleep 300", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	heights := func(when string) {
+		t.Helper()
+		d, _ := srv.Display(ctx, drawer, "#{pane_height}")
+		s, _ := srv.Display(ctx, shell, "#{pane_height}")
+		if d != "2" || s != "7" {
+			_, panes := deskLayout(t, srv, client)
+			t.Fatalf("%s: drawer %s and shell %s rows, not 2 and 7 (%v)", when, d, s, panes)
+		}
+	}
+	heights("opened")
+	for _, a := range []proto.AgentView{norns, fulla} {
+		if _, perr := svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: a.ID}, Client: client}); perr != nil {
+			t.Fatal(perr)
+		}
+		heights("after pulling " + a.Name)
+	}
+	n, _ := srv.Display(ctx, norns.PaneID, "#{pane_height}")
+	f, _ := srv.Display(ctx, fulla.PaneID, "#{pane_height}")
+	nn, _ := strconv.Atoi(n)
+	ff, _ := strconv.Atoi(f)
+	if nn < 2 || nn-ff > 1 || ff-nn > 1 {
+		t.Fatalf("the stage's panes are not spread evenly: %s and %s rows", n, f)
+	}
+	if _, perr := svc.DeskRelease(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: fulla.ID}, Client: client}); perr != nil {
+		t.Fatal(perr)
+	}
+	heights("after releasing fulla")
+	srv.FitDrawer(ctx, map[string]int{drawer: 10})
+	if d, _ := srv.Display(ctx, drawer, "#{pane_height}"); d != "2" {
+		t.Fatalf("a fit naming only the drawer changed it: %s rows", d)
+	}
+}
+
+// When the stage closes by itself the drawer under it takes its rows; the
+// stage comes back over the drawer, which keeps the height eg gave it, and
+// not as a sliver beside eg.
+func TestStageComesBackOverTheDrawer(t *testing.T) {
+	srv, svc, client := stageFixture(t)
+	ctx := context.Background()
+	stage := srv.StagePane(ctx, client.Overview)
+	drawer, err := srv.OpenDrawer(ctx, stage, "sleep 300", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stageW, _ := srv.Display(ctx, stage, "#{pane_width}")
+	if err := srv.KillPane(ctx, stage); err != nil {
+		t.Fatal(err)
+	}
+	svc.sweepDesks(ctx)
+	back := srv.StagePane(ctx, client.Overview)
+	if back == "" {
+		t.Fatal("no stage came back")
+	}
+	w, _ := srv.Display(ctx, back, "#{pane_width}")
+	top, _ := srv.Display(ctx, back, "#{pane_top}")
+	dtop, _ := srv.Display(ctx, drawer, "#{pane_top}")
+	dh, _ := srv.Display(ctx, drawer, "#{pane_height}")
+	bt, _ := strconv.Atoi(top)
+	dt, _ := strconv.Atoi(dtop)
+	if w != stageW || bt >= dt || dh != "3" {
+		_, panes := deskLayout(t, srv, client)
+		t.Fatalf("stage %sx at %d, drawer %s rows at %d; want the stage %s wide over a 3-row drawer (%v)", w, bt, dh, dt, stageW, panes)
+	}
+}

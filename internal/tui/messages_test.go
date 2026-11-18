@@ -28,7 +28,7 @@ func TestErrorBlockWrapsAndHoldsUntilAKey(t *testing.T) {
 		t.Fatalf("the screen is %d lines, the pane %d", len(lines), m.height)
 	}
 	var got []string
-	for _, l := range lines[len(lines)-2-want : len(lines)-2] {
+	for _, l := range lines[len(lines)-1-want : len(lines)-1] {
 		if ansi.StringWidth(strings.TrimRight(l, " ")) > 48 {
 			t.Fatalf("not wrapped: %q", l)
 		}
@@ -37,8 +37,8 @@ func TestErrorBlockWrapsAndHoldsUntilAKey(t *testing.T) {
 	if strings.Join(got, " ") != text {
 		t.Fatalf("the block reads %q", got)
 	}
-	if strings.Contains(lines[len(lines)-2], "supervisor") {
-		t.Fatalf("an error in the footer: %q", lines[len(lines)-2])
+	if strings.Contains(lines[len(lines)-1], "supervisor") {
+		t.Fatalf("an error in the footer: %q", lines[len(lines)-1])
 	}
 	m.flashAt = time.Now().Add(-time.Hour)
 	m.Update(tickMsg(time.Now()))
@@ -46,21 +46,15 @@ func TestErrorBlockWrapsAndHoldsUntilAKey(t *testing.T) {
 	if m.errText != text {
 		t.Fatal("only a key clears the error")
 	}
-	press(m, "esc") // the list has the keys
-	if m.errText != "" || len(m.errLines(48)) != 0 {
-		t.Fatalf("a key leaves the block: %q", m.errText)
-	}
-	// It lands while a person types: the key that clears it is still typed.
-	press(m, "i")
-	typeText(m, "ab")
-	m.Update(errMsg{errors.New("late")})
-	typeText(m, "c")
-	if m.line.Value() != "abc" || m.errText != "" {
-		t.Fatalf("line %q, error %q", m.line.Value(), m.errText)
+	// The key that clears it still acts.
+	before := m.cursor
+	press(m, "j")
+	if m.errText != "" || len(m.errLines(48)) != 0 || m.cursor == before {
+		t.Fatalf("a key leaves the block and still moves: %q, cursor %d", m.errText, m.cursor)
 	}
 }
 
-// A block taller than the pane leaves the footer and the prompt on it.
+// A block taller than the pane leaves the footer on it.
 func TestErrorBlockFitsThePane(t *testing.T) {
 	m := mixedModel()
 	m.width, m.height = 48, 8
@@ -69,7 +63,7 @@ func TestErrorBlockFitsThePane(t *testing.T) {
 	if len(lines) != 8 || !strings.Contains(strings.Join(lines, "\n"), ":messages") {
 		t.Fatalf("%d lines: %q", len(lines), lines)
 	}
-	if !strings.Contains(lines[6], "? help") {
+	if !strings.Contains(lines[7], "? help") {
 		t.Fatalf("the footer went: %q", lines)
 	}
 }
@@ -88,7 +82,7 @@ func TestRefusalIsAnError(t *testing.T) {
 	}
 }
 
-// :messages keeps the last twenty errors and flashes, newest first, with
+// view.messages keeps the last twenty errors and flashes, newest first, with
 // their times, and opens as help does.
 func TestMessagesKeepTwenty(t *testing.T) {
 	m := mixedModel()
@@ -112,10 +106,7 @@ func TestMessagesKeepTwenty(t *testing.T) {
 	if last := ansi.Strip(body[19]); !strings.HasSuffix(last, "flash 5") {
 		t.Fatalf("the twentieth back: %q", last)
 	}
-	press(m, "esc")
-	press(m, "i")
-	typeText(m, ":messages")
-	press(m, "enter")
+	run(m, actionNamed(m, "view.messages").Run(m))
 	if m.mode != modeHelp || !strings.Contains(strings.Join(view(m), "\n"), "oops 14") {
 		t.Fatalf(":messages: mode %v", m.mode)
 	}
@@ -131,11 +122,11 @@ func TestMessagesKeepTwenty(t *testing.T) {
 
 func footerLine(m *Model) string {
 	lines := view(m)
-	return strings.TrimRight(lines[len(lines)-2], " ")
+	return strings.TrimRight(lines[len(lines)-1], " ")
 }
 
 // The footer's keys follow the selection, each by help's rule, on one line
-// at 48 columns; at the prompt, where those keys are text, there are none.
+// at 48 columns.
 func TestFooterKeysFollowTheSelection(t *testing.T) {
 	m := mixedModel()
 	m.width = 48
@@ -180,13 +171,7 @@ func TestFooterKeysFollowTheSelection(t *testing.T) {
 	sel(func(r row) bool { return r.agent != nil && r.agent.ID == "a3" })
 	check("  enter open  p pull  f attach")
 	inHelp()
-	sel(func(r row) bool { return r.wsID == "ws1" })
-	check("  enter open  t thread  c shell")
-	inHelp()
-	m.setFocus(focusPrompt)
-	check("")
 	// Outside tmux the desk's keys do not apply, so they are not named.
-	m.setFocus(focusList)
 	m.envs[0].client = proto.ClientInfo{}
 	sel(func(r row) bool { return r.agent != nil && r.agent.ID == "a3" })
 	check("  enter open  f attach  t thread")
@@ -209,11 +194,11 @@ func TestFooterDropsWholeKeys(t *testing.T) {
 // not at all where that one does not apply.
 func TestFooterNamesASharedKeyForItsRow(t *testing.T) {
 	m, _, _ := serviceModel(t)
-	selectItem(t, m, func(it *item) bool { return it.kind == "service" && it.thread == "" })
+	selectItem(t, m, func(it *item) bool { return it.kind == "service" && it.thread == "fix-login" })
 	m.setFocus(focusList)
 	m.flash = ""
-	if got := footerLine(m); !strings.Contains(got, "t tunnel") || strings.Contains(got, "t thread") {
-		t.Fatalf("on a service: %q", got)
+	if got := footerLine(m); m.keyAction(m.keys["t"]) != "service.tunnel" || strings.Contains(got, "t thread") {
+		t.Fatalf("on a service t is the tunnel: %q", got)
 	}
 	m.envs[0].Box = nil // the tunnel does not apply here, and t still means it
 	if got := footerLine(m); strings.Contains(got, "t tunnel") || strings.Contains(got, "t thread") {

@@ -614,6 +614,54 @@ The section above. Files: `internal/tui` (launcher steps for `C`, `t`,
 window, no shell), `cmd/eg` (`eg launch THREAD [-p PROFILE] [-m MODEL]`),
 `docs/eg.md`. Tests on the private tmux server.
 
+### Slice O: the list by state, and the panel (built)
+
+The layout, after T3 Code's. It began as an alternative behind `L`; the
+list by place is gone, and `[tmux] sidebar` is read and ignored.
+
+- The list holds threads and nothing else, in three groups: what needs
+  you, what is working, and what has settled (folded behind its count).
+  A thread is a card: its workspace (and host, when there are two) with
+  its state as a rune and a word and its age; its name, with ↗ for a PR;
+  its branch, lines added and removed against main (read once per card,
+  dropped on a Stop), and a mark per window (✳ Claude, ◈ Codex, ❯ a
+  shell); and for one that needs you, what it waits on. Only the selected
+  card is filled; one that needs you has a rail in its state's colour.
+  The marks are ◆ waiting, ✕ failed, ● working, ○ idle, · done, ◇
+  interrupted, » review, ◌ planned. Cards never animate. A workspace with no open thread is a settled row, the place
+  to start its first one. The list is 32 columns, or `desk_width` if
+  that is less.
+- The panel is a full-height pane at the right edge of the desk, 36
+  columns, running `eg panel`; eg writes what it shows to a file. For the
+  selected thread it shows its repositories with lines added and removed
+  against main (`thread.stat`, read on selection, again after five
+  seconds or an agent's Stop), its agents, its shells, its services, and
+  what can be done. It is marked `@eg_panel`, and the desk never counts
+  it: pulls and releases swap the stage, so it never moves.
+- eg keeps the one cursor: `l` or `→` moves it into the panel, `j` and
+  `k` within it, `h` or `←` back. The desk follows it there as in the
+  list. `|` folds the panel to a 4-column strip, a mark and a count for
+  its diff, agents, shells, and services, and opens it again, remembered;
+  `l` opens a folded one. It does not open when
+  the window cannot hold the list, a stage of 40, and the panel.
+- The drawer is the selected thread's shell, live, and nothing else.
+  Folded there is no pane. `_` opens it, remembered: a pane of 10 rows
+  under the lowest pane of the stage's column, eg's (`@eg_panel`), running
+  a bare attach to the shell, f's viewer, through ssh for a box's; its
+  border says `s types in it · _ folds` at the right (`@eg_hint`). Moving
+  the cursor to another thread points the same pane at that thread's
+  shell; folding, a thread with no shell, or the shell going onto the
+  stage closes it and drops its viewer. Opened on a thread with no shell,
+  it says so and stays open for the next thread that has one. `s` puts
+  the keys in it, and prefix `g` brings them back. A spread, a release,
+  or a kill on the desk gives it its height back, and eg does the same
+  when the window changes size. eg has no prompt line: a line for an
+  agent is typed in its own pane.
+- The header's count of what needs you wears a ◉, which pings, rings
+  going out and back for about a second, when that count grows.
+- Not yet: a thread's title in its own words, a workspace's own services
+  and tunnels (the list by place has them).
+
 ## Merge order
 
 A first; everything else becomes a pane on it. Then B, since review is

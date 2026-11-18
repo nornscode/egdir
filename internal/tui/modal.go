@@ -1,7 +1,6 @@
 package tui
 
-// The popups a person types into: the palette and the editor for a long
-// prompt line. eg writes what the popup needs to a private directory and
+// The popups a person types into: the palette, the launcher, and yes or no. eg writes what the popup needs to a private directory and
 // tmux runs `eg popup DIR` over the whole window; what was chosen comes back
 // as a file there. Keys typed in the moment before the popup is up reach eg,
 // which appends them to the directory's ahead file for the popup to start with.
@@ -21,7 +20,7 @@ import (
 
 const (
 	popupPalette = "palette"
-	popupEditor  = "editor"
+	popupConfirm = "confirm"
 )
 
 // popupItem is one line of the palette.
@@ -34,15 +33,13 @@ type popupItem struct {
 type popupReq struct {
 	Kind   string
 	Prompt string
-	Query  string       // palette: the filter it opens with
+	Query  string       // palette: the filter it opens with; confirm: the verb y stands for
 	Items  []popupItem  // palette
-	Text   string       // editor: the line
-	Cursor int          // editor: where in it, in runes
+	Text   string       // confirm: what follows a yes
 	Steps  []launchStep // launcher: its questions, in order; Prompt is its title
 }
 
-// popupResult is how it closed. A palette with no ID was dismissed; an
-// editor without Submit hands the line back unsent.
+// popupResult is how it closed. A palette with no ID was dismissed.
 type popupResult struct {
 	ID      string
 	Text    string
@@ -128,24 +125,9 @@ func loadModal(dir string) (*modal, error) {
 		p.startLauncher(string(ahead))
 		return p, nil
 	}
-	if p.req.Kind == popupEditor {
-		p.area = textarea.New()
-		p.area.Prompt = ""
-		p.area.ShowLineNumbers = false
-		p.area.CharLimit = 0
-		p.area.KeyMap.InsertNewline.SetEnabled(false) // Enter sends; the prompt is one line
-		p.area.SetVirtualCursor(false)
-		r := []rune(p.req.Text)
-		cur := max(0, min(p.req.Cursor, len(r)))
-		add := []rune(string(ahead))
-		p.area.SetValue(string(r[:cur]) + string(add) + string(r[cur:]))
-		p.area.SetCursorColumn(cur + len(add))
-		p.area.Focus()
-		return p, nil
-	}
 	p.filter = textinput.New()
 	p.filter.Prompt = p.req.Prompt
-	p.filter.SetStyles(textinput.DefaultDarkStyles())
+	p.filter.SetStyles(inputStyles())
 	p.filter.SetVirtualCursor(false)
 	p.filter.SetValue(p.req.Query + string(ahead))
 	p.filter.CursorEnd()
@@ -174,17 +156,15 @@ func (p *modal) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		p.width, p.height = msg.Width, msg.Height
+		if p.req.Kind == popupConfirm {
+			return p, nil
+		}
 		if p.ls != nil {
 			p.sizeLauncher()
 			return p, nil
 		}
-		if p.req.Kind == popupEditor {
-			p.area.SetWidth(p.width)
-			p.area.SetHeight(max(1, p.height-2))
-		} else {
-			p.filter.SetWidth(max(10, p.width-ansi.StringWidth(p.req.Prompt)-1))
-			p.keepVisible()
-		}
+		p.filter.SetWidth(max(10, p.width-ansi.StringWidth(p.req.Prompt)-1))
+		p.keepVisible()
 		return p, nil
 	case tea.PasteMsg:
 		msg.Content = strings.ReplaceAll(msg.Content, "\n", " ")
@@ -198,38 +178,42 @@ func (p *modal) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return p, cmd
 		}
-		if p.req.Kind == popupEditor {
-			p.area, cmd = p.area.Update(msg)
-			return p, cmd
-		}
 		p.filter, cmd = p.filter.Update(msg)
 		p.refilter()
 		return p, cmd
 	case tea.KeyPressMsg:
+		if p.req.Kind == popupConfirm {
+			return p.confirmKey(msg)
+		}
 		if p.ls != nil {
 			return p.launcherKey(msg)
-		}
-		if p.req.Kind == popupEditor {
-			return p.editorKey(msg)
 		}
 		return p.paletteKey(msg)
 	}
 	return p, nil
 }
 
-func (p *modal) editorKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+// confirmKey: y says yes, anything else no; Enter too, as on the footer,
+// so a reflex never closes anything.
+func (p *modal) confirmKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
-	case "enter":
-		return p.finish(popupResult{Text: p.text(), Submit: true})
-	case "esc", "ctrl+c":
-		return p.finish(popupResult{Text: p.text()})
+	case "y", "Y":
+		return p.finish(popupResult{Submit: true})
 	}
-	var cmd tea.Cmd
-	p.area, cmd = p.area.Update(msg)
-	return p, cmd
+	return p.finish(popupResult{})
 }
 
-func (p *modal) text() string { return strings.ReplaceAll(p.area.Value(), "\n", " ") }
+// confirmView: the question, what follows a yes, and the two answers.
+func (p *modal) confirmView(v tea.View) tea.View {
+	w := max(10, p.width-2)
+	out := []string{"", " " + nameSt.Render(ansi.Truncate(p.req.Prompt, w, "…"))}
+	for _, l := range strings.Split(ansi.Wrap(p.req.Text, w, ""), "\n") {
+		out = append(out, " "+dim.Render(l))
+	}
+	out = append(out, "", " "+keySt.Render("y")+" "+p.req.Query+"   "+keySt.Render("n")+dim.Render(" keep it"))
+	v.SetContent(strings.Join(out, "\n"))
+	return v
+}
 
 func (p *modal) paletteKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
@@ -281,17 +265,8 @@ func (p *modal) View() tea.View {
 	if p.ls != nil {
 		return p.launcherView(v)
 	}
-	if p.req.Kind == popupEditor {
-		v.SetContent(strings.Join([]string{
-			dim.Render(ansi.Truncate(p.req.Prompt, p.width, "…")),
-			p.area.View(),
-			dim.Render(ansi.Truncate("enter runs · esc keeps the line", p.width, "…")),
-		}, "\n"))
-		if cur := p.area.Cursor(); cur != nil {
-			cur.Y++
-			v.Cursor = cur
-		}
-		return v
+	if p.req.Kind == popupConfirm {
+		return p.confirmView(v)
 	}
 	out := []string{p.filter.View()}
 	end := min(len(p.shown), p.top+p.rows())
@@ -332,7 +307,7 @@ func (p *modal) row(it popupItem, selected bool) string {
 	plain = ansi.Truncate(plain, p.width, "…")
 	switch {
 	case selected:
-		return cursorSt.Render(plain + strings.Repeat(" ", max(0, p.width-ansi.StringWidth(plain))))
+		return selRow(plain + strings.Repeat(" ", max(0, p.width-ansi.StringWidth(plain))))
 	case it.Off:
 		return dim.Render(plain)
 	}

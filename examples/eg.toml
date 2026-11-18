@@ -83,7 +83,6 @@ base = 4000
 "window.rename"        = ["e"]
 "window.move_up"       = ["["]
 "window.move_down"     = ["]"]
-"prompt.focus"         = ["i", "m"]      # type at the prompt; esc comes back to the list
 "env.toggle"           = ["tab", "z"]
 "view.filter"          = ["/"]
 "view.column"          = ["w"]           # on the desk, fold eg's pane to a column as wide as its names, and back

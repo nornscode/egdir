@@ -313,3 +313,30 @@ func TestThreadsReconcileWithDirectories(t *testing.T) {
 		t.Fatal("branch lost on close")
 	}
 }
+
+// A hook in a pane pulled onto a desk names eg's session as its workspace;
+// the thread id it also sends decides, so the report reaches the agent and
+// no stray record is made in the desk's session.
+func TestReportFollowsTheThreadOverTheSession(t *testing.T) {
+	srv, svc, st, dir := threadFixture(t)
+	defer st.Close()
+	ctx := context.Background()
+	v, perr := svc.ThreadNew(ctx, proto.ThreadNewParams{Name: "fix-login", Projects: []string{"demo"}, Profile: "agent"})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if _, err := srv.NewSession(ctx, "desk", "eg", dir, "sleep 300"); err != nil {
+		t.Fatal(err)
+	}
+	svc.Reconcile(ctx)
+	if perr := svc.Report(ctx, proto.ReportParams{Workspace: "desk", Window: "fix-login", Thread: v.ID, Event: "UserPromptSubmit", At: time.Now()}); perr != nil {
+		t.Fatal(perr)
+	}
+	a, perr := svc.Agent("main/fix-login")
+	if perr != nil || a.Activity != model.ActivityWorking {
+		t.Fatalf("the thread's agent did not hear it: %v %+v", perr, a)
+	}
+	if _, perr := svc.Agent("desk/fix-login"); perr == nil {
+		t.Fatal("a stray record was made in the desk's session")
+	}
+}

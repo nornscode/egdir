@@ -102,8 +102,11 @@ func newLiveDesk(t *testing.T) *liveDesk {
 		os.RemoveAll(dir)
 	})
 
+	cfg.Keys["desk.pull"], cfg.Keys["desk.release"] = []string{"p"}, []string{"P"}
 	m := newModel(cfg)
 	m.width, m.height = 48, 40
+	m.panelPane = "%p" // as if eg panel were up beside the stage
+	m.opened = map[string]bool{"group:" + groupSettled: true}
 	m.envs = []*env{{Host: Host{Name: "local", Client: c}, client: proto.ClientInfo{TTY: "/dev/pts/none", Overview: egWin, Pane: egPane}}}
 	m.dial = func(*env) caller {
 		return func(method string, params, out any) error { return c.Call(ctx, method, params, out) }
@@ -135,18 +138,15 @@ func (d *liveDesk) refresh() {
 	d.m.rebuild()
 }
 
-// under is the rows beneath the thread, as the column reads them.
+// under is the windows in the thread's panel, as the panel reads them.
 func (d *liveDesk) under(thread string) []string {
 	var out []string
-	in := false
-	for _, r := range d.m.rows {
-		switch {
-		case r.thread != nil:
-			in = r.thread.Name == thread
-		case in && r.indent && r.agent != nil:
-			out = append(out, rowLabel(d.m, r))
-		case in && r.indent && r.item != nil && r.item.fold != "":
-			out = append(out, fmt.Sprintf("▸ %d", r.item.count))
+	if e, th := d.m.panelThread(); th == nil || th.Name != thread || e == nil {
+		return nil
+	}
+	for _, p := range d.m.panelEntries() {
+		if p.agent != nil {
+			out = append(out, rowLabel(d.m, row{agent: p.agent}))
 		}
 	}
 	return out
@@ -161,9 +161,9 @@ func rowLabel(_ *Model, r row) string {
 }
 
 // A thread with two agents and three shells lists the agents first, then
-// the shells, each in the order they were made, and the cursor moving
-// through them, the desk following with real pulls and releases, moves no
-// row: checked after every step, down and back up, with a pin and its
+// the shells, each in the order they were made, in its panel, and the
+// cursor moving through them, the desk following with real pulls and
+// releases, moves no line: checked after every step, down and back up, with a pin and its
 // release on the way. Reloaded is the state as a supervisor started again
 // sends it, the records' ages to the second, which is when the rows used to
 // rotate with every follow, ordered by tmux window ids that each pull and
@@ -194,17 +194,17 @@ func TestRowsKeepTheirPlaceAsTheDeskFollows(t *testing.T) {
 					}
 					out, _ := exec.Command("tmux", "-L", d.srv.SocketName, "list-panes", "-a", "-F", "#{session_name}:#{window_name} #{window_id} #{pane_id} home=#{@eg_home} name=#{@eg_name} stage=#{@eg_stage} desk=#{@eg_desk} hold=#{@eg_hold} #{pane_current_command}").CombinedOutput()
 					t.Logf("%s", out)
-					t.Fatalf("after %s the rows under the thread are %q, want %q", step, got, want)
+					t.Fatalf("after %s the thread's panel lists %q, want %q", step, got, want)
 				}
 			}
-			check("opening")
 			selectRow(t, d.m, "thread:local/"+d.svc.State().Threads[0].ID)
+			check("opening")
 			followed := 0
-			for i, k := range []string{"j", "j", "j", "j", "j", "p", "k", "k", "k", "P", "k", "k", "j", "j", "j", "j", "k"} {
+			for i, k := range []string{"l", "j", "j", "j", "j", "p", "k", "k", "k", "P", "k", "j", "j", "j", "j", "k"} {
 				before := rowKey(d.m.rows[d.m.cursor])
 				press(d.m, k)
 				check(fmt.Sprintf("step %d, %s from %s", i, k, before))
-				if a := d.m.selected(); a != nil && (k == "j" || k == "k") {
+				if a := d.m.selected(); a != nil && (k == "j" || k == "k" || k == "l") {
 					if a.Desk == "" {
 						t.Fatalf("step %d: the desk did not follow onto %s", i, a.Name)
 					}

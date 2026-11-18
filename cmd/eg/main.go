@@ -89,6 +89,10 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "panel" {
+		_ = runPanel(os.Args[2:]) // the pane at the right of the desk; it says nothing either
+		return
+	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "eg:", err)
 		os.Exit(1)

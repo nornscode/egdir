@@ -20,6 +20,10 @@ import (
 type prefs struct {
 	Column bool `json:"column,omitempty"`
 	Wide   int  `json:"wide,omitempty"` // eg's width before it folded
+	// PanelOff folds the panel at the right of the desk to a strip (panel.go).
+	PanelOff bool `json:"panel_off,omitempty"`
+	// DrawerOpen opens the drawer, the thread's shell under the stage (drawer.go).
+	DrawerOpen bool `json:"drawer_open,omitempty"`
 }
 
 func readPrefs(path string) prefs {
@@ -68,10 +72,6 @@ func (m *Model) columnWidth() int {
 			if r.indent {
 				name = "  " + name
 			}
-		case r.wsID != "":
-			name = r.header
-		case r.envHeader && r.env != nil:
-			name = r.env.Name
 		case r.note != "":
 			name = r.note
 		}
@@ -111,7 +111,7 @@ func (m *Model) applyColumn() tea.Cmd {
 	}
 	width := m.columnWidth()
 	if !m.column {
-		width = max(m.wide, m.cfg.Tmux.DeskWidth)
+		width = max(m.wide, m.deskWidth())
 	}
 	pane, resize := d.client.Pane, m.resizePane
 	return func() tea.Msg {
@@ -139,7 +139,7 @@ func (m *Model) keepDeskWidth() tea.Cmd {
 	if m.stage == "" || m.resizePane == nil {
 		return nil
 	}
-	want := m.cfg.Tmux.DeskWidth
+	want := m.deskWidth()
 	if m.column {
 		want = m.columnWidth()
 	}

@@ -487,6 +487,19 @@ type ThreadDiffParams struct {
 	Full bool `json:"full,omitempty"`
 }
 
+// ThreadStatResult is how far each repository of a thread has moved from
+// main: lines added and removed, the worktree's changes included. A
+// repository that has not moved is not listed.
+type ThreadStatResult struct {
+	Repos []RepoStat `json:"repos,omitempty"`
+}
+
+type RepoStat struct {
+	Name    string `json:"name"`
+	Added   int    `json:"added"`
+	Removed int    `json:"removed"`
+}
+
 // ThreadDiffResult is the diff as text, every repository's paths prefixed
 // with its name.
 type ThreadDiffResult struct {
