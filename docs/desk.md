@@ -614,11 +614,10 @@ The section above. Files: `internal/tui` (launcher steps for `C`, `t`,
 window, no shell), `cmd/eg` (`eg launch THREAD [-p PROFILE] [-m MODEL]`),
 `docs/eg.md`. Tests on the private tmux server.
 
-### Slice O: the list by state, and the panel (built, on trial)
+### Slice O: the list by state, and the panel (built)
 
-An alternative layout, after T3 Code's: `L` switches, `[tmux] sidebar =
-"state"` starts there, and the list by place stays the default until
-this one has been lived with.
+The layout, after T3 Code's. It began as an alternative behind `L`; the
+list by place is gone, and `[tmux] sidebar` is read and ignored.
 
 - The list holds threads and nothing else, in three groups: what needs
   you, what is working, and what has settled (folded behind its count).
