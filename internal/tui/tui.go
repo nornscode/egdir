@@ -486,7 +486,14 @@ func (m *Model) listenEnv(e *env) tea.Cmd {
 
 // listWidth is the list: eg's pane, less two columns of air before the
 // border of the pane beside it on the desk.
-func (m *Model) listWidth() int { return max(10, m.width-2) }
+// listWidth leaves two columns of air before the border, but not for the
+// cards of the list by state, which run to it.
+func (m *Model) listWidth() int {
+	if m.byState {
+		return max(10, m.width)
+	}
+	return max(10, m.width-2)
+}
 
 // Selection.
 
