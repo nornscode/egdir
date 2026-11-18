@@ -103,3 +103,14 @@ func TestNarrowQuestion(t *testing.T) {
 		t.Fatalf("%d lines for a height of %d", len(lines), m.height)
 	}
 }
+
+// The cursor's edge is a coloured first cell that keeps what was in it, so
+// a selected row still shows whether its pane is on the desk.
+func TestSelectionKeepsTheDeskBar(t *testing.T) {
+	for _, lead := range []string{" ", "▌", "▏", "┆"} {
+		row := selRow(lead + "! ● fix-login")
+		if got := ansi.Strip(row); got != lead+"! ● fix-login" {
+			t.Fatalf("lead %q: %q", lead, got)
+		}
+	}
+}

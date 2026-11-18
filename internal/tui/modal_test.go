@@ -351,9 +351,9 @@ func TestPromptTalksOnlyToTheSelectedAgent(t *testing.T) {
 }
 
 // A yes or no is asked in a small popup over the desk: the question, what
-// follows, y and n. n keeps it; y does it.
+// follows, y and n. Only y does it; n, Enter, and Esc keep it.
 func TestConfirmInAPopup(t *testing.T) {
-	for _, key := range []string{"n", "y"} {
+	for _, key := range []string{"n", "enter", "esc", "y"} {
 		var screen []string
 		m, f := popupModel(t, func(p *modal) {
 			if p.req.Kind != popupConfirm {

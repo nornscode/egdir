@@ -6,10 +6,11 @@ package tui
 // that can wait. The background is never painted but under the cursor.
 
 import (
+	"strings"
+
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nornscode/egdir/internal/model"
 	"github.com/nornscode/egdir/internal/tmux"
@@ -18,10 +19,10 @@ import (
 var (
 	cAccent = lipgloss.Color(tmux.ThemeAccent)
 	cViolet = lipgloss.Color(tmux.ThemeViolet)
-	cAmber  = lipgloss.Color("#e0af68")
+	cAmber  = lipgloss.Color(tmux.ThemeAmber)
 	cGreen  = lipgloss.Color("#9ece6a")
 	cRed    = lipgloss.Color("#f7768e")
-	cMuted  = lipgloss.Color("#565f89")
+	cMuted  = lipgloss.Color(tmux.ThemeMuted)
 	cText   = lipgloss.Color("#c0caf5")
 	cSel    = lipgloss.Color("#283457")
 )
@@ -35,7 +36,7 @@ var (
 	headerSt = lipgloss.NewStyle().Bold(true).Foreground(cAccent)
 	promptSt = lipgloss.NewStyle().Foreground(cAccent) // the prompt, and the lines a person typed
 	cursorSt = lipgloss.NewStyle().Background(cSel).Foreground(cText).Bold(true)
-	edgeSt   = lipgloss.NewStyle().Background(cSel).Foreground(cAccent)
+	edgeSt   = lipgloss.NewStyle().Background(cAccent).Foreground(cSel)
 	attnSt   = lipgloss.NewStyle().Foreground(cAmber).Bold(true)
 	errSt    = lipgloss.NewStyle().Foreground(cRed)
 	addSt    = lipgloss.NewStyle().Foreground(cGreen)
@@ -56,19 +57,23 @@ var (
 )
 
 // selRow is a row under the cursor, its text already plain: a bar of the
-// selection's colour with a cyan edge where its leading space was.
+// selection's colour whose first cell is cyan. That cell keeps what was in
+// it, so the desk's bar (▌ pinned, ▏ following, ┆ coming) still reads.
 func selRow(plain string) string {
-	if rest, ok := cutSpace(plain); ok {
-		return edgeSt.Render("▌") + cursorSt.Render(rest)
+	if first, rest, ok := cutEdge(plain); ok {
+		return edgeSt.Render(first) + cursorSt.Render(rest)
 	}
 	return cursorSt.Render(plain)
 }
 
-func cutSpace(s string) (string, bool) {
-	if len(s) > 0 && s[0] == ' ' && ansi.StringWidth(s) > 1 {
-		return s[1:], true
+// cutEdge splits off a row's first cell when it is a space or the desk's bar.
+func cutEdge(s string) (first, rest string, ok bool) {
+	for _, lead := range []string{" ", "▌", "▏", "┆"} {
+		if r, found := strings.CutPrefix(s, lead); found && r != "" {
+			return lead, r, true
+		}
 	}
-	return s, false
+	return "", s, false
 }
 
 // inputStyles is a one-line input in the palette.
