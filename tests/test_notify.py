@@ -148,7 +148,7 @@ class WorkspaceField(unittest.TestCase):
         # A tmux that answers for one pane of session norns, recording how it was asked.
         (root / "bin").mkdir()
         (root / "bin/tmux").write_text("#!/bin/sh\necho \"$@\" >> \"$FAKE_TMUX_LOG\"\n"
-                                       "case \"$*\" in *'#{session_name}') echo norns ;; *'#W') echo claude ;; esac\n")
+                                       "case \"$*\" in *'#{session_name}}') echo norns ;; *'#W') echo claude ;; esac\n")
         (root / "bin/tmux").chmod(0o755)
         self.log = root / "tmux.log"
         self.env = {**os.environ, "HOME": self.temp.name, "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
@@ -187,7 +187,7 @@ class WorkspaceField(unittest.TestCase):
         self.assertEqual((params["window"], params["workspace"]), ("claude", "norns"))
         asked = self.log.read_text().splitlines()
         self.assertEqual(asked, ["-S /tmp/tmux-1000/egtest display-message -p -t %7 #W",
-                                 "-S /tmp/tmux-1000/egtest display-message -p -t %7 #{session_name}"])
+                                 "-S /tmp/tmux-1000/egtest display-message -p -t %7 #{?#{@eg_home},#{@eg_home},#{session_name}}"])
 
     def test_egdir_workspace_wins_over_the_session(self):
         self.env["EGDIR_WORKSPACE"] = "egdir-ws-demo-1"

@@ -32,6 +32,11 @@ func (s *Service) Report(ctx context.Context, p proto.ReportParams) *proto.Error
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	w, perr := s.workspace(p.Workspace)
+	if t := s.threads[p.Thread]; t != nil && s.workspaces[t.WorkspaceID] != nil {
+		// The thread's own word over the session's: a pane pulled onto a
+		// desk is in eg's session, and an older hook names that.
+		w, perr = s.workspaces[t.WorkspaceID], nil
+	}
 	if perr != nil {
 		return perr
 	}

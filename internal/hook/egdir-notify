@@ -77,12 +77,13 @@ def window_name():
 
 def workspace_name():
     """The workspace the pane is in: $EGDIR_WORKSPACE inside a managed one, else the tmux
-    session, since a host workspace is a folder with a session of its name."""
+    session, since a host workspace is a folder with a session of its name. A pane pulled
+    onto eg's desk is in eg's session for now; its home (@eg_home) is its workspace."""
     if os.environ.get("EGDIR_WORKSPACE"):
         return os.environ["EGDIR_WORKSPACE"]
     if not (os.environ.get("TMUX") or os.environ.get("TMUX_PANE")):
         return ""
-    return pane_format("#{session_name}")
+    return pane_format("#{?#{@eg_home},#{@eg_home},#{session_name}}")
 
 
 def state_of(event, hook, previous):
