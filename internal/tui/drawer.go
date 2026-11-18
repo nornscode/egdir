@@ -23,7 +23,7 @@ import (
 
 const (
 	drawerFolded = 1  // the prompt line
-	drawerOpen   = 10 // the prompt, the shell's line, and the shell
+	drawerOpen   = 10 // the prompt and the shell
 )
 
 type drawerOpened struct {
@@ -146,28 +146,24 @@ func (m *Model) writeDrawer() {
 }
 
 // drawerText is the drawer: the prompt line, with a cursor drawn in while
-// the keys are its; open, a line naming the shell under it, and the live
-// shell in its own pane below, or why there is none.
+// the keys are its and, open, the keys for the shell at its right; the live
+// shell is its own pane below, or the lines say why there is none.
 func (m *Model) drawerText(w int) string {
-	lines := []string{m.drawerPrompt(w)}
-	if m.drawerUp {
-		label := "❯ shell"
-		if _, a := m.drawerShell(); a != nil {
-			label = "❯ " + a.Name
+	if !m.drawerUp {
+		return m.drawerPrompt(w) + "\n"
+	}
+	hint := keySt.Render(m.keysFor("view.drawer")) + dim.Render(" folds")
+	if m.shellLive() {
+		hint = keySt.Render(m.keysFor("thread.shell")) + dim.Render(" types in the shell  ") + hint
+	}
+	lines := []string{padLine(m.drawerPrompt(max(10, w-ansi.StringWidth(hint)-2)), hint+" ", w)}
+	if !m.shellLive() {
+		body := m.shellLines(w)
+		room := drawerOpen - 1
+		for len(body) < room {
+			body = append(body, "")
 		}
-		hint := keySt.Render("_") + dim.Render(" folds")
-		if m.shellLive() {
-			hint = keySt.Render(m.keysFor("thread.shell")) + dim.Render(" types in it  ") + hint
-		}
-		lines = append(lines, padLine(" "+dim.Render(label), hint+" ", w))
-		if !m.shellLive() {
-			body := m.shellLines(w)
-			room := drawerOpen - 2
-			for len(body) < room {
-				body = append(body, "")
-			}
-			lines = append(lines, body[len(body)-room:]...)
-		}
+		lines = append(lines, body[len(body)-room:]...)
 	}
 	return strings.Join(lines, "\n") + "\n"
 }

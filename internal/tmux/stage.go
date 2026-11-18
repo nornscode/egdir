@@ -22,8 +22,8 @@ const (
 	OptHeight = "@eg_height" // on a drawer pane: the height eg gave it
 	// DeskBorder shows the agent's name and state along the top of its pane,
 	// the state in the attention colour while it ends in "!"; nothing over
-	// the placeholder, "eg" over eg.
-	DeskBorder = "#{?#{@eg_stage},, #{?#{@eg_name},#[fg=" + ThemeAccent + "#,bold]#{@eg_name}#[default]  #{?#{m:*!,#{@eg_state}},#[fg=" + ThemeAmber + "#,bold],#[fg=" + ThemeMuted + "]}#{@eg_state}#[default],#[fg=" + ThemeViolet + "#,bold]eg#[default]} }"
+	// the placeholder or eg's panel and drawer, "eg" over eg.
+	DeskBorder = "#{?#{||:#{@eg_stage},#{@eg_panel}},, #{?#{@eg_name},#[fg=" + ThemeAccent + "#,bold]#{@eg_name}#[default]  #{?#{m:*!,#{@eg_state}},#[fg=" + ThemeAmber + "#,bold],#[fg=" + ThemeMuted + "]}#{@eg_state}#[default],#[fg=" + ThemeViolet + "#,bold]eg#[default]} }"
 )
 
 // StageCommand is the placeholder's command line for the eg at exe; with

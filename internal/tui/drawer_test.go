@@ -66,15 +66,15 @@ func TestDrawer(t *testing.T) {
 		t.Fatal("the fixture's thread has no shell")
 	}
 	press(m, "_")
-	if !m.drawerUp || len(opened) != 2 || opened[1] != "%98" || m.shellPane != "%99" || heights["%99"][0] != drawerOpen-3 {
+	if !m.drawerUp || len(opened) != 2 || opened[1] != "%98" || m.shellPane != "%99" || heights["%99"][0] != drawerOpen-2 {
 		t.Fatalf("_ did not open the live shell under the drawer: up=%v opened=%v shell=%q %v", m.drawerUp, opened, m.shellPane, heights)
 	}
 	if !strings.Contains(commands[1], "'env' '-u' 'TMUX'") || !strings.Contains(commands[1], "'eg-v1'") {
 		t.Fatalf("the live shell does not attach to its viewer: %s", commands[1])
 	}
 	open := ansi.Strip(m.drawerText(80))
-	if lines := strings.Split(strings.TrimSuffix(open, "\n"), "\n"); len(lines) != 2 || !strings.Contains(lines[0], m.promptText()) || !strings.Contains(lines[1], "❯ ") {
-		t.Fatalf("with the shell live the drawer's lines are not the prompt and the tabs:\n%s", open)
+	if lines := strings.Split(strings.TrimSuffix(open, "\n"), "\n"); len(lines) != 1 || !strings.Contains(lines[0], m.promptText()) || !strings.Contains(lines[0], "s types in the shell") {
+		t.Fatalf("with the shell live the drawer is not one line, the prompt and the shell's keys:\n%s", open)
 	}
 	press(m, "s")
 	if len(selected) != 1 || selected[0] != "%99" {

@@ -94,10 +94,10 @@ func (m *Model) syncShell() tea.Cmd {
 			if resize != nil {
 				_ = resize(drawer, drawerOpen) // a fold just opened may not have reached tmux
 			}
-			// The drawer keeps its two lines; the border between takes one.
-			pane, err = open(drawer, command, drawerOpen-3)
+			// The drawer keeps its line; the border between takes one.
+			pane, err = open(drawer, command, drawerOpen-2)
 			if err == nil && resize != nil {
-				_ = resize(drawer, 2) // what the split left it, remembered
+				_ = resize(drawer, 1) // what the split left it, remembered
 			}
 		} else if respawn != nil {
 			err = respawn(pane, command)
@@ -186,7 +186,7 @@ func (m *Model) refitDrawer() tea.Cmd {
 	}
 	want := map[string]int{m.drawerPane: m.drawerH()}
 	if m.shellPane != "" {
-		want[m.drawerPane], want[m.shellPane] = 2, drawerOpen-3
+		want[m.drawerPane], want[m.shellPane] = 1, drawerOpen-2
 	}
 	fit := m.fitDrawer
 	return func() tea.Msg { fit(want); return nil }
