@@ -1,7 +1,7 @@
 package tui
 
 // The look: neon on the terminal's own background, after Tokyo Night. Cyan
-// is where the keys are (the cursor's edge, keys, the prompt), violet titles
+// is where the keys are (the cursor's edge, keys), violet titles
 // a section, amber is what needs you, and muted blue-grey is everything
 // that can wait. The background is never painted but under the cursor.
 
@@ -37,20 +37,16 @@ var (
 	titleSt  = lipgloss.NewStyle().Foreground(cViolet).Bold(true)
 	nameSt   = lipgloss.NewStyle().Foreground(cAccent).Bold(true)
 	headerSt = lipgloss.NewStyle().Bold(true).Foreground(cAccent)
-	promptSt = lipgloss.NewStyle().Foreground(cAccent) // the prompt, and the lines a person typed
 	cursorSt = lipgloss.NewStyle().Background(cSel).Foreground(cText).Bold(true)
 	edgeSt   = lipgloss.NewStyle().Background(cSel).Foreground(cAccent)
 	attnSt   = lipgloss.NewStyle().Foreground(cAmber).Bold(true)
 	errSt    = lipgloss.NewStyle().Foreground(cRed)
 	reviewSt = lipgloss.NewStyle().Foreground(cViolet).Bold(true)
-	// cursorBlock is the prompt's cursor drawn into the drawer, whose pane
-	// never has the keys.
-	cursorBlock = lipgloss.NewStyle().Background(cAccent).Foreground(lipgloss.Color("#1a1b26"))
-	claudeSt    = lipgloss.NewStyle().Foreground(cOrange)
-	codexSt     = lipgloss.NewStyle().Foreground(cViolet)
-	addSt       = lipgloss.NewStyle().Foreground(cGreen)
-	delSt       = lipgloss.NewStyle().Foreground(cRed)
-	colors      = map[model.Activity]lipgloss.Style{
+	claudeSt = lipgloss.NewStyle().Foreground(cOrange)
+	codexSt  = lipgloss.NewStyle().Foreground(cViolet)
+	addSt    = lipgloss.NewStyle().Foreground(cGreen)
+	delSt    = lipgloss.NewStyle().Foreground(cRed)
+	colors   = map[model.Activity]lipgloss.Style{
 		model.ActivityWorking:     lipgloss.NewStyle().Foreground(cAccent),
 		model.ActivityWaiting:     lipgloss.NewStyle().Foreground(cAmber).Bold(true),
 		model.ActivityIdle:        lipgloss.NewStyle().Foreground(cGreen),

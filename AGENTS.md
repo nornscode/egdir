@@ -80,7 +80,7 @@ lists it apart, `eg thread diff THREAD` prints the diff, and `eg thread
 comment THREAD [FILE:LINE] TEXT` and `eg thread hold THREAD [NOTE]` answer
 it. `eg` alone is the TUI; `prefix g`
 returns from an agent to it, with no supervisor needed. The TUI is the
-list, the prompt, and the footer; there is no conversation panel. Inside
+list and the footer; there is no prompt line and no conversation panel. Inside
 tmux its window is a desk: Enter on an agent or shell pulls its real pane
 beside `eg` with the keys (a box's, from a laptop, as a pane running the
 ssh attach), `n` pulls the next agent that needs a person, `x` closes the

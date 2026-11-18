@@ -98,17 +98,6 @@ func (m *Model) popupClosed(msg popupDone) tea.Cmd {
 		}
 		return nil
 	}
-	if msg.req.Kind == popupEditor {
-		if !msg.ok {
-			return nil // the line never left the prompt
-		}
-		m.line.SetValue(msg.res.Text)
-		m.line.CursorEnd()
-		if msg.res.Submit {
-			return m.submitLine()
-		}
-		return nil
-	}
 	if !msg.ok {
 		return m.paletteHere(msg.req.Query, msg.req.Prompt, msg.actions)
 	}
@@ -197,8 +186,6 @@ func modalTmux(socket string) func(client proto.ClientInfo, kind, dir string) er
 		case popupConfirm:
 			tall = 8
 			wide = func(cw int) int { return min(60, popupWidth(cw)) }
-		case popupEditor:
-			tall = 12
 		case popupLauncher:
 			tall = 14
 		}

@@ -1,7 +1,6 @@
 package tui
 
-// The popups a person types into: the palette and the editor for a long
-// prompt line. eg writes what the popup needs to a private directory and
+// The popups a person types into: the palette, the launcher, and yes or no. eg writes what the popup needs to a private directory and
 // tmux runs `eg popup DIR` over the whole window; what was chosen comes back
 // as a file there. Keys typed in the moment before the popup is up reach eg,
 // which appends them to the directory's ahead file for the popup to start with.
@@ -21,7 +20,6 @@ import (
 
 const (
 	popupPalette = "palette"
-	popupEditor  = "editor"
 	popupConfirm = "confirm"
 )
 
@@ -37,13 +35,11 @@ type popupReq struct {
 	Prompt string
 	Query  string       // palette: the filter it opens with; confirm: the verb y stands for
 	Items  []popupItem  // palette
-	Text   string       // editor: the line; confirm: what follows a yes
-	Cursor int          // editor: where in it, in runes
+	Text   string       // confirm: what follows a yes
 	Steps  []launchStep // launcher: its questions, in order; Prompt is its title
 }
 
-// popupResult is how it closed. A palette with no ID was dismissed; an
-// editor without Submit hands the line back unsent.
+// popupResult is how it closed. A palette with no ID was dismissed.
 type popupResult struct {
 	ID      string
 	Text    string
@@ -129,22 +125,6 @@ func loadModal(dir string) (*modal, error) {
 		p.startLauncher(string(ahead))
 		return p, nil
 	}
-	if p.req.Kind == popupEditor {
-		p.area = textarea.New()
-		p.area.Prompt = ""
-		p.area.ShowLineNumbers = false
-		p.area.SetStyles(areaStyles())
-		p.area.CharLimit = 0
-		p.area.KeyMap.InsertNewline.SetEnabled(false) // Enter sends; the prompt is one line
-		p.area.SetVirtualCursor(false)
-		r := []rune(p.req.Text)
-		cur := max(0, min(p.req.Cursor, len(r)))
-		add := []rune(string(ahead))
-		p.area.SetValue(string(r[:cur]) + string(add) + string(r[cur:]))
-		p.area.SetCursorColumn(cur + len(add))
-		p.area.Focus()
-		return p, nil
-	}
 	p.filter = textinput.New()
 	p.filter.Prompt = p.req.Prompt
 	p.filter.SetStyles(inputStyles())
@@ -183,13 +163,8 @@ func (p *modal) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			p.sizeLauncher()
 			return p, nil
 		}
-		if p.req.Kind == popupEditor {
-			p.area.SetWidth(p.width)
-			p.area.SetHeight(max(1, p.height-2))
-		} else {
-			p.filter.SetWidth(max(10, p.width-ansi.StringWidth(p.req.Prompt)-1))
-			p.keepVisible()
-		}
+		p.filter.SetWidth(max(10, p.width-ansi.StringWidth(p.req.Prompt)-1))
+		p.keepVisible()
 		return p, nil
 	case tea.PasteMsg:
 		msg.Content = strings.ReplaceAll(msg.Content, "\n", " ")
@@ -203,10 +178,6 @@ func (p *modal) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return p, cmd
 		}
-		if p.req.Kind == popupEditor {
-			p.area, cmd = p.area.Update(msg)
-			return p, cmd
-		}
 		p.filter, cmd = p.filter.Update(msg)
 		p.refilter()
 		return p, cmd
@@ -217,24 +188,9 @@ func (p *modal) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if p.ls != nil {
 			return p.launcherKey(msg)
 		}
-		if p.req.Kind == popupEditor {
-			return p.editorKey(msg)
-		}
 		return p.paletteKey(msg)
 	}
 	return p, nil
-}
-
-func (p *modal) editorKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "enter":
-		return p.finish(popupResult{Text: p.text(), Submit: true})
-	case "esc", "ctrl+c":
-		return p.finish(popupResult{Text: p.text()})
-	}
-	var cmd tea.Cmd
-	p.area, cmd = p.area.Update(msg)
-	return p, cmd
 }
 
 // confirmKey: y or enter says yes, anything else no.
@@ -257,8 +213,6 @@ func (p *modal) confirmView(v tea.View) tea.View {
 	v.SetContent(strings.Join(out, "\n"))
 	return v
 }
-
-func (p *modal) text() string { return strings.ReplaceAll(p.area.Value(), "\n", " ") }
 
 func (p *modal) paletteKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
@@ -312,18 +266,6 @@ func (p *modal) View() tea.View {
 	}
 	if p.req.Kind == popupConfirm {
 		return p.confirmView(v)
-	}
-	if p.req.Kind == popupEditor {
-		v.SetContent(strings.Join([]string{
-			dim.Render(ansi.Truncate(p.req.Prompt, p.width, "…")),
-			p.area.View(),
-			dim.Render(ansi.Truncate("enter runs · esc keeps the line", p.width, "…")),
-		}, "\n"))
-		if cur := p.area.Cursor(); cur != nil {
-			cur.Y++
-			v.Cursor = cur
-		}
-		return v
 	}
 	out := []string{p.filter.View()}
 	end := min(len(p.shown), p.top+p.rows())

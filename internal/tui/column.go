@@ -14,8 +14,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-
-	"github.com/nornscode/egdir/internal/tmux"
 )
 
 // prefs is what the TUI remembers between runs.
@@ -24,7 +22,7 @@ type prefs struct {
 	Wide   int  `json:"wide,omitempty"` // eg's width before it folded
 	// PanelOff folds the panel at the right of the desk to a strip (panel.go).
 	PanelOff bool `json:"panel_off,omitempty"`
-	// DrawerOpen opens the drawer under the stage past its prompt line (drawer.go).
+	// DrawerOpen opens the drawer, the thread's shell under the stage (drawer.go).
 	DrawerOpen bool `json:"drawer_open,omitempty"`
 }
 
@@ -56,20 +54,6 @@ func resizeTmux(socket string) func(pane string, width int) error {
 			args = append(args, "-L", socket)
 		}
 		return exec.Command("tmux", append(args, "resize-pane", "-t", pane, "-x", fmt.Sprint(width))...).Run()
-	}
-}
-
-// resizeHeightTmux sets a pane's height on eg's server.
-func resizeHeightTmux(socket string) func(pane string, height int) error {
-	return func(pane string, height int) error {
-		args := []string{}
-		if socket != "" {
-			args = append(args, "-L", socket)
-		}
-		// The height is remembered on the pane, for a stage that comes
-		// back over the drawer to leave it (tmux.OpenStageOverDrawer).
-		_ = exec.Command("tmux", append(append([]string{}, args...), "set-option", "-p", "-t", pane, tmux.OptHeight, fmt.Sprint(height))...).Run()
-		return exec.Command("tmux", append(args, "resize-pane", "-t", pane, "-y", fmt.Sprint(height))...).Run()
 	}
 }
 

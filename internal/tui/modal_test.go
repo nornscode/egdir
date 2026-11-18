@@ -228,76 +228,6 @@ func indexOfThread(m *Model, id string) int {
 	return -1
 }
 
-// A line that outgrows the pane moves to the editor at the character that
-// did it; Enter there sends it, one line.
-func TestLongLineOpensTheEditor(t *testing.T) {
-	var seen string
-	var cursor int
-	m, f := popupModel(t, func(p *modal) {
-		if p.req.Kind != popupEditor || !strings.Contains(popupScreen(p)[0], "egdir >") {
-			t.Fatalf("request %+v, %q", p.req, popupScreen(p))
-		}
-		seen, cursor = p.area.Value(), p.req.Cursor
-		popupType(p, " and more")
-		popupPress(p, "enter")
-	})
-	m.selectID("a3")
-	press(m, "i")
-	text := strings.Repeat("x", 48-len("egdir > ")-1)
-	typeText(m, text)
-	if len(f.calls) != 0 || seen != "" {
-		t.Fatal("it fit, and the prompt keeps a line that fits")
-	}
-	press(m, "y")
-	if seen != text+"y" || cursor != len(seen) {
-		t.Fatalf("editor opened with %q at %d", seen, cursor)
-	}
-	if c, ok := f.last("agent.send"); !ok || c.params.(proto.SendParams).Text != text+"y and more" {
-		t.Fatalf("sent: %v", f.calls)
-	}
-	if m.line.Value() != "" {
-		t.Fatalf("the line stays: %q", m.line.Value())
-	}
-}
-
-// Esc in the editor hands the line back to the prompt, unsent; a shorter
-// line does not reopen it, a longer one does.
-func TestEditorEscKeepsTheLine(t *testing.T) {
-	opened := 0
-	m, f := popupModel(t, func(p *modal) {
-		opened++
-		popupPress(p, "esc")
-	})
-	m.selectID("a3")
-	press(m, "i")
-	text := strings.Repeat("x", 40)
-	typeText(m, text)
-	if opened != 1 || len(f.calls) != 0 || m.line.Value() != text {
-		t.Fatalf("opened %d, %v, %q", opened, f.methods(), m.line.Value())
-	}
-	press(m, "backspace")
-	if opened != 1 {
-		t.Fatal("a shrinking line stays at the prompt")
-	}
-	press(m, "z")
-	if opened != 2 {
-		t.Fatal("a growing line reopens the editor")
-	}
-}
-
-// A long paste opens the editor as typing does.
-func TestPasteOpensTheEditor(t *testing.T) {
-	var seen string
-	m, _ := popupModel(t, func(p *modal) { seen = p.area.Value(); popupPress(p, "esc") })
-	m.selectID("a3")
-	press(m, "i")
-	_, cmd := m.Update(tea.PasteMsg{Content: strings.Repeat("p\n", 40)})
-	run(m, cmd)
-	if strings.Contains(seen, "\n") || len(seen) != 80 {
-		t.Fatalf("pasted: %q", seen)
-	}
-}
-
 // Keys that reach eg while the popup opens are not actions: they are text
 // the popup starts with.
 func TestKeysWhileThePopupOpensGoToIt(t *testing.T) {
@@ -332,21 +262,6 @@ func TestKeysWhileThePopupOpensGoToIt(t *testing.T) {
 	}
 	if _, err := os.Stat(opening); !os.IsNotExist(err) {
 		t.Fatalf("left behind: %v", err)
-	}
-}
-
-// The bottom prompt only talks to the selected agent: with one selected, a
-// path is a line for it, not a workspace.
-func TestPromptTalksOnlyToTheSelectedAgent(t *testing.T) {
-	m, f := testModel(mixedState())
-	press(m, "esc")
-	selectAgent(t, m, "egdir")
-	press(m, "i")
-	typeText(m, "/tmp/look-here")
-	press(m, "enter")
-	c, ok := f.last("agent.send")
-	if !ok || c.params.(proto.SendParams).Text != "/tmp/look-here" || m.launch != nil {
-		t.Fatalf("a path to an agent: %v", f.methods())
 	}
 }
 

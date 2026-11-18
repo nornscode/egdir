@@ -20,11 +20,41 @@ const (
 	OptStage  = "@eg_stage"  // on the placeholder
 	OptStaged = "@eg_staged" // on eg's window, while it keeps a stage
 	OptHeight = "@eg_height" // on a drawer pane: the height eg gave it
+	OptHint   = "@eg_hint"   // on a pane of eg's: the keys for it, at the right of its border
 	// DeskBorder shows the agent's name and state along the top of its pane,
 	// the state in the attention colour while it ends in "!"; nothing over
-	// the placeholder or eg's panel and drawer, "eg" over eg.
-	DeskBorder = "#{?#{||:#{@eg_stage},#{@eg_panel}},, #{?#{@eg_name},#[fg=" + ThemeAccent + "#,bold]#{@eg_name}#[default]  #{?#{m:*!,#{@eg_state}},#[fg=" + ThemeAmber + "#,bold],#[fg=" + ThemeMuted + "]}#{@eg_state}#[default],#[fg=" + ThemeViolet + "#,bold]eg#[default]} }"
+	// the placeholder, its hint (@eg_hint) at the right over a pane of eg's
+	// (the panel, the drawer's shell), "eg" over eg.
+	DeskBorder = "#{?#{@eg_stage},,#{?#{@eg_panel},#[align=right]#{@eg_hint} , #{?#{@eg_name},#[fg=" + ThemeAccent + "#,bold]#{@eg_name}#[default]  #{?#{m:*!,#{@eg_state}},#[fg=" + ThemeAmber + "#,bold],#[fg=" + ThemeMuted + "]}#{@eg_state}#[default],#[fg=" + ThemeViolet + "#,bold]eg#[default]} }}"
+	// DrawerHint is the drawer's shell's hint: s puts the keys in it, _ folds it.
+	DrawerHint = "#[fg=" + ThemeAccent + "]s#[fg=" + ThemeMuted + "] types in it · #[fg=" + ThemeAccent + "]_#[fg=" + ThemeMuted + "] folds#[default]"
 )
+
+// StageBottom is the lowest pane of the column beside egPane: among its
+// window's panes that are neither eg's (@eg_desk) nor eg's panel or drawer
+// (@eg_panel), the one whose bottom edge is lowest, the leftmost of those
+// that tie. The drawer opens under it, so it spans the stage's column.
+func (s Server) StageBottom(ctx context.Context, egPane string) string {
+	out, err := s.run(ctx, "list-panes", "-t", egPane, "-F",
+		"#{pane_id}"+sep+"#{pane_top}"+sep+"#{pane_left}"+sep+"#{pane_height}"+sep+"#{@eg_desk}"+sep+"#{@eg_panel}")
+	if err != nil {
+		return ""
+	}
+	best, bottom, left := "", -1, 0
+	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		f := strings.Split(line, sep)
+		if len(f) != 6 || f[0] == egPane || f[4] != "" || f[5] != "" {
+			continue
+		}
+		top, _ := strconv.Atoi(f[1])
+		l, _ := strconv.Atoi(f[2])
+		h, _ := strconv.Atoi(f[3])
+		if b := top + h; b > bottom || b == bottom && l < left {
+			best, bottom, left = f[0], b, l
+		}
+	}
+	return best
+}
 
 // StageCommand is the placeholder's command line for the eg at exe; with
 // then, it runs after another command ends, and keeps the pane only when it

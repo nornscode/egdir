@@ -1,8 +1,8 @@
 package tui
 
 // What eg has said: a success flashes in the footer and goes; an error is a
-// red block above the prompt until the next key, since it can land while a
-// person types and a modal would take the keys. :messages lists both.
+// red block above the footer until the next key, since it can land while a
+// person types and a modal would take the keys. view.messages lists both.
 
 import (
 	"strings"
@@ -36,7 +36,7 @@ func (m *Model) setFlash(text string) {
 	}
 }
 
-// fail holds an error above the prompt.
+// fail holds an error above the footer.
 func (m *Model) fail(text string) {
 	text = strings.TrimSpace(text)
 	m.errText = text
@@ -44,7 +44,7 @@ func (m *Model) fail(text string) {
 }
 
 // errLines is the error block wrapped to w: as many lines as it needs, short
-// of pushing the footer and the prompt off the pane.
+// of pushing the footer off the pane.
 func (m *Model) errLines(w int) []string {
 	if m.errText == "" {
 		return nil

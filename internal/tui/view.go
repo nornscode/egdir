@@ -14,12 +14,11 @@ import (
 	"github.com/nornscode/egdir/internal/proto"
 )
 
-// Geometry. The prompt and the footer are the two lines that are always
-// there: the footer names ? and q, the keys that matter for the selected
-// row, and a fresh flash in their place. The header is
-// what needs you, and is not there when nothing does; an ask card sits above
-// the prompt while the selected agent has one open, and under it the error
-// block, until the next key.
+// Geometry. The footer is the line that is always there: it names ? and q,
+// the keys that matter for the selected row, and a fresh flash in their
+// place. The header is what needs you, and is not there when nothing does;
+// an ask card sits above the footer while the selected agent has one open,
+// and under it the error block, until the next key.
 
 func (m *Model) flashing() bool { return m.flash != "" && time.Since(m.flashAt) < 6*time.Second }
 
@@ -37,9 +36,6 @@ func (m *Model) bodyTop() int {
 // bodyHeight is what the list and panel get once the lines that exist are taken.
 func (m *Model) bodyHeight() int {
 	h := m.height - m.bodyTop() - len(m.askLines(m.width)) - len(m.errLines(m.width)) - len(m.questionLines(m.width))
-	if !m.drawerShown() {
-		h-- // the prompt line; with the drawer up it is there
-	}
 	if m.showFooter() {
 		h -= 2 // the footer and a blank line above it
 	}
@@ -78,22 +74,12 @@ func (m *Model) View() tea.View {
 	if m.showFooter() {
 		parts = append(parts, m.viewFooter())
 	}
-	if !m.drawerShown() {
-		parts = append(parts, m.viewPrompt())
-	}
 	v.SetContent(strings.Join(parts, "\n"))
 	switch {
-	case m.mode == modeNav && m.focus == focusPrompt && m.drawerShown():
-		// the drawer draws the cursor
-	case m.mode == modeNav && m.focus == focusPrompt:
-		if cur := m.line.Cursor(); cur != nil {
-			cur.Y = m.height - 1
-			v.Cursor = cur
-		}
 	case m.mode == modeFilter || m.mode == modePrompt:
 		if cur := m.input.Cursor(); cur != nil {
 			cur.X++ // the footer line starts with a space
-			cur.Y = m.height - 2
+			cur.Y = m.height - 1
 			v.Cursor = cur
 		}
 	case m.mode == modePalette:
@@ -131,33 +117,6 @@ func (m *Model) headerText() string {
 
 func (m *Model) viewHeader() string {
 	return ansi.Truncate(" "+m.headerText(), m.width, "…")
-}
-
-// viewPrompt is the prompt line. Its prompt says what Enter does when that
-// matters: the selected agent or thread the line goes to, the workspace a
-// thread starts in, or a bare > when nothing is selected. A line too long
-// for the pane opens in the editor popup.
-func (m *Model) viewPrompt() string {
-	m.line.Prompt = m.promptText()
-	return ansi.Truncate(m.line.View(), m.width, "")
-}
-
-// promptText says what the line goes to.
-func (m *Model) promptText() string {
-	p := "> "
-	switch {
-	case m.selectedThread() != nil:
-		th := m.selectedThread()
-		p = th.Name + " > "
-		if ws := m.selectedWorkspace(); ws != nil && stopped(*ws) {
-			p = th.Name + " (stopped) > "
-		} else if m.target() == nil && !th.Planned {
-			p = "new agent in " + th.Name + " > "
-		}
-	case m.selected() != nil:
-		p = m.selected().Name + " > "
-	}
-	return p
 }
 
 // viewMain is the list: eg's pane holds nothing else. What an agent is
@@ -384,7 +343,7 @@ func fit(lines []string, w, h int) string {
 	return strings.Join(out, "\n")
 }
 
-// askLines is the card above the prompt while the target has an ask open:
+// askLines is the card above the footer while the target has an ask open:
 // a permission ask with its tool, argument, and answers; any other ask as
 // one line that says where it is answered.
 func (m *Model) askLines(w int) []string {
@@ -500,15 +459,9 @@ func (m *Model) helpLines(width int) []string {
 		b.WriteString(dim.Render(fmt.Sprintf(" %d more apply to other rows or have no key; : lists every command", elsewhere)) + "\n")
 	}
 	b.WriteString("\n" + bold.Render(" the list") + "\n")
-	b.WriteString(" host › workspace › thread › its windows, each one step in. ▾ and ▸ fold a host, a workspace, or a thread; a folded thread's arrow takes its agents' state\n")
-	b.WriteString(" ● an agent, coloured by its state (· not yet reported, ✕ failed); $ a shell; ⇄ a service, with its port; ◌ a planned thread; ! needs you; » to review\n")
-	b.WriteString("\n" + bold.Render(" the prompt") + "\n")
-	b.WriteString(" " + m.keysFor("prompt.focus") + " focuses it. What Enter does depends on the line and the selection:\n")
-	b.WriteString("   a folder (/… or ~/…) or a git URL (git@…, https://…, or ending in .git) makes a workspace named after it, on the selected row's host, else this machine\n")
-	b.WriteString("   text with an agent or a thread selected goes to that agent, or on a thread with no agent launches one with it; with a workspace or one of its windows selected it starts a thread there, named from its first three words\n")
-	b.WriteString("   a line starting with : runs a command, the same ones the palette lists\n")
-	b.WriteString(" an error stays above the prompt until the next key; :messages lists the last twenty errors and flashes\n")
-	b.WriteString(" esc clears the line, then returns to the list; up and down pick another target without leaving the line, and up past the first row selects nothing\n")
+	b.WriteString(" threads as cards in three groups: needs you, working, settled (folded behind its count); a window outside any thread is a row while it needs you or works\n")
+	b.WriteString(" a card's windows and services are in the panel at the right (l goes in, h comes back); " + m.keysFor("palette.open") + " opens the palette, where every command is, and the launchers that make workspaces, threads, and agents\n")
+	b.WriteString(" an error stays above the footer until the next key; view.messages lists the last twenty errors and flashes\n")
 	b.WriteString("\n" + bold.Render(" the desk") + "\n")
 	b.WriteString(" " + m.keysFor("agent.enter") + " puts the keys in the pane beside eg, and Esc there interrupts an agent; the pane follows the cursor when it rests on an agent or shell; desk.pull pins a pane so it stays, desk.release gives one back to its window\n")
 	b.WriteString(" a permission ask is answered here with 1 2 3 or y n; any other ask in the agent's pane\n")
@@ -604,8 +557,8 @@ var footerActions = []struct{ id, label string }{
 }
 
 // footerHints are up to three of those for the selected row, by help's
-// rule: the action applies now and a key reaches it here. Only when the
-// list has the keys; at the prompt they are text.
+// rule: the action applies now and a key reaches it here. Only while the
+// list has the keys, not while the footer asks something.
 func (m *Model) footerHints() (out []struct{ id, label string }) {
 	if m.mode != modeNav || m.focus != focusList || m.cursor < 0 || m.cursor >= len(m.rows) {
 		return nil

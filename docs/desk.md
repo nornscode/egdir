@@ -644,20 +644,19 @@ list by place is gone, and `[tmux] sidebar` is read and ignored.
   its diff, agents, shells, and services, and opens it again, remembered;
   `l` opens a folded one. It does not open when
   the window cannot hold the list, a stage of 40, and the panel.
-- The drawer is a pane under the stage, also eg's (`@eg_panel`), that
-  holds the prompt, so a line is typed under the agent it goes to; eg's
-  own pane has no prompt line while it is up. Folded it is that one
-  line, which says only `_ opens the drawer` while nothing is typed and
-  the keys are on the list. `_` opens it to 10 rows, remembered: the
-  prompt, a line naming the shell, and the selected thread's shell, live:
-  a pane under the drawer's two lines (also `@eg_panel`) running a bare
-  attach to it, f's viewer, through ssh for a box's. Moving the cursor to
-  another thread points the same pane at that thread's shell; folding, or
-  the shell going onto the stage, closes it and drops its viewer. `s`
-  puts the keys in it, and prefix `g` brings them back. Panes pulled
-  beside the stage split the stage's row, so the drawer stays under all
-  of them; a spread, a release, or a kill on the desk gives the drawer
-  its heights back, and eg does the same when the window changes size.
+- The drawer is the selected thread's shell, live, and nothing else.
+  Folded there is no pane. `_` opens it, remembered: a pane of 10 rows
+  under the lowest pane of the stage's column, eg's (`@eg_panel`), running
+  a bare attach to the shell, f's viewer, through ssh for a box's; its
+  border says `s types in it · _ folds` at the right (`@eg_hint`). Moving
+  the cursor to another thread points the same pane at that thread's
+  shell; folding, a thread with no shell, or the shell going onto the
+  stage closes it and drops its viewer. Opened on a thread with no shell,
+  it says so and stays open for the next thread that has one. `s` puts
+  the keys in it, and prefix `g` brings them back. A spread, a release,
+  or a kill on the desk gives it its height back, and eg does the same
+  when the window changes size. eg has no prompt line: a line for an
+  agent is typed in its own pane.
 - The header's count of what needs you wears a ◉, which pings, rings
   going out and back for about a second, when that count grows.
 - Not yet: a thread's title in its own words, a workspace's own services

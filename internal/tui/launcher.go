@@ -1,7 +1,7 @@
 package tui
 
-// The launcher: every act of making (C, t, A, and a sentence at the prompt
-// with no agent to take it) opens the centre popup with the steps it needs,
+// The launcher: every act of making (workspace.new, t, thread.launch, and
+// Enter on a thread with no agent) opens the centre popup with the steps it needs,
 // a name, the repositories, a profile, a model, a first message, and acts
 // once the last is answered. Nothing typed as a name is ever sent to an
 // agent; only the step named message is. Where no popup can open, the same
@@ -204,20 +204,18 @@ func (m *Model) modelStep() launchStep {
 	return st
 }
 
-func messageStep(text string) launchStep {
-	return launchStep{Key: stepMessage, Prompt: "first message:", Text: text, Optional: true,
+func messageStep() launchStep {
+	return launchStep{Key: stepMessage, Prompt: "first message:", Optional: true,
 		Hint: "what the agent starts on; enter alone starts it with no prompt"}
 }
 
 // agentSteps are what an agent needs: a profile, a model, a first message.
-func (m *Model) agentSteps(text string) []launchStep {
-	return []launchStep{m.profileStep(), m.modelStep(), messageStep(text)}
+func (m *Model) agentSteps() []launchStep {
+	return []launchStep{m.profileStep(), m.modelStep(), messageStep()}
 }
 
-// newWorkspaceLauncher is C: a name, then the repositories. A path or URL
-// typed at the prompt opens it with both filled in, typed; left as it was,
-// it means what it always has (newWorkspaceFrom).
-func (m *Model) newWorkspaceLauncher(name, typed string) tea.Cmd {
+// newWorkspaceLauncher is workspace.new: a name, then the repositories.
+func (m *Model) newWorkspaceLauncher() tea.Cmd {
 	host := "this machine"
 	if e := m.env(); e != nil && e.Box != nil {
 		host = e.Name
@@ -226,8 +224,8 @@ func (m *Model) newWorkspaceLauncher(name, typed string) tea.Cmd {
 	return m.openLauncher(&launcher{
 		title: "new workspace on " + host,
 		steps: []launchStep{
-			{Key: stepName, Prompt: "its name:", Hint: "one word, e.g. norns", Text: name},
-			{Key: stepRepos, Prompt: "its repositories:", Hint: "git URLs or checkouts, space separated; enter alone makes it empty", Text: typed, Optional: true},
+			{Key: stepName, Prompt: "its name:", Hint: "one word, e.g. norns"},
+			{Key: stepRepos, Prompt: "its repositories:", Hint: "git URLs or checkouts, space separated; enter alone makes it empty", Optional: true},
 		},
 		done: func(m *Model, a map[string]string) tea.Cmd {
 			name := strings.TrimSpace(a[stepName])
@@ -236,9 +234,6 @@ func (m *Model) newWorkspaceLauncher(name, typed string) tea.Cmd {
 					return errMsg{fmt.Errorf("a workspace name is one word; its repositories are the next question")}
 				}
 			}
-			if typed != "" && strings.TrimSpace(a[stepRepos]) == typed {
-				return m.newWorkspaceFrom(e, typed, name)
-			}
 			p := proto.WorkspaceNewParams{Name: name}
 			for _, arg := range strings.Fields(a[stepRepos]) {
 				p.Repos = append(p.Repos, expandHome(e, arg))
@@ -246,14 +241,6 @@ func (m *Model) newWorkspaceLauncher(name, typed string) tea.Cmd {
 			return m.call(e, "workspace.new", p, nil, "workspace "+p.Name+" open")
 		},
 	})
-}
-
-// newThreadLauncher is t on a workspace: a name, and on main which
-// checkouts. With text, a sentence typed on the workspace, it goes on to
-// the agent's steps, the sentence as the first message.
-func (m *Model) newThreadLauncher(text string) tea.Cmd {
-	e, wsID := m.promptWorkspace()
-	return m.newThreadIn(e, wsID, text)
 }
 
 // pickWorkspace is t: which workspace the new thread goes in, the selected
@@ -294,7 +281,7 @@ func (m *Model) pickWorkspace() tea.Cmd {
 	items := append(first, rest...)
 	if len(items) == 0 {
 		return func() tea.Msg {
-			return errMsg{fmt.Errorf("no workspace to make a thread in; a folder or git URL at the prompt makes one")}
+			return errMsg{fmt.Errorf("no workspace to make a thread in; workspace.new in the palette makes one")}
 		}
 	}
 	return m.openLauncher(&launcher{
@@ -305,30 +292,23 @@ func (m *Model) pickWorkspace() tea.Cmd {
 			if !ok {
 				return nil
 			}
-			return m.newThreadIn(w.e, w.id, "")
+			return m.newThreadIn(w.e, w.id)
 		},
 	})
 }
 
-// newThreadIn is the launcher for a thread in workspace wsID on e.
-func (m *Model) newThreadIn(e *env, wsID, text string) tea.Cmd {
+// newThreadIn is the launcher for a thread in workspace wsID on e: its
+// name and, on main, its projects; no agent.
+func (m *Model) newThreadIn(e *env, wsID string) tea.Cmd {
 	ws := m.workspace(e, wsID)
 	if ws == nil {
 		return nil
 	}
-	name := ""
-	if text != "" {
-		name = m.threadName(e, text)
-	}
-	steps := []launchStep{{Key: stepName, Prompt: "its name:", Text: name,
+	steps := []launchStep{{Key: stepName, Prompt: "its name:",
 		Hint: "the branch, e.g. fix-login; worktrees of every repository"}}
 	if wsID == "main" {
 		steps = append(steps, launchStep{Key: stepProjects, Prompt: "its projects:", Text: m.guessProject(e, wsID),
 			Hint: m.projectsHint(e, ws)})
-	}
-	withAgent := text != ""
-	if withAgent {
-		steps = append(steps, m.agentSteps(text)...)
 	}
 	return m.openLauncher(&launcher{
 		title: "new thread in " + ws.Name,
@@ -339,24 +319,18 @@ func (m *Model) newThreadIn(e *env, wsID, text string) tea.Cmd {
 				return func() tea.Msg { return errMsg{fmt.Errorf("a thread's name is one word, its branch")} }
 			}
 			p := proto.ThreadNewParams{Workspace: wsID, Name: f[0], Projects: strings.Fields(a[stepProjects])}
-			flash := "opened " + p.Name + "; A launches an agent in it"
-			if withAgent {
-				p.Profile, p.Model, p.Message = m.profileOrDefault(a[stepProfile]), a[stepModel], strings.TrimSpace(a[stepMessage])
-				flash = "opened " + p.Name
-			}
 			m.pendingThread = p.Name
-			return m.call(e, "thread.new", p, nil, flash)
+			return m.call(e, "thread.new", p, nil, "opened "+p.Name+"; enter on it launches an agent")
 		},
 	})
 }
 
-// newAgentLauncher is A on a thread: a profile, a model, a first message,
-// text already in it when a sentence was typed on the thread.
-func (m *Model) newAgentLauncher(th *proto.ThreadView, text string) tea.Cmd {
+// newAgentLauncher is thread.launch: a profile, a model, a first message.
+func (m *Model) newAgentLauncher(th *proto.ThreadView) tea.Cmd {
 	e := m.env()
 	return m.openLauncher(&launcher{
 		title: "new agent in " + th.Name,
-		steps: m.agentSteps(text),
+		steps: m.agentSteps(),
 		done: func(m *Model, a map[string]string) tea.Cmd {
 			p := proto.LaunchParams{Thread: th.ID, Profile: m.profileOrDefault(a[stepProfile]), Model: a[stepModel]}
 			if msg := strings.TrimSpace(a[stepMessage]); msg != "" {

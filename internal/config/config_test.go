@@ -45,8 +45,8 @@ interrupt = ["C-c"]
 	if strings.Join(cfg.Keys["agent.focus"], ",") != "enter" || strings.Join(cfg.Keys["nav.down"], ",") != "j,down" {
 		t.Fatalf("keys: %v", cfg.Keys)
 	}
-	if strings.Join(cfg.Keys["agent.enter"], ",") != "" || strings.Join(cfg.Keys["prompt.focus"], ",") != "i,m" {
-		t.Fatalf("enter should have moved off agent.enter and left other defaults: %v %v", cfg.Keys["agent.enter"], cfg.Keys["prompt.focus"])
+	if strings.Join(cfg.Keys["agent.enter"], ",") != "" || strings.Join(cfg.Keys["thread.close"], ",") != "x" {
+		t.Fatalf("enter should have moved off agent.enter and left other defaults: %v %v", cfg.Keys["agent.enter"], cfg.Keys["thread.close"])
 	}
 	if cfg.Profiles["claude"].Command[2] != "opus" || cfg.Profiles["aider"].Interrupt[0] != "C-c" || cfg.Profiles["codex"].Command[0] != "codex" {
 		t.Fatalf("profiles: %v", cfg.Profiles)
@@ -268,5 +268,23 @@ func TestDefaultKeysAreFew(t *testing.T) {
 		if len(keys[id]) != 0 {
 			t.Fatalf("%s has keys %v; it is in the palette only", id, keys[id])
 		}
+	}
+}
+
+// A config that binds an action eg no longer has still loads, and says so.
+func TestRetiredKeysWarn(t *testing.T) {
+	cfg, err := LoadFile(write(t, "[keys]\n\"prompt.focus\" = [\"i\"]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg.Keys["prompt.focus"]; ok {
+		t.Fatalf("prompt.focus kept: %v", cfg.Keys["prompt.focus"])
+	}
+	found := false
+	for _, w := range cfg.Warnings {
+		found = found || strings.Contains(w, "prompt.focus")
+	}
+	if !found {
+		t.Fatalf("no warning: %v", cfg.Warnings)
 	}
 }

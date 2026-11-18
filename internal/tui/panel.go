@@ -457,15 +457,6 @@ func (m *Model) gotStat(msg statMsg) {
 	}
 }
 
-// openDrawerTmux opens the drawer under the stage on eg's server.
-func openDrawerTmux(socket string) func(stage, command string, height int) (string, error) {
-	return func(stage, command string, height int) (string, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		return tmux.Server{SocketName: socket}.OpenDrawer(ctx, stage, command, height)
-	}
-}
-
 // openPanelTmux and killPaneTmux are the panel's tmux on eg's server.
 func openPanelTmux(socket string) func(pane, command string, width int) (string, error) {
 	return func(pane, command string, width int) (string, error) {

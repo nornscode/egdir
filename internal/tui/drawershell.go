@@ -1,12 +1,12 @@
 package tui
 
-// The drawer's live shell: while the shell tab is open and the selected
-// thread has a shell, the drawer's body is that shell itself, a pane under
-// eg's lines running a bare attach to it, as a box's agent on the desk is
-// (f's viewer, through ssh for a box's). Moving the cursor to another
-// thread shows that thread's shell in the same pane; folding the drawer
-// or the shell going onto the stage closes it, and its
-// viewer goes back. s puts the keys in it, and prefix g brings them back.
+// The drawer's live shell: while the drawer is open on a desk and the
+// selected thread has a shell, a pane under the stage's column runs a bare
+// attach to it, as a box's agent on the desk is (f's viewer, through ssh
+// for a box's). Moving the cursor to another thread shows that thread's
+// shell in the same pane; folding the drawer, a thread with no shell, or
+// the shell going onto the stage closes it, and its viewer goes back. s
+// puts the keys in it, and prefix g brings them back; its border says so.
 
 import (
 	"context"
@@ -26,10 +26,12 @@ type shellShown struct {
 }
 
 // liveShell is what the drawer's live shell should show: the selected
-// thread's shell while the shell tab is open, unless the shell is on the
-// desk already, where a second view of a local pane cannot be.
+// thread's shell while the drawer is open on a desk with its stage, unless
+// the shell is on the desk already, where a second view of a local pane
+// cannot be.
 func (m *Model) liveShell() (*env, *proto.AgentView) {
-	if !m.drawerShown() || !m.drawerUp || m.openDrawer == nil {
+	d := m.deskEnv()
+	if !m.drawerUp || m.openShell == nil || d == nil || d.client.Pane == "" || m.stage == "" {
 		return nil, nil
 	}
 	e, a := m.drawerShell()
@@ -66,8 +68,8 @@ func (m *Model) syncShell() tea.Cmd {
 	}
 	m.shellBusy = true
 	release := m.releaseShellViewer()
-	pane, drawer, box, id := m.shellPane, m.drawerPane, e.Box, a.ID
-	open, respawn, resize := m.openDrawer, m.respawnPane, m.resizeHeight
+	pane, egPane, box, id := m.shellPane, m.deskEnv().client.Pane, e.Box, a.ID
+	open, respawn := m.openShell, m.respawnPane
 	host := e.Name
 	return func() tea.Msg {
 		if release != nil {
@@ -91,14 +93,7 @@ func (m *Model) syncShell() tea.Cmd {
 		command := tmux.Quote(argv)
 		var err error
 		if pane == "" {
-			if resize != nil {
-				_ = resize(drawer, drawerOpen) // a fold just opened may not have reached tmux
-			}
-			// The drawer keeps its line; the border between takes one.
-			pane, err = open(drawer, command, drawerOpen-2)
-			if err == nil && resize != nil {
-				_ = resize(drawer, 1) // what the split left it, remembered
-			}
+			pane, err = open(egPane, command, drawerOpen)
 		} else if respawn != nil {
 			err = respawn(pane, command)
 		}
@@ -124,23 +119,16 @@ func (m *Model) shellShown(msg shellShown) tea.Cmd {
 		return nil
 	}
 	m.shellHost, m.shellSession = msg.host, msg.session
-	m.drawerLast = ""
 	return nil
 }
 
-// dropShell closes the live shell, gives its viewer back, and gives the
-// drawer's lines their height again.
+// dropShell closes the live shell and gives its viewer back.
 func (m *Model) dropShell() tea.Cmd {
 	if m.shellPane != "" && m.killPane != nil {
 		_ = m.killPane(m.shellPane)
 	}
 	m.shellPane, m.shellKey = "", ""
-	m.drawerLast = ""
 	release := m.releaseShellViewer()
-	pane, resize, h := m.drawerPane, m.resizeHeight, m.drawerH()
-	if pane != "" && resize != nil {
-		_ = resize(pane, h)
-	}
 	if release == nil {
 		return nil
 	}
@@ -178,16 +166,13 @@ func (m *Model) enterShell() bool {
 	return m.selectPane(m.shellPane) == nil
 }
 
-// refitDrawer gives the drawer and its live shell their heights back after
-// the window changed size, which tmux spreads among every pane.
+// refitDrawer gives the drawer's shell its height back after the window
+// changed size, which tmux spreads among every pane.
 func (m *Model) refitDrawer() tea.Cmd {
-	if m.drawerPane == "" || m.fitDrawer == nil {
+	if m.shellPane == "" || m.fitDrawer == nil {
 		return nil
 	}
-	want := map[string]int{m.drawerPane: m.drawerH()}
-	if m.shellPane != "" {
-		want[m.drawerPane], want[m.shellPane] = 1, drawerOpen-2
-	}
+	want := map[string]int{m.shellPane: drawerOpen}
 	fit := m.fitDrawer
 	return func() tea.Msg { fit(want); return nil }
 }
@@ -197,6 +182,25 @@ func fitDrawerTmux(socket string) func(want map[string]int) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		tmux.Server{SocketName: socket}.FitDrawer(ctx, want)
+	}
+}
+
+// openShellTmux opens the drawer's shell under the stage's column beside
+// egPane, marked as eg's with its hint in its border.
+func openShellTmux(socket string) func(egPane, command string, height int) (string, error) {
+	return func(egPane, command string, height int) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		s := tmux.Server{SocketName: socket}
+		under := s.StageBottom(ctx, egPane)
+		if under == "" {
+			return "", shellErr("no stage beside eg to open the drawer under")
+		}
+		pane, err := s.OpenDrawer(ctx, under, command, height)
+		if err == nil {
+			_ = s.SetPaneOption(ctx, pane, tmux.OptHint, tmux.DrawerHint)
+		}
+		return pane, err
 	}
 }
 
