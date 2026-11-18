@@ -24,7 +24,7 @@ var (
 	cRed    = lipgloss.Color("#f7768e")
 	cMuted  = lipgloss.Color(tmux.ThemeMuted)
 	cText   = lipgloss.Color("#c0caf5")
-	cSel    = lipgloss.Color("#283457")
+	cSel    = lipgloss.Color("#364a82")
 )
 
 var (
