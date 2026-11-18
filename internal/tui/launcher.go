@@ -253,6 +253,65 @@ func (m *Model) newWorkspaceLauncher(name, typed string) tea.Cmd {
 // the agent's steps, the sentence as the first message.
 func (m *Model) newThreadLauncher(text string) tea.Cmd {
 	e, wsID := m.promptWorkspace()
+	return m.newThreadIn(e, wsID, text)
+}
+
+// pickWorkspace is t: which workspace the new thread goes in, the selected
+// thread's first so Enter keeps it, then every running one on every host;
+// the name and the rest follow in the launcher for that workspace.
+func (m *Model) pickWorkspace() tea.Cmd {
+	cur, curID := m.promptWorkspace()
+	var first, rest []popupItem
+	where := map[string]struct {
+		e  *env
+		id string
+	}{}
+	for _, e := range m.envs {
+		for _, w := range e.state.Workspaces {
+			if w.Kind == "managed" {
+				continue // threads are a host workspace's
+			}
+			id := e.Name + "/" + w.ID
+			title := w.Name
+			if len(m.envs) >= 2 {
+				title += " · " + e.Name
+			}
+			it := popupItem{ID: id, Title: title}
+			if stopped(w) {
+				it.Off, it.Why = true, "stopped"
+			}
+			where[id] = struct {
+				e  *env
+				id string
+			}{e, w.ID}
+			if e == cur && w.ID == curID {
+				first = append(first, it)
+			} else {
+				rest = append(rest, it)
+			}
+		}
+	}
+	items := append(first, rest...)
+	if len(items) == 0 {
+		return func() tea.Msg {
+			return errMsg{fmt.Errorf("no workspace to make a thread in; a folder or git URL at the prompt makes one")}
+		}
+	}
+	return m.openLauncher(&launcher{
+		title: "new thread",
+		steps: []launchStep{{Key: "workspace", Prompt: "in workspace:", Choices: items}},
+		done: func(m *Model, a map[string]string) tea.Cmd {
+			w, ok := where[a["workspace"]]
+			if !ok {
+				return nil
+			}
+			return m.newThreadIn(w.e, w.id, "")
+		},
+	})
+}
+
+// newThreadIn is the launcher for a thread in workspace wsID on e.
+func (m *Model) newThreadIn(e *env, wsID, text string) tea.Cmd {
 	ws := m.workspace(e, wsID)
 	if ws == nil {
 		return nil

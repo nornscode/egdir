@@ -378,11 +378,11 @@ palette by its id, where `[keys]` in eg.toml can bind it.
 | `x`            | close the thread, after a y that names it: its windows close, its worktrees go, its branch stays |
 | `1` `2` `3`, `y` `n` | answer an open permission ask (shown above the prompt); a digit on an empty prompt line answers too |
 | `tab`, `z`     | fold or unfold this level: the host, workspace, or thread under the cursor (on a window, what holds it) |
-| `t`            | on a workspace, a new thread in the launcher from a name: worktrees and its shell, no agent |
+| `t`            | a new thread, in the launcher: which workspace (the selected thread's first; one alone is not asked), then its name: worktrees and its shell, no agent |
 | `c`            | new shell named `shell` in the selected thread's worktree, else the workspace's folder; asks nothing (`shell.new`) |
 | `s`            | the thread's shell, `<thread>/shell` in its first worktree, onto the desk with the keys in it; opened first when it has none, with the ports and database URLs of the services the thread owns (`thread.shell`, `eg thread shell THREAD`); into the drawer's live shell when that shows it |
 | `/`            | filter by workspace, thread, agent, state, directory      |
-| `L` `\|` `_` `` ` `` | the list by state or by place; fold the panel; fold the drawer; the drawer's tab |
+| `\|` `_`       | fold the panel; fold or open the drawer, the prompt with the thread's live shell |
 | `l` `h`        | into the panel and back                                   |
 | `:` `ctrl+p`, `?` | the palette; help                                     |
 | `q`            | quit; agents keep running. From a terminal eg opened its tmux in, quitting also leaves that tmux, so you are back where you started; a client attached by hand stays |

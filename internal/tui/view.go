@@ -156,13 +156,6 @@ func (m *Model) promptText() string {
 		}
 	case m.selected() != nil:
 		p = m.selected().Name + " > "
-	case m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].wsID != "":
-		if ws := m.selectedWorkspace(); ws != nil {
-			p = "new thread in " + ws.Name + " > "
-			if stopped(*ws) {
-				p = ws.Name + " (stopped) > "
-			}
-		}
 	}
 	return p
 }
@@ -190,10 +183,8 @@ func (m *Model) viewList(w, h int) string {
 			lines = append(lines, m.renderGroup(r, cw, i == m.cursor))
 		case r.card != nil:
 			lines = append(lines, m.renderCardPart(r, cw))
-		case r.thread != nil && m.byState:
-			lines = append(lines, m.renderCard(r, cw, i == m.cursor))
 		case r.thread != nil:
-			lines = append(lines, m.renderThread(r, cw, i == m.cursor))
+			lines = append(lines, m.renderCard(r, cw, i == m.cursor))
 		case r.agent != nil:
 			lines = append(lines, m.renderAgent(r.env, r.agent, cw, i == m.cursor, r.indent))
 		case r.item != nil:
@@ -202,10 +193,6 @@ func (m *Model) viewList(w, h int) string {
 			lines = append(lines, "")
 		case r.note != "":
 			lines = append(lines, dim.Render(ansi.Truncate("     · "+r.note, cw, "…")))
-		case r.envHeader:
-			lines = append(lines, m.renderEnv(r.env, cw, i == m.cursor))
-		default:
-			lines = append(lines, m.renderWorkspace(r, cw, i == m.cursor))
 		}
 	}
 	for len(lines) < h {
@@ -217,104 +204,6 @@ func (m *Model) viewList(w, h int) string {
 		lines[i] = l + strings.Repeat(" ", max(0, w-ansi.StringWidth(l)))
 	}
 	return strings.Join(lines, "\n")
-}
-
-// renderWorkspace is a workspace's heading: its name and its rolled-up
-// state, nothing else. A stopped workspace is dim.
-func (m *Model) renderWorkspace(r row, w int, selected bool) string {
-	name := " " + r.header
-	state := r.state
-	switch strings.TrimSuffix(state, "!") {
-	case string(model.ActivityWorking), string(model.ActivityIdle), string(model.ActivityDone), string(model.ActivityInterrupted):
-		state = strings.TrimPrefix(state, strings.TrimSuffix(state, "!")) // only waiting and failed are words
-	}
-	stateW := ansi.StringWidth(state)
-	nameW := max(4, w-stateW-2)
-	name = ansi.Truncate(name, nameW, "…")
-	plain := name + strings.Repeat(" ", max(1, w-ansi.StringWidth(name)-stateW)) + state
-	if selected {
-		return selRow(ansi.Truncate(plain, w, "…"))
-	}
-	if r.dim {
-		return dim.Render(plain)
-	}
-	st := colors[r.act]
-	if strings.HasSuffix(state, "!") {
-		st = attnSt
-	}
-	if r.act == "" || r.act == model.ActivityUnknown {
-		st = dim
-	}
-	return headerSt.Render(name) + strings.Repeat(" ", max(1, w-ansi.StringWidth(name)-stateW)) + st.Render(state)
-}
-
-// renderThread is a thread's row: its name, rolled-up state, what it waits
-// on, and its age. A folded thread shows how many windows it holds. A thread
-// of a stopped workspace is dim, with no state to show.
-func (m *Model) renderThread(r row, w int, selected bool) string {
-	th := r.thread
-	// A thread is a level, like a workspace: its glyph is the fold arrow,
-	// and the windows beneath it carry the state glyphs. Folded, the arrow
-	// takes the rolled-up state's colour, since those rows are hidden.
-	st, glyph := dim, "▾"
-	if r.header == "folded" {
-		glyph = "▸"
-		if glyphs[th.Activity] != "" {
-			st = colors[th.Activity]
-		}
-	}
-	mark := " "
-	if th.Attention != model.AttentionNone && r.header == "folded" {
-		mark = "!" // unfolded, the agent row beneath carries it
-	}
-	what := threadWhat(th)
-	if th.Planned {
-		st, glyph = dim, "◌"
-	}
-	if th.Review {
-		mark = "»"
-	}
-	age := ""
-	if !th.CreatedAt.IsZero() {
-		age = model.FormatAge(time.Since(th.CreatedAt))
-	}
-	name := th.Name
-	if len(th.PRs) > 0 {
-		name += " ↗"
-	}
-	if r.header == "folded" {
-		count := fmt.Sprintf("%d windows", th.Agents)
-		if th.Agents == 1 {
-			count = "1 window"
-		}
-		if what == "" {
-			what = count
-		}
-	}
-	if r.dim {
-		mark, what, st = " ", "", dim
-	}
-	const ageW = 3
-	nameW := min(ansi.StringWidth(name), max(8, w-5-1-ageW-1-8))
-	name = ansi.Truncate(name, nameW, "…")
-	whatW := max(0, w-5-nameW-1-ageW-1)
-	whatCol := fmt.Sprintf("%-*s", whatW, ansi.Truncate(what, whatW, "…"))
-	ageCol := fmt.Sprintf("%*s", ageW, age)
-	lead := " "
-	if r.header == "folded" {
-		lead = m.deskLead(m.threadAgent(r.env, th)) // its agent's row is hidden; the bar is here
-	}
-	plain := lead + mark + " " + glyph + " " + name + " " + whatCol + " " + ageCol
-	if selected {
-		return selRow(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
-	}
-	if r.dim {
-		return dim.Render(plain)
-	}
-	if mark == "!" {
-		mark = attnSt.Render(mark)
-	}
-	return dim.Render(lead) + mark + " " + st.Render(glyph) + " " + bold.Render(name) + " " + st.Render(whatCol) + " " + dim.Render(ageCol)
 }
 
 // threadWhat is what a thread's row says beside its name: the ask or the
@@ -444,70 +333,23 @@ func (m *Model) renderAgent(e *env, a *proto.AgentView, w int, selected bool, in
 	return pad + dim.Render(lead) + mark + " " + st.Render(glyph) + " " + name + " " + st.Render(stateCol) + " " + dim.Render(ageCol)
 }
 
-// renderEnv draws a host's row: its name, one word, shown only when there
-// are two hosts. Unreachable, it is dim.
-func (m *Model) renderEnv(e *env, w int, selected bool) string {
-	arrow := "▾"
-	if e.collapsed {
-		arrow = "▸"
-	}
-	label := ansi.Truncate(arrow+" "+e.Name, w, "…")
-	if selected {
-		return selRow(label + strings.Repeat(" ", max(0, w-ansi.StringWidth(label))))
-	}
-	if e.Err != "" {
-		return dim.Render(label)
-	}
-	return bold.Render(label)
-}
-
-// renderItem draws a server or tunnel row.
+// renderItem draws a service's line: "pad ⇄ name  right", the right side
+// (port, ready mark, and the tunnel's local port) laid out first, so a
+// narrow line cuts the name, never the port.
 func (m *Model) renderItem(it *item, w int, selected bool) string {
-	// A service or server is "pad ⇄ name  right": the right side (port,
-	// ready mark, and the tunnel's local port) is laid out first, so a narrow
-	// list cuts the name, never the port.
-	pad, name, right := "   ", "", ""
-	switch it.kind {
-	case "shells", "listening":
-		arrow, label := "▸", fmt.Sprintf("%d shells", it.count)
-		if it.open {
-			arrow = "▾"
-		}
-		if it.kind == "listening" {
-			label = fmt.Sprintf("%d listening", it.count)
-		}
-		lead := "   " // the arrow sits in the glyph column of the rows it stands for
-		if it.thread != "" {
-			lead = "     "
-		}
-		plain := ansi.Truncate(lead+arrow+" "+label, w, "…")
-		if selected {
-			return selRow(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
-		}
-		return dim.Render(plain)
-	case "service":
-		s := it.own
-		if it.thread != "" {
-			pad = "     "
-		}
-		mark := "○" // ready has not answered
-		switch {
-		case s.Ready:
-			mark = "●"
-		case s.Failed:
-			mark = "✗" // answered once, and stopped
-		}
-		name, right = s.Component, fmt.Sprintf(":%d %s", s.Port, mark)
-	case "server":
-		svc := it.service
-		name, right = svc.Proc, fmt.Sprintf(":%d", svc.Port)
-		if name == "" {
-			name = "?"
-		}
-		if svc.HostPort > 0 {
-			right += fmt.Sprintf("→%d", svc.HostPort)
-		}
+	pad := "   "
+	if it.thread != "" {
+		pad = "     "
 	}
+	s := it.own
+	mark := "○" // ready has not answered
+	switch {
+	case s.Ready:
+		mark = "●"
+	case s.Failed:
+		mark = "✗" // answered once, and stopped
+	}
+	name, right := s.Component, fmt.Sprintf(":%d %s", s.Port, mark)
 	if ts := m.rowTunnel(it); ts != nil {
 		if ts.open == nil {
 			right += " ⇢…"
@@ -515,15 +357,9 @@ func (m *Model) renderItem(it *item, w int, selected bool) string {
 			right += fmt.Sprintf(" ⇢:%d", ts.open.local)
 		}
 	}
-	var plain string
-	if it.kind == "tunnel" {
-		plain = "   ⇅ " + ansi.Truncate(strings.TrimPrefix(it.tunnel.Command, "ssh "), w-6, "…")
-	} else {
-		nameW := max(4, min(14, w-ansi.StringWidth(pad)-2-1-ansi.StringWidth(right)))
-		name = ansi.Truncate(name, nameW, "…")
-		plain = pad + "⇄ " + name + strings.Repeat(" ", max(0, nameW-ansi.StringWidth(name))) + " " + right
-	}
-	plain = ansi.Truncate(plain, w, "…")
+	nameW := max(4, min(14, w-ansi.StringWidth(pad)-2-1-ansi.StringWidth(right)))
+	name = ansi.Truncate(name, nameW, "…")
+	plain := ansi.Truncate(pad+"⇄ "+name+strings.Repeat(" ", max(0, nameW-ansi.StringWidth(name)))+" "+right, w, "…")
 	if selected {
 		return selRow(plain + strings.Repeat(" ", max(0, w-ansi.StringWidth(plain))))
 	}

@@ -72,11 +72,11 @@ type panelOpened struct {
 }
 
 // panelShown says whether the list is by state with the panel up.
-func (m *Model) panelShown() bool { return m.byState && m.panelPane != "" }
+func (m *Model) panelShown() bool { return m.panelPane != "" }
 
 // panelThread is the thread the panel shows: the selected card.
 func (m *Model) panelThread() (*env, *proto.ThreadView) {
-	if !m.byState || m.cursor < 0 || m.cursor >= len(m.rows) {
+	if m.cursor < 0 || m.cursor >= len(m.rows) {
 		return nil, nil
 	}
 	r := m.rows[m.cursor]
@@ -293,7 +293,7 @@ func (m *Model) stripText() string {
 		part(addSt.Render("±"), moved)
 		part(claudeSt.Render("✳"), agents)
 		part(dim.Render("❯"), shells)
-		part(addSt.Render("ᛁ"), services)
+		part(addSt.Render("⇄"), services)
 	}
 	return strings.Join(lines, "\n") + "\n"
 }
@@ -305,9 +305,9 @@ func (m *Model) writePanel() {
 	}
 	s := ""
 	switch {
-	case m.byState && m.panelOff:
+	case m.panelOff:
 		s = m.stripText()
-	case m.byState:
+	default:
 		s = m.panelText(panelWidth - 1)
 	}
 	if s == m.panelLast {
@@ -324,7 +324,7 @@ func (m *Model) writePanel() {
 // eg is on a desk with its stage, and the window has the room.
 func (m *Model) ensurePanel() tea.Cmd {
 	d := m.deskEnv()
-	if !m.byState || m.panelPane != "" || m.panelOpening || d == nil || d.client.Pane == "" || m.stage == "" || m.openPanel == nil {
+	if m.panelPane != "" || m.panelOpening || d == nil || d.client.Pane == "" || m.stage == "" || m.openPanel == nil {
 		return nil
 	}
 	if m.windowWidth != nil && m.windowWidth(d.client) < m.deskWidth()+40+m.panelW() {
@@ -389,24 +389,13 @@ func (m *Model) togglePanel() tea.Cmd {
 	return func() tea.Msg { _ = resize(pane, width); return nil }
 }
 
-// layoutChanged follows L: the panel comes with the list by state and
-// goes with the list by place.
-func (m *Model) layoutChanged() tea.Cmd {
-	if m.byState {
-		return tea.Batch(m.keepDeskWidth(), m.ensureSides())
-	}
-	m.closePanel()
-	m.closeDrawer()
-	return m.keepDeskWidth()
-}
+// layoutChanged lays the desk out again: eg's width, the panel, the drawer.
+func (m *Model) layoutChanged() tea.Cmd { return tea.Batch(m.keepDeskWidth(), m.ensureSides()) }
 
 // maybeStat reads threads' distance from main for the list by state: the
 // panel's thread when its reading is older than five seconds, and every
 // card's once; a Stop of one of its agents drops the reading (applyEvent).
 func (m *Model) maybeStat() tea.Cmd {
-	if !m.byState {
-		return nil
-	}
 	var cmds []tea.Cmd
 	if m.panelShown() {
 		if e, th := m.panelThread(); th != nil && !th.Planned {

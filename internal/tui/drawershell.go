@@ -4,8 +4,8 @@ package tui
 // thread has a shell, the drawer's body is that shell itself, a pane under
 // eg's lines running a bare attach to it, as a box's agent on the desk is
 // (f's viewer, through ssh for a box's). Moving the cursor to another
-// thread shows that thread's shell in the same pane; folding the drawer,
-// the stats tab, or the shell going onto the stage closes it, and its
+// thread shows that thread's shell in the same pane; folding the drawer
+// or the shell going onto the stage closes it, and its
 // viewer goes back. s puts the keys in it, and prefix g brings them back.
 
 import (
@@ -29,7 +29,7 @@ type shellShown struct {
 // thread's shell while the shell tab is open, unless the shell is on the
 // desk already, where a second view of a local pane cannot be.
 func (m *Model) liveShell() (*env, *proto.AgentView) {
-	if !m.drawerShown() || !m.drawerUp || m.tab() != tabShell || m.openDrawer == nil {
+	if !m.drawerShown() || !m.drawerUp || m.openDrawer == nil {
 		return nil, nil
 	}
 	e, a := m.drawerShell()
@@ -96,6 +96,9 @@ func (m *Model) syncShell() tea.Cmd {
 			}
 			// The drawer keeps its two lines; the border between takes one.
 			pane, err = open(drawer, command, drawerOpen-3)
+			if err == nil && resize != nil {
+				_ = resize(drawer, 2) // what the split left it, remembered
+			}
 		} else if respawn != nil {
 			err = respawn(pane, command)
 		}

@@ -78,57 +78,45 @@ type Host struct {
 // env is a Host plus what the TUI knows about it.
 type env struct {
 	Host
-	idx       int
-	state     proto.State
-	collapsed bool
-	client    proto.ClientInfo // the tmux client we run in, for the local env
+	idx    int
+	state  proto.State
+	client proto.ClientInfo // the tmux client we run in, for the local env
 }
 
-// row is one line of the list: a host header, a workspace header,
-// a thread, an agent (any window), a server or tunnel, or a note such as
-// "2 gone".
+// row is one line of the list: a group's heading, a thread's card, a
+// window outside any thread, or a note such as an unreachable host.
+// workspaceRows also lays a thread's windows beneath it, for the order n
+// and r visit.
 type row struct {
-	env       *env
-	envHeader bool
-	header    string
-	wsID      string // set on a workspace header row
-	thread    *proto.ThreadView
-	agent     *proto.AgentView
-	indent    bool // a thread's window, drawn beneath its thread
-	item      *item
-	note      string
-	spacer    bool              // a blank line between groups; never selected
-	state     string            // a workspace header's rolled-up state
-	act       model.Activity    // the activity that state names, for its colour
-	dim       bool              // a stopped workspace, or a thread of one
-	group     string            // by state: a group's heading, "needs you", "working", or "settled"
-	count     int               // by state: how many the group holds
-	card      *proto.ThreadView // by state: a card's thread, on its lines after the first; never selected
-	part      string            // by state: which of those lines (sidebar.go)
-	many      bool              // by state: a card names its host, there being several
+	env    *env
+	thread *proto.ThreadView
+	agent  *proto.AgentView
+	indent bool // a thread's window, drawn beneath its thread
+	item   *item
+	note   string
+	spacer bool              // a blank line between groups; never selected
+	dim    bool              // a thread of a stopped workspace
+	group  string            // by state: a group's heading, "needs you", "working", or "settled"
+	count  int               // by state: how many the group holds
+	card   *proto.ThreadView // by state: a card's thread, on its lines after the first; never selected
+	part   string            // by state: which of those lines (sidebar.go)
+	many   bool              // by state: a card names its host, there being several
 }
 
-// item is a selectable non-window entry: a service the recipe runs, a
-// listening server nobody declared, a tunnel, or the one row that two or
-// more shells, or the listeners, fold into.
+// item is a selectable entry that is not a window: a thread's own copy of
+// a service, a line in its panel.
 type item struct {
-	kind    string // "service", "server", "tunnel", "shells", or "listening"
+	kind    string // "service"
 	host    string // the host's name
 	ws      string // workspace id
 	wsName  string
 	managed bool          // the workspace is a container: its own ports are not the host's
-	thread  string        // a thread's own service: the thread's name
-	own     model.Service // kind service
-	service proto.Service // kind server
-	tunnel  proto.Tunnel
-	// kind "shells" or "listening": a fold of count rows, by key in Model.opened.
-	fold  string
-	count int
-	open  bool
+	thread  string        // the thread's name
+	own     model.Service // the service
 }
 
 func (r row) selectable() bool {
-	return r.agent != nil || r.thread != nil || r.item != nil || r.envHeader || r.wsID != "" || r.group != ""
+	return r.agent != nil || r.thread != nil || r.item != nil || r.group != ""
 }
 
 // caller sends one method to a supervisor. nil means unreachable.
@@ -145,7 +133,6 @@ type Model struct {
 	selKey        string // rowKey of the selected thread or agent, kept across rebuilds
 	lastFocused   string
 	attentionOnly bool
-	byState       bool // the list by state (sidebar.go), not by host and workspace
 	// The panel (panel.go): its pane and file, whether it is wanted, and
 	// the cursor while it is in there; each thread's distance from main.
 	panelPane, panelFile, panelLast string
@@ -156,7 +143,7 @@ type Model struct {
 	openPanel                       func(pane, command string, width int) (string, error)
 	// The drawer (drawer.go): its pane and file, open or folded, its tab,
 	// and the shells' last lines as read.
-	drawerPane, drawerFile, drawerLast, drawerTab string
+	drawerPane, drawerFile, drawerLast string
 	// the drawer's live shell (drawershell.go): its pane, the shell it
 	// shows as "host/agent id", and the viewer it attaches to
 	shellPane, shellKey, shellHost, shellSession string
@@ -356,7 +343,6 @@ func newModel(cfg config.Config) *Model {
 	input.SetStyles(inputStyles())
 	input.SetVirtualCursor(false)
 	m := &Model{cfg: cfg, keys: bindings(cfg.Keys), line: line, input: input, focus: focusPrompt, dial: dialEnv, forward: forwardSSH, settleDelay: settleDelay}
-	m.byState = cfg.Tmux.Sidebar == "state"
 	m.line.Focus()
 	return m
 }
@@ -484,16 +470,8 @@ func (m *Model) listenEnv(e *env) tea.Cmd {
 	}
 }
 
-// listWidth is the list: eg's pane, less two columns of air before the
-// border of the pane beside it on the desk.
-// listWidth leaves two columns of air before the border, but not for the
-// cards of the list by state, which run to it.
-func (m *Model) listWidth() int {
-	if m.byState {
-		return max(10, m.width)
-	}
-	return max(10, m.width-2)
-}
+// listWidth is the list: eg's pane, its cards running to the border.
+func (m *Model) listWidth() int { return max(10, m.width) }
 
 // Selection.
 
@@ -657,11 +635,40 @@ func (m *Model) firstSelectable() int {
 }
 
 func (m *Model) selectID(id string) {
+	m.inPanel = false
 	for i, r := range m.rows {
 		if r.agent != nil && r.agent.ID == id {
 			m.cursor = i
 			m.afterMove()
 			return
+		}
+	}
+	// In a thread, an agent is its card, and its line in the panel when
+	// the panel is up.
+	for _, e := range m.envs {
+		for _, a := range e.state.Agents {
+			if a.ID != id || a.ThreadID == "" {
+				continue
+			}
+			for i, r := range m.rows {
+				if r.thread == nil || r.thread.ID != a.ThreadID || r.env != e {
+					continue
+				}
+				m.cursor = i
+				m.afterMove()
+				n := 0
+				for _, p := range m.panelEntries() {
+					if !p.selectable() {
+						continue
+					}
+					if p.agent != nil && p.agent.ID == id && m.panelShown() {
+						m.inPanel, m.panelSel = true, n
+						return
+					}
+					n++
+				}
+				return
+			}
 		}
 	}
 }
@@ -1166,26 +1173,14 @@ func (m *Model) enter() tea.Cmd {
 	}
 	r := m.rows[m.cursor]
 	switch {
+	case m.inPanel:
+		// the panel's line, below
 	case r.group != "":
 		return m.toggleEnv()
-	case r.envHeader:
-		return nil // Tab and z fold; Enter on a host does nothing
-	case r.wsID != "":
-		if ws := m.workspace(r.env, r.wsID); ws != nil && stopped(*ws) {
-			return m.startWorkspace()
-		}
-		return m.toggleEnv()
 	}
-	if r.item != nil && r.item.kind == "service" {
-		return m.focusService(r.item)
-	}
-	if r.item != nil && r.item.fold != "" {
-		if m.opened == nil {
-			m.opened = map[string]bool{}
-		}
-		m.opened[r.item.fold] = !m.opened[r.item.fold]
-		m.rebuild()
-		return nil
+	it := m.selectedItem()
+	if it != nil && it.kind == "service" {
+		return m.focusService(it)
 	}
 	a := m.target()
 	if a == nil {
@@ -1452,9 +1447,6 @@ func (m *Model) promptWorkspace() (*env, string) {
 		if ws := m.rowWorkspace(r); ws != "" {
 			return r.env, ws
 		}
-		if r.envHeader && len(r.env.state.Workspaces) == 1 {
-			return r.env, r.env.state.Workspaces[0].ID
-		}
 		return r.env, ""
 	}
 	var only *env
@@ -1594,11 +1586,9 @@ func (m *Model) moveWindow(d int) tea.Cmd {
 	return m.call(m.env(), "window.move", proto.MoveParams{AgentRef: proto.AgentRef{Agent: a.ID}, Delta: d}, nil, "")
 }
 
-// rowWorkspace is the workspace a row belongs to, or "" for a host header.
+// rowWorkspace is the workspace a row belongs to, or "" for a heading.
 func (m *Model) rowWorkspace(r row) string {
 	switch {
-	case r.wsID != "":
-		return r.wsID
 	case r.thread != nil:
 		return r.thread.WorkspaceID
 	case r.agent != nil:
@@ -1609,154 +1599,13 @@ func (m *Model) rowWorkspace(r row) string {
 	return ""
 }
 
-// foldAll folds every host and workspace except the path to the row
-// under the cursor, which stays open as a breadcrumb; when nothing else is
-// open it unfolds everything instead (org-mode's global cycle).
-func (m *Model) foldAll() tea.Cmd {
-	if m.cursor < 0 || m.cursor >= len(m.rows) {
-		return nil
-	}
-	r := m.rows[m.cursor]
-	keepEnv, keepWS := r.env, m.rowWorkspace(r)
-	if m.folded == nil {
-		m.folded = map[string]bool{}
-	}
-	open := false
-	for _, e := range m.envs {
-		if !e.collapsed && e != keepEnv {
-			open = true
-		}
-		for _, ws := range e.state.Workspaces {
-			if !m.folded[e.Name+"/"+ws.ID] && !(e == keepEnv && ws.ID == keepWS) {
-				open = true
-			}
-		}
-	}
-	for _, e := range m.envs {
-		e.collapsed = open && e != keepEnv
-		for _, ws := range e.state.Workspaces {
-			m.folded[e.Name+"/"+ws.ID] = open && !(e == keepEnv && ws.ID == keepWS)
-		}
-	}
-	key := rowKey(r)
-	m.selKey = ""
-	m.rebuild()
-	for i, row := range m.rows {
-		if rowKey(row) == key {
-			m.cursor = i
-		}
-	}
-	m.snap(-1)
-	m.afterMove()
-	return nil
-}
-
-// pickEnv jumps to host n, unfolds it, and folds the others when it
-// was the only one asked for (press the same digit again to see all).
-func (m *Model) pickEnv(n int) tea.Cmd {
-	if n >= len(m.envs) {
-		return nil
-	}
-	target := m.envs[n]
-	alreadySolo := !target.collapsed
-	for _, e := range m.envs {
-		if e != target && !e.collapsed {
-			alreadySolo = false
-		}
-	}
-	for _, e := range m.envs {
-		if alreadySolo {
-			e.collapsed = false // a second press shows everything again
-		} else {
-			e.collapsed = e != target // show this one alone
-		}
-	}
-	m.selKey = ""
-	m.rebuild()
-	for i, r := range m.rows {
-		if r.envHeader && r.env == target {
-			m.cursor = i
-			m.snap(1)
-			m.afterMove()
-			break
-		}
-	}
-	return nil
-}
-
-// wsFolded says whether a workspace's rows are hidden under its heading. A
-// stopped workspace starts folded: one dim row until someone opens it.
-func (m *Model) wsFolded(e *env, wsID string) bool {
-	if v, ok := m.folded[e.Name+"/"+wsID]; ok {
-		return v
-	}
-	ws := m.workspace(e, wsID)
-	return ws != nil && stopped(*ws)
-}
-
-// foldKey is what a row folds: a workspace or a thread.
-func (m *Model) foldKey(r row) string {
-	switch {
-	case r.wsID != "":
-		return r.env.Name + "/" + r.wsID
-	case r.thread != nil:
-		return r.env.Name + "/th:" + r.thread.ID
-	}
-	return ""
-}
-
-// toggleEnv folds or unfolds the host, workspace, or thread under
-// the cursor; on a window, the thread or workspace it is in.
+// toggleEnv folds or opens the group whose heading is under the cursor.
 func (m *Model) toggleEnv() tea.Cmd {
-	if m.cursor < 0 || m.cursor >= len(m.rows) {
+	if m.cursor < 0 || m.cursor >= len(m.rows) || m.rows[m.cursor].group == "" {
 		return nil
 	}
-	r := m.rows[m.cursor]
-	if m.folded == nil {
-		m.folded = map[string]bool{}
-	}
-	switch {
-	case r.group != "":
-		m.toggleGroup(r.group)
-	case r.thread != nil && m.byState:
-		return nil // a card does not open; its windows are the right panel's
-	case r.envHeader:
-		r.env.collapsed = !r.env.collapsed
-	case r.wsID != "":
-		m.folded[m.foldKey(r)] = !m.wsFolded(r.env, r.wsID)
-	case r.thread != nil:
-		key := m.foldKey(r)
-		m.folded[key] = !m.folded[key]
-	default:
-		// On a window's row: fold what holds it and land on that header.
-		var key string
-		var find func(row) bool
-		if r.agent != nil && r.indent {
-			key = r.env.Name + "/th:" + r.agent.ThreadID
-			find = func(x row) bool { return x.thread != nil && x.thread.ID == r.agent.ThreadID && x.env == r.env }
-		} else {
-			ws := m.rowWorkspace(r)
-			if r.env == nil || ws == "" {
-				return nil
-			}
-			key = r.env.Name + "/" + ws
-			find = func(x row) bool { return x.wsID == ws && x.env == r.env }
-		}
-		m.folded[key] = true
-		m.selKey = ""
-		m.rebuild()
-		for i, x := range m.rows {
-			if find(x) {
-				m.cursor = i
-			}
-		}
-		m.snap(-1)
-		m.afterMove()
-		return nil
-	}
-	m.selKey = ""
 	cur := m.cursor
-	m.rebuild()
+	m.toggleGroup(m.rows[cur].group)
 	m.cursor = min(cur, len(m.rows)-1)
 	m.snap(-1)
 	m.afterMove()
@@ -2068,10 +1917,6 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	// An open permission ask takes the answer keys first.
 	if cmd, ok := m.answerKey(k); ok {
 		return m, cmd
-	}
-	// A digit picks a host: 1 is the first group, and so on.
-	if len(k) == 1 && k[0] >= '1' && k[0] <= '9' && m.pendingKey == "" {
-		return m, m.pickEnv(int(k[0] - '1'))
 	}
 	// Two-key chords ("g g") wait for their second key.
 	if m.pendingKey != "" {
@@ -2404,7 +2249,7 @@ func (m *Model) click(mo tea.Mouse) (tea.Model, tea.Cmd) {
 	row := mo.Y - m.bodyTop() + m.scroll()
 	if row >= 0 && row < len(m.rows) && m.rows[row].selectable() {
 		r := m.rows[row]
-		if row == m.cursor && (r.envHeader || r.wsID != "" || r.thread != nil || r.group != "") {
+		if row == m.cursor && (r.thread != nil || r.group != "") {
 			return m, m.toggleEnv()
 		}
 		m.cursor = row
@@ -2514,32 +2359,7 @@ func (m *Model) applyEvent(e *env, ev proto.Event) {
 // selected thread or agent selected.
 func (m *Model) rebuild() {
 	q := strings.ToLower(strings.TrimSpace(m.filter))
-	var rows []row
-	if m.byState {
-		rows = m.stateRows(q)
-	}
-	// A host is a heading only when there are two or more to tell apart;
-	// then every configured host has one, so a workspace can be made on it.
-	headings := len(m.envs) >= 2
-	for _, e := range m.envs {
-		if m.byState {
-			break
-		}
-		body := m.envRows(e, q)
-		if len(body) == 0 && !headings {
-			continue // nothing there: no heading for it
-		}
-		if len(rows) > 0 {
-			rows = append(rows, row{env: e, spacer: true})
-		}
-		if headings {
-			rows = append(rows, row{env: e, envHeader: true})
-			if e.collapsed {
-				continue
-			}
-		}
-		rows = append(rows, body...)
-	}
+	rows := m.stateRows(q)
 	// Keep the cursor on the same thing: the same thread or agent by key,
 	// else the same header, server, or tunnel, else the same place. Only the
 	// very first load picks a row by itself; a deliberate "nothing selected"
@@ -2617,30 +2437,18 @@ func rowKey(r row) string {
 		return "thread:" + name + "/" + r.thread.ID
 	case r.group != "":
 		return "group:" + r.group
-	case r.envHeader:
-		return "env:" + name
-	case r.wsID != "":
-		return "ws:" + name + "/" + r.wsID
-	case r.item != nil && r.item.kind == "service":
-		return fmt.Sprintf("service:%s/%s/%s/%s", name, r.item.ws, r.item.own.ThreadID, r.item.own.Component)
-	case r.item != nil && r.item.fold != "":
-		return "fold:" + r.item.fold
-	case r.item != nil && r.item.kind == "server":
-		return fmt.Sprintf("server:%s/%s/%d", name, r.item.ws, r.item.service.Port)
 	case r.item != nil:
-		return fmt.Sprintf("tunnel:%s/%s/%d", name, r.item.ws, r.item.tunnel.PID)
+		return fmt.Sprintf("service:%s/%s/%s/%s", name, r.item.ws, r.item.own.ThreadID, r.item.own.Component)
 	case r.note != "":
 		return "note:" + name + "/" + r.note
 	}
 	return ""
 }
 
-// envRows lists one host's workspaces, each with its threads and their
-// windows, then the windows outside any thread, servers, and tunnels.
-// A workspace heading is drawn only when the host has two or more
-// workspaces to tell apart, or when the workspace is folded, stopped, or
-// has nothing under it: then the row is the workspace. Closed threads are
-// not shown. A stopped workspace's threads are dim, with no state.
+// envRows lists one host's open threads, each with its windows beneath
+// it, then the windows outside any thread, workspace by workspace: main
+// first, then running before stopped, by name. It is the order n and r
+// visit; the list itself is stateRows. Closed threads are not listed.
 func (m *Model) envRows(e *env, q string) []row {
 	ws := append([]model.Workspace{}, e.state.Workspaces...)
 	sort.SliceStable(ws, func(i, j int) bool {
@@ -2652,69 +2460,19 @@ func (m *Model) envRows(e *env, q string) []row {
 		}
 		return ws[i].Name < ws[j].Name
 	})
-	if e.Err != "" && len(ws) == 0 {
-		return []row{{env: e, note: e.Name + ": " + e.Err}}
-	}
-	type group struct {
-		w    model.Workspace
-		body []row
-		act  model.Activity
-		need bool
-	}
-	var groups []group
-	for _, w := range ws {
-		g := group{w: w}
-		g.body, g.act, g.need = m.workspaceRows(e, w, q)
-		if len(g.body) == 0 && (q != "" || m.attentionOnly) {
-			continue // nothing of it matches
-		}
-		groups = append(groups, g)
-	}
-	headings := len(groups) >= 2
 	var rows []row
-	for _, g := range groups {
-		w := g.w
-		folded := m.wsFolded(e, w.ID) // one host is one block: no blank line between its workspaces
-		if headings || folded || stopped(w) || len(g.body) == 0 {
-			rows = append(rows, m.workspaceHeader(e, w, g.act, g.need, folded))
-			if folded {
-				continue
-			}
-		}
-		rows = append(rows, g.body...)
+	for _, w := range ws {
+		body, _, _ := m.workspaceRows(e, w, q)
+		rows = append(rows, body...)
 	}
 	return rows
 }
 
-// workspaceHeader is a workspace's row: its name and its rolled-up state,
-// nothing else. A stopped workspace is dim and says so.
-func (m *Model) workspaceHeader(e *env, w model.Workspace, act model.Activity, need bool, folded bool) row {
-	arrow := "▾ "
-	if folded {
-		arrow = "▸ "
-	}
-	r := row{env: e, header: arrow + w.Name, wsID: w.ID, act: act}
-	switch {
-	case stopped(w):
-		r.state, r.dim = "stopped", true
-	case w.Kind == "managed" && w.State != "ready":
-		r.state = w.State
-	case act != model.ActivityUnknown && act != "":
-		r.state = string(act)
-	}
-	if need && folded && !stopped(w) {
-		r.state += "!" // the mark lives on the row that needs you; a parent carries it only while that row is hidden
-	}
-	return r
-}
-
 // workspaceRows lists what is under one workspace: its open threads, each
-// with its windows beneath it, then the windows outside any thread, its
-// services, listeners, and tunnels. Gone windows are not listed (eg ls -a
-// and eg forget still know them). Two or more shells in one place fold
-// into one row, and the listeners nobody declared into one dim line; Enter
-// unfolds either. It returns the rolled-up activity of what it listed and
-// whether any of it needs a person.
+// with its windows beneath it, then the windows outside any thread. Gone
+// windows are not listed (eg ls -a and eg forget still know them). It
+// returns the rolled-up activity of what it listed and whether any of it
+// needs a person.
 func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model.Activity, bool) {
 	open := map[string]bool{}
 	for _, th := range e.state.Threads {
@@ -2781,37 +2539,6 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 		}
 	}
 	var body []row
-	// windows lists the windows outside any thread, two or more shells as
-	// one row until it is opened.
-	windows := func(agents []*proto.AgentView, key string) {
-		key = e.Name + "/shells:" + key
-		// A shell that needs you, or is on the desk, stays a row of its own;
-		// in an open fold it is a row already and must not jump out from
-		// under the cursor when the desk follows it.
-		quiet := func(a *proto.AgentView) bool {
-			return m.isShell(a) && a.Attention == model.AttentionNone && (!m.atDesk(a) || m.opened[key])
-		}
-		var shells []*proto.AgentView
-		for _, a := range agents {
-			if quiet(a) {
-				shells = append(shells, a)
-			}
-		}
-		fold := len(shells) >= 2 && q == ""
-		placed := false
-		for _, a := range agents {
-			if fold && quiet(a) {
-				if !placed {
-					placed = true
-					body = append(body, row{env: e, item: &item{kind: "shells", ws: w.ID, wsName: w.Name, fold: key, count: len(shells), open: m.opened[key]}})
-				}
-				if !m.opened[key] {
-					continue
-				}
-			}
-			body = append(body, row{env: e, agent: a})
-		}
-	}
 	for _, th := range threads {
 		wins := byThread[th.ID]
 		order(wins)
@@ -2824,18 +2551,9 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 		if !dim {
 			roll(th.Activity, th.Attention)
 		}
-		if m.folded[e.Name+"/th:"+th.ID] {
-			body = append(body, row{env: e, thread: th, header: "folded", dim: dim})
-			continue
-		}
 		body = append(body, row{env: e, thread: th, dim: dim})
 		for _, a := range wins {
 			body = append(body, row{env: e, agent: a, indent: true})
-		}
-		for _, s := range w.Services {
-			if s.ThreadID == th.ID {
-				body = append(body, row{env: e, indent: true, item: &item{kind: "service", host: e.Name, managed: w.Kind == "managed", ws: w.ID, wsName: w.Name, thread: th.Name, own: s}})
-			}
 		}
 	}
 	for _, a := range loose {
@@ -2843,35 +2561,8 @@ func (m *Model) workspaceRows(e *env, w model.Workspace, q string) ([]row, model
 			roll(a.Activity, a.Attention)
 		}
 	}
-	windows(loose, w.ID)
-	extras := e.state.Extras[w.ID]
-	if q == "" && !m.attentionOnly {
-		declared := map[int]bool{}
-		for _, s := range w.Services {
-			declared[s.Port] = true
-			if s.ThreadID == "" {
-				body = append(body, row{env: e, item: &item{kind: "service", host: e.Name, managed: w.Kind == "managed", ws: w.ID, wsName: w.Name, own: s}})
-			}
-		}
-		var servers []row
-		for _, svc := range extras.Services {
-			svc := svc
-			if declared[svc.Port] && svc.HostPort == 0 {
-				continue // the recipe's service row says it
-			}
-			servers = append(servers, row{env: e, item: &item{kind: "server", host: e.Name, managed: w.Kind == "managed", ws: w.ID, wsName: w.Name, service: svc}})
-		}
-		if len(servers) > 0 {
-			key := e.Name + "/listening:" + w.ID
-			body = append(body, row{env: e, item: &item{kind: "listening", ws: w.ID, wsName: w.Name, fold: key, count: len(servers), open: m.opened[key]}})
-			if m.opened[key] {
-				body = append(body, servers...)
-			}
-		}
-		for _, tn := range extras.Tunnels {
-			tn := tn
-			body = append(body, row{env: e, item: &item{kind: "tunnel", ws: w.ID, wsName: w.Name, tunnel: tn}})
-		}
+	for _, a := range loose {
+		body = append(body, row{env: e, agent: a})
 	}
 	return body, act, need
 }
@@ -2971,7 +2662,6 @@ func (m *Model) nextReview() *proto.ThreadView {
 		}
 	}
 	h := hits[start%len(hits)]
-	h.env.collapsed = false
 	if m.folded != nil {
 		delete(m.folded, h.env.Name+"/"+m.rowWorkspace(h))
 	}
@@ -3091,7 +2781,6 @@ func (m *Model) nextAttention() {
 		}
 	}
 	h := hits[start%len(hits)]
-	h.env.collapsed = false
 	if m.folded != nil {
 		delete(m.folded, h.env.Name+"/"+m.rowWorkspace(h))
 	}

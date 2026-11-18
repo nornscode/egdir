@@ -628,8 +628,8 @@ this one has been lived with.
   dropped on a Stop), and a mark per window (✳ Claude, ◈ Codex, ❯ a
   shell); and for one that needs you, what it waits on. Only the selected
   card is filled; one that needs you has a rail in its state's colour.
-  The runes are ᚾ waiting, ᚦ failed, ᚱ working, ᛁ idle, ᛟ done, ᚺ
-  interrupted, ᛉ review, ᛈ planned. Cards never animate. A workspace with no open thread is a settled row, the place
+  The marks are ◆ waiting, ✕ failed, ● working, ○ idle, · done, ◇
+  interrupted, » review, ◌ planned. Cards never animate. A workspace with no open thread is a settled row, the place
   to start its first one. The list is 32 columns, or `desk_width` if
   that is less.
 - The panel is a full-height pane at the right edge of the desk, 36
@@ -648,18 +648,17 @@ this one has been lived with.
 - The drawer is a pane under the stage, also eg's (`@eg_panel`), that
   holds the prompt, so a line is typed under the agent it goes to; eg's
   own pane has no prompt line while it is up. Folded it is that one
-  line. `_` opens it to 10 rows, remembered: the prompt, then two tabs
-  that `` ` `` switches. The shell tab is the selected thread's shell,
-  live: a pane under the drawer's two lines (also `@eg_panel`) running a
-  bare attach to it, f's viewer, through ssh for a box's. Moving the
-  cursor to another thread points the same pane at that thread's shell;
-  folding, the stats tab, or the shell going onto the stage closes it and
-  drops its viewer. `s` puts the keys in it, and prefix `g` brings them
-  back. The stats tab is the workspace in numbers: threads by group,
-  agents, lines against main, services. Panes pulled beside the stage
-  split the stage's row, so the drawer stays under all of them; a spread,
-  a release, or a kill on the desk gives the drawer its heights back, and
-  eg does the same when the window changes size.
+  line, which says only `_ opens the drawer` while nothing is typed and
+  the keys are on the list. `_` opens it to 10 rows, remembered: the
+  prompt, a line naming the shell, and the selected thread's shell, live:
+  a pane under the drawer's two lines (also `@eg_panel`) running a bare
+  attach to it, f's viewer, through ssh for a box's. Moving the cursor to
+  another thread points the same pane at that thread's shell; folding, or
+  the shell going onto the stage, closes it and drops its viewer. `s`
+  puts the keys in it, and prefix `g` brings them back. Panes pulled
+  beside the stage split the stage's row, so the drawer stays under all
+  of them; a spread, a release, or a kill on the desk gives the drawer
+  its heights back, and eg does the same when the window changes size.
 - The header's count of what needs you wears a ◉, which pings, rings
   going out and back for about a second, when that count grows.
 - Not yet: a thread's title in its own words, a workspace's own services

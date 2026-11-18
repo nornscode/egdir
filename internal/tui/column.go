@@ -14,6 +14,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/nornscode/egdir/internal/tmux"
 )
 
 // prefs is what the TUI remembers between runs.
@@ -64,6 +66,9 @@ func resizeHeightTmux(socket string) func(pane string, height int) error {
 		if socket != "" {
 			args = append(args, "-L", socket)
 		}
+		// The height is remembered on the pane, for a stage that comes
+		// back over the drawer to leave it (tmux.OpenStageOverDrawer).
+		_ = exec.Command("tmux", append(append([]string{}, args...), "set-option", "-p", "-t", pane, tmux.OptHeight, fmt.Sprint(height))...).Run()
 		return exec.Command("tmux", append(args, "resize-pane", "-t", pane, "-y", fmt.Sprint(height))...).Run()
 	}
 }
@@ -83,10 +88,6 @@ func (m *Model) columnWidth() int {
 			if r.indent {
 				name = "  " + name
 			}
-		case r.wsID != "":
-			name = r.header
-		case r.envHeader && r.env != nil:
-			name = r.env.Name
 		case r.note != "":
 			name = r.note
 		}

@@ -11,8 +11,8 @@ import (
 
 // By state on a desk the drawer opens under the stage and takes the
 // prompt from eg's pane; _ opens it to the thread's shell, live in a pane
-// of its own under the drawer's lines, s puts the keys there, and ` switches
-// to the workspace's numbers, closing the shell and giving its viewer back.
+// of its own under the drawer's lines, s puts the keys there, and _ folds it
+// again, closing the shell and giving its viewer back.
 func TestDrawer(t *testing.T) {
 	m, f := deskModel()
 	m.prefsPath = t.TempDir() + "/prefs.json"
@@ -45,7 +45,6 @@ func TestDrawer(t *testing.T) {
 		released = append(released, in.(proto.ReleaseParams).Session)
 		return nil
 	}
-	press(m, "L")
 	run(m, m.ensureSides())
 	if len(opened) != 1 || opened[0] != "%50" || heights["%98"][0] != drawerFolded || m.drawerPane != "%98" {
 		t.Fatalf("drawer not opened under the stage: %v %v %q", opened, heights, m.drawerPane)
@@ -60,8 +59,8 @@ func TestDrawer(t *testing.T) {
 		t.Fatal("eg's pane still has the prompt line")
 	}
 	folded := ansi.Strip(m.drawerText(80))
-	if !strings.Contains(folded, m.promptText()) || strings.Count(folded, "\n") != 1 {
-		t.Fatalf("folded drawer is not the prompt line:\n%s", folded)
+	if !strings.Contains(folded, "_ opens the drawer") || strings.Contains(folded, m.promptText()) || strings.Count(folded, "\n") != 1 {
+		t.Fatalf("folded with nothing typed, the drawer is not one line saying how to open it:\n%s", folded)
 	}
 	if _, a := m.drawerShell(); a == nil {
 		t.Fatal("the fixture's thread has no shell")
@@ -74,22 +73,18 @@ func TestDrawer(t *testing.T) {
 		t.Fatalf("the live shell does not attach to its viewer: %s", commands[1])
 	}
 	open := ansi.Strip(m.drawerText(80))
-	if lines := strings.Split(strings.TrimSuffix(open, "\n"), "\n"); len(lines) != 2 || !strings.Contains(lines[0], m.promptText()) || !strings.Contains(lines[1], "❯ shell") {
+	if lines := strings.Split(strings.TrimSuffix(open, "\n"), "\n"); len(lines) != 2 || !strings.Contains(lines[0], m.promptText()) || !strings.Contains(lines[1], "❯ ") {
 		t.Fatalf("with the shell live the drawer's lines are not the prompt and the tabs:\n%s", open)
 	}
 	press(m, "s")
 	if len(selected) != 1 || selected[0] != "%99" {
 		t.Fatalf("s did not put the keys in the live shell: %v", selected)
 	}
-	press(m, "`")
+	press(m, "_")
 	if m.shellPane != "" || len(killed) == 0 || killed[len(killed)-1] != "%99" || len(released) != 1 || released[0] != "eg-v1" {
-		t.Fatalf("the stats tab did not close the shell and give its viewer back: shell=%q killed=%v released=%v", m.shellPane, killed, released)
+		t.Fatalf("folding did not close the shell and give its viewer back: shell=%q killed=%v released=%v", m.shellPane, killed, released)
 	}
-	if hs := heights["%98"]; hs[len(hs)-1] != drawerOpen {
-		t.Fatalf("the drawer's lines did not get their height back: %v", hs)
-	}
-	stats := ansi.Strip(m.drawerText(80))
-	if !strings.Contains(stats, "threads:") || !strings.Contains(stats, "agents") {
-		t.Fatalf("no numbers in the stats tab:\n%s", stats)
+	if hs := heights["%98"]; hs[len(hs)-1] != drawerFolded {
+		t.Fatalf("the drawer did not fold to its line: %v", hs)
 	}
 }

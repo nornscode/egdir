@@ -30,13 +30,6 @@ func (m *Model) openTarget() (string, string) {
 		dir, wsID = r.agent.Dir, r.agent.WorkspaceID
 	case r.thread != nil:
 		dir, wsID = r.thread.Dir, r.thread.WorkspaceID
-	case r.wsID != "":
-		wsID = r.wsID
-		for _, ws := range e.state.Workspaces {
-			if ws.ID == wsID {
-				dir = ws.Location
-			}
-		}
 	default:
 		return "", "no directory on this row"
 	}

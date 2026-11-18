@@ -30,12 +30,7 @@ import (
 const stateWidth = 32
 
 // deskWidth is the width eg keeps beside the stage.
-func (m *Model) deskWidth() int {
-	if m.byState {
-		return min(stateWidth, m.cfg.Tmux.DeskWidth)
-	}
-	return m.cfg.Tmux.DeskWidth
-}
+func (m *Model) deskWidth() int { return min(stateWidth, m.cfg.Tmux.DeskWidth) }
 
 const (
 	groupNeeds   = "needs you"
@@ -83,35 +78,28 @@ func (m *Model) stateRows(q string) []row {
 		}
 		for _, w := range e.state.Workspaces {
 			body, _, _ := m.workspaceRows(e, w, q)
-			threads := 0
-			for _, r := range body {
-				if r.thread != nil {
-					threads++
-				}
-			}
-			if threads == 0 {
-				if q == "" && !m.attentionOnly {
-					r := m.workspaceHeader(e, w, model.ActivityUnknown, false, false)
-					r.header = w.Name // nothing beneath it to fold
-					put(groupSettled, time.Time{}, r)
-				}
-				continue
-			}
 			// workspaceRows lays a thread out with its windows beneath it;
-			// a card takes the thread alone.
+			// a card takes the thread alone. A window outside any thread is
+			// a row of its own while it needs you or works; settled, it and
+			// the workspace's services are not listed: Settled is threads.
 			for _, r := range body {
-				if r.thread == nil {
-					continue
+				switch {
+				case r.thread != nil:
+					th := r.thread
+					r.many = many
+					rows := []row{r, {env: e, card: th, part: partName}, {env: e, card: th, part: partMeta}}
+					if threadGroup(th) == groupNeeds && cardNote(th) != "" {
+						rows = append(rows, row{env: e, card: th, part: partNote})
+					}
+					rows = append(rows, row{spacer: true})
+					put(threadGroup(th), th.CreatedAt, rows...)
+				case r.indent:
+					// a thread's window or service: the panel's
+				case r.agent != nil && r.agent.Attention != model.AttentionNone:
+					put(groupNeeds, r.agent.CreatedAt, r, row{spacer: true})
+				case r.agent != nil && r.agent.Activity == model.ActivityWorking:
+					put(groupWorking, r.agent.CreatedAt, r, row{spacer: true})
 				}
-				th := r.thread
-				r.header = "" // a card is never folded the old way
-				r.many = many
-				rows := []row{r, {env: e, card: th, part: partName}, {env: e, card: th, part: partMeta}}
-				if threadGroup(th) == groupNeeds && cardNote(th) != "" {
-					rows = append(rows, row{env: e, card: th, part: partNote})
-				}
-				rows = append(rows, row{spacer: true})
-				put(threadGroup(th), th.CreatedAt, rows...)
 			}
 		}
 	}
@@ -169,28 +157,26 @@ const (
 	partNote = "note" // what it waits on, for one that needs you
 )
 
-// runes are the states a card reads by, after the Elder Futhark: need for
-// waiting, thorn for failed, the journey for working, ice for idle, home
-// for done, hail for interrupted, and the guard for review.
-var runes = map[model.Activity]string{
-	model.ActivityWaiting: "ᚾ", model.ActivityFailed: "ᚦ", model.ActivityWorking: "ᚱ",
-	model.ActivityIdle: "ᛁ", model.ActivityDone: "ᛟ", model.ActivityInterrupted: "ᚺ",
+// marks are the states a card reads by, the same as an agent's anywhere.
+var marks = map[model.Activity]string{
+	model.ActivityWaiting: "◆", model.ActivityFailed: "✕", model.ActivityWorking: "●",
+	model.ActivityIdle: "○", model.ActivityDone: "·", model.ActivityInterrupted: "◇",
 }
 
-const runeReview, runePlanned = "ᛉ", "ᛈ"
+const markReview, markPlanned = "»", "◌"
 
-// cardState is a card's state in a rune and a word, and its colour: a
+// cardState is a card's state in a mark and a word, and its colour: a
 // state that needs you in its own colour, working in cyan, the rest dim.
 func cardState(th *proto.ThreadView) (string, lipgloss.Style) {
 	switch {
 	case th.Planned:
-		return runePlanned + " planned", dim
+		return markPlanned + " planned", dim
 	case th.Review && th.Held:
-		return runeReview + " held", reviewSt
+		return markReview + " held", reviewSt
 	case th.Review:
-		return runeReview + " review", reviewSt
+		return markReview + " review", reviewSt
 	}
-	r, ok := runes[th.Activity]
+	r, ok := marks[th.Activity]
 	if !ok {
 		return "· " + string(th.Activity), dim
 	}
@@ -211,10 +197,8 @@ func cardState(th *proto.ThreadView) (string, lipgloss.Style) {
 func cardNote(th *proto.ThreadView) string {
 	what := threadWhat(th)
 	switch what {
-	case string(th.Activity):
-		return ""
-	case "review":
-		return "diff moved since review"
+	case string(th.Activity), "review":
+		return "" // a card in review says so with its mark
 	}
 	return what
 }

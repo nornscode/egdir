@@ -47,29 +47,21 @@ func forwardSSH(box *remote.Target, port int) (*liveTunnel, error) {
 // tunnelPort is the port on the host a row's service listens on, or 0 with
 // why it cannot be carried from here.
 func tunnelPort(it *item) (int, string) {
-	if it == nil || (it.kind != "service" && it.kind != "server") {
-		return 0, "no service selected"
-	}
 	switch {
-	case it.kind == "server" && it.service.HostPort > 0:
-		return it.service.HostPort, "" // a container's port as docker publishes it on the host
+	case it == nil || it.kind != "service":
+		return 0, "no service selected"
 	case it.managed:
 		return 0, fmt.Sprintf("%s is a managed workspace: bin/egdir-remote tunnel %s carries its ports", it.wsName, it.wsName)
-	case it.kind == "server":
-		return it.service.Port, ""
 	}
 	return it.own.Port, ""
 }
 
 // itemLabel names a service row the way eg tunnel does.
 func itemLabel(it *item) string {
-	switch {
-	case it.kind == "service" && it.thread != "":
+	if it.thread != "" {
 		return it.thread + "/" + it.own.Component
-	case it.kind == "service":
-		return it.wsName + "/" + it.own.Component
 	}
-	return fmt.Sprintf("%s/%d", it.wsName, it.service.Port)
+	return it.wsName + "/" + it.own.Component
 }
 
 func tunnelKey(it *item, port int) string {

@@ -262,9 +262,7 @@ func (m *Model) actions() []Action {
 			return m.call(m.env(), "agent.launch", map[string]any{"workspace": a.WorkspaceID, "name": a.Name, "resume": true, "profile": a.Profile}, nil, a.Name+" resumed")
 		}},
 		{"workspace.new", "New workspace, in the launcher: a name, then its repositories, git URLs or checkouts", always, func(m *Model) tea.Cmd { return m.newWorkspaceLauncher("", "") }},
-		{"thread.new", "New thread in this workspace, in the launcher, from a name: its branch, a worktree of every repository, and a shell; no agent", needsWorkspace, func(m *Model) tea.Cmd {
-			return m.newThreadLauncher("")
-		}},
+		{"thread.new", "New thread, in the launcher: which workspace (the selected thread's first), then its name: its branch, a worktree of every repository, and a shell; no agent", always, (*Model).pickWorkspace},
 		{"thread.launch", "New agent in this thread, in the launcher: its profile, its model, and an optional first message", func(m *Model) (bool, string) {
 			th := m.selectedThread()
 			switch {
@@ -376,32 +374,18 @@ func (m *Model) actions() []Action {
 			m.rebuild()
 			return nil
 		}},
-		{"view.sidebar", "Group the list by state (needs you, working, settled) or by host and workspace", always, func(m *Model) tea.Cmd {
-			m.byState = !m.byState
-			m.rebuild()
-			return m.layoutChanged()
-		}},
 		{"view.panel", "Fold the panel at the right of the desk to a strip, or open it; remembered", func(m *Model) (bool, string) {
-			if !m.byState {
-				return false, "the panel comes with the list by state (L)"
-			}
 			if m.deskEnv() == nil {
 				return false, "the desk is eg's own tmux window; run eg inside tmux"
 			}
 			return true, ""
 		}, (*Model).togglePanel},
-		{"view.drawer", "Open the drawer under the stage past its prompt line, to the thread's shell and its workspace's numbers, or fold it; remembered", func(m *Model) (bool, string) {
+		{"view.drawer", "Open the drawer under the stage past its prompt line to the thread's live shell, or fold it; remembered", func(m *Model) (bool, string) {
 			if !m.drawerShown() {
-				return false, "the drawer comes with the list by state (L) on a desk"
+				return false, "the drawer comes on a desk"
 			}
 			return true, ""
 		}, (*Model).toggleDrawer},
-		{"view.drawer_tab", "Switch the drawer between the thread's shell and its workspace's numbers", func(m *Model) (bool, string) {
-			if !m.drawerShown() {
-				return false, "the drawer comes with the list by state (L) on a desk"
-			}
-			return true, ""
-		}, (*Model).nextTab},
 		{"panel.enter", "Move into the panel: the selected thread's windows and services", func(m *Model) (bool, string) {
 			switch {
 			case m.inPanel:

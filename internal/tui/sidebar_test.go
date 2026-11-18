@@ -13,35 +13,38 @@ import (
 	"github.com/nornscode/egdir/internal/proto"
 )
 
-// By state the list is threads only: a card for the working thread, its
-// lines after the first, no windows, and settled folded behind its count
-// until it is opened.
+// The list is threads as cards, and a window outside any thread as a row
+// of its own only while it needs you or works; Settled is threads alone,
+// folded behind its count until it is opened.
 func TestSidebarByState(t *testing.T) {
-	m := mixedModel()
-	press(m, "L")
-	var keys []string
-	for _, r := range m.rows {
-		k := rowKey(r)
-		switch {
-		case r.card != nil:
-			k = "card:" + r.part
-		case r.spacer:
-			k = "spacer"
+	st := mixedState()
+	st.Threads = append(st.Threads, proto.ThreadView{Thread: model.Thread{ID: "th2", WorkspaceID: "main", Name: "old", CreatedAt: time.Now().Add(-time.Hour)}, Workspace: "main", Activity: model.ActivityIdle})
+	st.Agents = append(st.Agents, proto.AgentView{Agent: model.Agent{ID: "a9", WorkspaceID: "main", Name: "quiet", Profile: "claude", Lifecycle: model.LifecycleLive}, Workspace: "main", Activity: model.ActivityIdle})
+	m, _ := testModel(st)
+	m.opened = nil
+	m.rebuild()
+	keys := func() string {
+		var out []string
+		for _, r := range m.rows {
+			k := rowKey(r)
+			switch {
+			case r.card != nil:
+				k = "card:" + r.part
+			case r.spacer:
+				k = "spacer"
+			}
+			out = append(out, k)
 		}
-		keys = append(keys, k)
+		return strings.Join(out, " ")
 	}
-	want := "group:working thread:box/th1 card:name card:meta spacer group:settled"
-	if strings.Join(keys, " ") != want {
-		t.Fatalf("rows\n got %s\nwant %s", strings.Join(keys, " "), want)
+	want := "group:needs you agent:a4 spacer group:working agent:a3 spacer thread:box/th1 card:name card:meta spacer group:settled"
+	if got := keys(); got != want {
+		t.Fatalf("rows\n got %s\nwant %s", got, want)
 	}
 	m.cursor = len(m.rows) - 1
 	press(m, "enter")
-	if n := len(m.rows); m.rows[n-1].wsID != "ws1" {
-		t.Fatalf("settled did not open: %+v", m.rows[n-1])
-	}
-	press(m, "L")
-	if m.rows[0].group != "" {
-		t.Fatal("L goes back to the list by place")
+	if got := keys(); got != want+" thread:box/th2 card:name card:meta spacer" {
+		t.Fatalf("settled did not open to its threads alone: %s", got)
 	}
 }
 
@@ -50,7 +53,6 @@ func TestSidebarByState(t *testing.T) {
 // comes back to the card.
 func TestPanelCursor(t *testing.T) {
 	m := mixedModel()
-	press(m, "L")
 	m.panelPane = "%99" // as if eg panel were up beside the stage
 	for i, r := range m.rows {
 		if r.thread != nil {
@@ -86,7 +88,6 @@ func TestPanelCursor(t *testing.T) {
 // is typed on, hint and all, instead of running off its edge.
 func TestNarrowQuestion(t *testing.T) {
 	m := mixedModel()
-	press(m, "L")
 	m.width, m.height = stateWidth, 30
 	for i, r := range m.rows {
 		if r.thread != nil {
@@ -111,7 +112,7 @@ func TestNarrowQuestion(t *testing.T) {
 	}
 }
 
-// A card that needs you reads its state by rune and word, says what it
+// A card that needs you reads its state by mark and word, says what it
 // waits on, shows how far it moved once read and who works in it, and has
 // a rail; the selected card is filled.
 func TestWaitingCard(t *testing.T) {
@@ -122,14 +123,13 @@ func TestWaitingCard(t *testing.T) {
 	m, _ := testModel(st)
 	m.width, m.height = stateWidth, 30
 	m.stats = map[string]statEntry{"box/th1": {at: time.Now(), repos: []proto.RepoStat{{Name: "egdir", Added: 12, Removed: 3}}, ok: true}}
-	press(m, "L")
 	for i, r := range m.rows {
 		if r.thread != nil {
 			m.cursor = i
 		}
 	}
 	text := ansi.Strip(m.View().Content)
-	for _, want := range []string{"Needs you", "ᚾ waiting", "fix-login", "⑂ fix-login", "+12 −3", "✳❯", "run make migrate?", "▎"} {
+	for _, want := range []string{"Needs you", "◆ waiting", "fix-login", "⑂ fix-login", "+12 −3", "✳❯", "run make migrate?", "▎"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("no %q in\n%s", want, text)
 		}
@@ -145,7 +145,6 @@ func TestWaitingCard(t *testing.T) {
 func TestPanelFolds(t *testing.T) {
 	m := mixedModel()
 	m.prefsPath = t.TempDir() + "/prefs.json"
-	press(m, "L")
 	m.panelPane = "%99"
 	var widths []int
 	m.resizePane = func(pane string, w int) error {

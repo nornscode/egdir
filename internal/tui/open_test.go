@@ -52,7 +52,7 @@ func TestOpenTargetFollowsTheRow(t *testing.T) {
 			{Agent: model.Agent{ID: "a2", WorkspaceID: "ws1", Name: "claude", Dir: "/workspace/app", Lifecycle: model.LifecycleLive}, Workspace: "demo"},
 		},
 	})
-	want := map[string]string{"ws:box/main": "/home/me/projects", "thread:box/th1": "/home/me/threads/fix", "agent:a1": "/home/me/threads/fix/egdir"}
+	want := map[string]string{"thread:box/th1": "/home/me/threads/fix", "agent:a1": "/home/me/threads/fix/egdir"}
 	for i, r := range m.rows {
 		m.cursor = i
 		dir, why := m.openTarget()

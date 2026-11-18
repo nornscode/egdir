@@ -86,7 +86,14 @@ func TestTheDeskFollowsWhenTheCursorRests(t *testing.T) {
 // Holding j: only the last tick counts, and it pulls the last row.
 func TestNoPullWhileTheCursorKeepsMoving(t *testing.T) {
 	m, f := deskModel()
-	rowBefore(t, m, "fix-login-sh")
+	rowBefore(t, m, "egdir")
+	rowBefore(t, m, "egdir")
+	for i := m.cursor - 1; i >= 0; i-- { // two rows above it
+		if m.rows[i].selectable() {
+			m.cursor = i
+			break
+		}
+	}
 	first := moveDown(m)
 	second := moveDown(m)
 	if len(f.calls) != 0 {
@@ -103,9 +110,9 @@ func TestNoPullWhileTheCursorKeepsMoving(t *testing.T) {
 	}
 }
 
-// A thread row follows to its agent; a workspace row has none to show, so
-// a rest there sends the following pane back and leaves the pin.
-func TestFollowOnAThreadAndAWorkspaceRow(t *testing.T) {
+// A thread's card follows to its agent; a group's heading has none to
+// show, so a rest there sends the following pane back and leaves the pin.
+func TestFollowOnACardAndAHeading(t *testing.T) {
 	m, f := deskModel()
 	for i, r := range m.rows {
 		if r.thread != nil {
@@ -122,14 +129,14 @@ func TestFollowOnAThreadAndAWorkspaceRow(t *testing.T) {
 	onDeskAs(m, "a2", "@1")
 	m.pinned = map[string]bool{"a2": true}
 	for i, r := range m.rows {
-		if r.wsID != "" {
+		if r.group != "" {
 			m.cursor = i
 		}
 	}
 	m.afterMove()
 	run(m, m.follow())
 	if got := strings.Join(f.methods(), " "); got != "desk.release" {
-		t.Fatalf("a rest on a workspace row: %s", got)
+		t.Fatalf("a rest on a group's heading: %s", got)
 	}
 	c, _ := f.last("desk.release")
 	if p := c.params.(proto.DeskParams); p.Agent != "a1" || !p.Follow {
@@ -137,28 +144,28 @@ func TestFollowOnAThreadAndAWorkspaceRow(t *testing.T) {
 	}
 }
 
-// Moving onto a workspace row starts the rest timer too, and holding k
+// Moving onto a group's heading starts the rest timer too, and holding k
 // past it does nothing until the cursor stops.
-func TestAMoveOntoAWorkspaceRowSettles(t *testing.T) {
+func TestAMoveOntoAHeadingSettles(t *testing.T) {
 	m, f := deskModel()
 	onDeskAs(m, "a1", "@1")
-	ws := -1
+	g := -1
 	for i, r := range m.rows {
-		if r.wsID != "" && ws < 0 {
-			ws = i
+		if r.group == groupWorking {
+			g = i
 		}
 	}
-	if ws < 0 || ws+1 >= len(m.rows) {
-		t.Fatalf("no workspace row with one below it")
+	if g < 0 || g+1 >= len(m.rows) {
+		t.Fatalf("no heading with a row below it: %v", rowKeys(m))
 	}
-	m.cursor = ws + 1
+	m.cursor = g + 1
 	m.afterMove()
 	_, cmd := m.Update(keyMsg("k"))
-	if m.cursor != ws {
-		t.Fatalf("k did not land on the workspace row (%d, want %d)", m.cursor, ws)
+	if m.cursor != g {
+		t.Fatalf("k did not land on the heading (%d, want %d)", m.cursor, g)
 	}
 	if cmd == nil {
-		t.Fatal("no settle tick on a workspace row")
+		t.Fatal("no settle tick on a heading")
 	}
 	run(m, cmd)
 	if c, ok := f.last("desk.release"); !ok || c.params.(proto.DeskParams).Agent != "a1" {
@@ -179,7 +186,7 @@ func TestNoFollowWithoutAMove(t *testing.T) {
 		t.Fatalf("a state update moved the desk: %v", got)
 	}
 	c, _ := f.last("desk.stage")
-	if p := c.params.(proto.DeskStageParams); p.Client.Pane != "%1" || p.Width != m.cfg.Tmux.DeskWidth {
+	if p := c.params.(proto.DeskStageParams); p.Client.Pane != "%1" || p.Width != m.deskWidth() {
 		t.Fatalf("stage asked as %+v", p)
 	}
 }
@@ -465,9 +472,10 @@ func TestAFollowedShellStaysInItsOpenFold(t *testing.T) {
 	}
 }
 
-// Under a thread: its agents, then its shells, each in the order they were
-// made, never folded, and a pull or a release, which gives a pane a new
-// tmux window, moves no row even when the records' ages tie to the second.
+// In a thread's panel: its agents, then its shells, each in the order they
+// were made, never folded, and a pull or a release, which gives a pane a
+// new tmux window, moves no line even when the records' ages tie to the
+// second.
 func TestThreadRowsAreAgentsThenShellsAndHoldStill(t *testing.T) {
 	at := time.Now().Truncate(time.Second)
 	st := proto.State{
@@ -485,14 +493,15 @@ func TestThreadRowsAreAgentsThenShellsAndHoldStill(t *testing.T) {
 	add("s3", "shell-3", "shell", model.LifecycleShell, 7)
 	m, _ := testModel(st)
 	m.envs[0].client = proto.ClientInfo{TTY: "/dev/pts/1", Overview: "@1", Pane: "%1"}
+	selectRow(t, m, "thread:box/th1")
 	order := func() string {
 		var names []string
-		for _, r := range m.rows {
-			if r.agent != nil {
-				names = append(names, r.agent.Name)
+		for _, p := range m.panelEntries() {
+			if p.agent != nil {
+				names = append(names, p.agent.Name)
 			}
-			if r.item != nil {
-				t.Fatalf("a fold under a thread: %+v", r.item)
+			if p.item != nil {
+				t.Fatalf("a fold in a thread's panel: %+v", p.item)
 			}
 		}
 		return strings.Join(names, " ")
@@ -526,39 +535,5 @@ func TestThreadRowsAreAgentsThenShellsAndHoldStill(t *testing.T) {
 		if got := order(); got != want {
 			t.Fatalf("with %s back home: %q", id, got)
 		}
-	}
-}
-
-// The desk does not follow onto a fold line: resting on "2 shells" pulls
-// nothing and releases nothing; Enter unfolds it.
-func TestTheDeskDoesNotFollowOntoAFoldLine(t *testing.T) {
-	m, f := deskModel()
-	st := &m.envs[0].state
-	for _, id := range []string{"l1", "l2"} {
-		st.Agents = append(st.Agents, proto.AgentView{Agent: model.Agent{ID: id, WorkspaceID: "main", Name: "shell-" + id, Lifecycle: model.LifecycleShell, PaneID: "%" + id}, Workspace: "main"})
-	}
-	onDeskAs(m, "a3", "@1")
-	fold := -1
-	for i, r := range m.rows {
-		if r.item != nil && r.item.kind == "shells" {
-			fold = i
-		}
-	}
-	if fold < 1 {
-		t.Fatalf("no fold line: %v", rowKeys(m))
-	}
-	m.cursor = fold - 1
-	m.afterMove()
-	f.calls = nil
-	for m.cursor != fold {
-		cmd := moveDown(m)
-		run(m, cmd)
-	}
-	if len(f.calls) != 0 {
-		t.Fatalf("a rest on the fold line called %v", f.methods())
-	}
-	press(m, "enter")
-	if !m.opened[m.rows[fold].item.fold] {
-		t.Fatal("enter did not unfold")
 	}
 }

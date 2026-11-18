@@ -60,7 +60,7 @@ type Tmux struct {
 	ReturnKey   string `toml:"return_key"`  // documentation of the prefix binding that runs `eg back`
 	Style       *bool  `toml:"style"`       // on a server of eg's own: hide the status line and bind the return key (default true)
 	DeskWidth   int    `toml:"desk_width"`  // columns eg keeps beside the stage on its desk (default 48)
-	Sidebar     string `toml:"sidebar"`     // "state" groups the list by what needs you, else by host and workspace
+	Sidebar     string `toml:"sidebar"`     // ignored: the list is by state; read so a config that sets it still loads
 }
 
 // Styled says whether eg sets up its own tmux server's look and keys.
@@ -144,7 +144,7 @@ var Actions = []string{
 	"thread.review", "thread.diff", "thread.comment", "thread.hold",
 	"window.close", "window.rename", "window.move_up", "window.move_down",
 	"prompt.focus",
-	"view.filter", "view.column", "view.sidebar", "view.panel", "view.drawer", "view.drawer_tab", "panel.enter", "panel.leave", "view.attention", "view.messages", "view.refresh",
+	"view.filter", "view.column", "view.panel", "view.drawer", "panel.enter", "panel.leave", "view.attention", "view.messages", "view.refresh",
 	"palette.open", "help.toggle", "app.quit", "host.toggle", "open.dir",
 }
 
@@ -160,7 +160,7 @@ func DefaultKeys() map[string][]string {
 		"shell.new": {"c"}, "agent.resume": {}, "workspace.new": {}, "thread.new": {"t"}, "thread.launch": {},
 		"window.close": {}, "thread.shell": {"s"}, "window.rename": {}, "window.move_up": {}, "window.move_down": {},
 		"prompt.focus": {"i", "m"},
-		"view.filter":  {"/"}, "view.column": {}, "view.sidebar": {"L"}, "view.panel": {"|"}, "view.drawer": {"_"}, "view.drawer_tab": {"`"}, "panel.enter": {"l", "right"}, "panel.leave": {"h", "left"}, "view.attention": {}, "view.messages": {}, "view.refresh": {},
+		"view.filter":  {"/"}, "view.column": {}, "view.panel": {"|"}, "view.drawer": {"_"}, "panel.enter": {"l", "right"}, "panel.leave": {"h", "left"}, "view.attention": {}, "view.messages": {}, "view.refresh": {},
 		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "host.toggle": {"tab", "z"}, "open.dir": {},
 		"service.tunnel": {},
 	}
@@ -367,9 +367,6 @@ func merge(cfg *Config, f Config, meta toml.MetaData) {
 	}
 	if set("tmux", "desk_width") {
 		cfg.Tmux.DeskWidth = f.Tmux.DeskWidth
-	}
-	if set("tmux", "sidebar") {
-		cfg.Tmux.Sidebar = f.Tmux.Sidebar
 	}
 	if set("defaults", "profile") {
 		cfg.Defaults.Profile = f.Defaults.Profile

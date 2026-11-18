@@ -180,9 +180,6 @@ func TestFooterKeysFollowTheSelection(t *testing.T) {
 	sel(func(r row) bool { return r.agent != nil && r.agent.ID == "a3" })
 	check("  enter open  p pull  f attach")
 	inHelp()
-	sel(func(r row) bool { return r.wsID == "ws1" })
-	check("  enter open  t thread  c shell")
-	inHelp()
 	m.setFocus(focusPrompt)
 	check("")
 	// Outside tmux the desk's keys do not apply, so they are not named.
@@ -209,11 +206,11 @@ func TestFooterDropsWholeKeys(t *testing.T) {
 // not at all where that one does not apply.
 func TestFooterNamesASharedKeyForItsRow(t *testing.T) {
 	m, _, _ := serviceModel(t)
-	selectItem(t, m, func(it *item) bool { return it.kind == "service" && it.thread == "" })
+	selectItem(t, m, func(it *item) bool { return it.kind == "service" && it.thread == "fix-login" })
 	m.setFocus(focusList)
 	m.flash = ""
-	if got := footerLine(m); !strings.Contains(got, "t tunnel") || strings.Contains(got, "t thread") {
-		t.Fatalf("on a service: %q", got)
+	if got := footerLine(m); m.keyAction(m.keys["t"]) != "service.tunnel" || strings.Contains(got, "t thread") {
+		t.Fatalf("on a service t is the tunnel: %q", got)
 	}
 	m.envs[0].Box = nil // the tunnel does not apply here, and t still means it
 	if got := footerLine(m); strings.Contains(got, "t tunnel") || strings.Contains(got, "t thread") {

@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/nornscode/egdir/internal/model"
 	"github.com/nornscode/egdir/internal/proto"
 )
@@ -29,7 +31,7 @@ func TestUnderThread(t *testing.T) {
 	}
 }
 
-// A thread's windows read as what they are under it: claude, claude 2,
+// A thread's windows read as what they are in its panel: claude, claude 2,
 // codex, shell; a thread opened before keeps its windows' full names.
 func TestThreadRowsReadAsWhatTheyAre(t *testing.T) {
 	st := mixedState()
@@ -46,17 +48,19 @@ func TestThreadRowsReadAsWhatTheyAre(t *testing.T) {
 	}
 	m, _ := testModel(st)
 	press(m, "esc")
-	v := strings.Join(view(m), "\n")
+	selectRow(t, m, "thread:box/th2")
+	v := ansi.Strip(m.panelText(40))
 	for _, row := range []string{"○ claude ", "○ claude 2 ", "○ codex ", "$ shell "} {
 		if !strings.Contains(v, row) {
-			t.Fatalf("no row %q:\n%s", row, v)
+			t.Fatalf("no line %q:\n%s", row, v)
 		}
 	}
 	if strings.Contains(v, "desk-K/") {
-		t.Fatalf("a row repeats its thread's name:\n%s", v)
+		t.Fatalf("a line repeats its thread's name:\n%s", v)
 	}
 	// fix-login was opened before: its agent and shell keep their names.
-	if !strings.Contains(v, "fix-login-sh") || strings.Count(v, "fix-login") < 3 {
+	selectRow(t, m, "thread:box/th1")
+	if v := ansi.Strip(m.panelText(40)); !strings.Contains(v, "fix-login-sh") {
 		t.Fatalf("an old thread's windows:\n%s", v)
 	}
 }
