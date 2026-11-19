@@ -19,7 +19,7 @@ egdir status                       windows: name, state, thread, dir, idle time,
                                    a running service of a workspace (a component of its egdir.json with run,
                                    listening under one of its panes) follows the windows as WORKSPACE/COMPONENT:
                                    state running or ready, its checkout, and the port in the last column
-egdir threads                      threads: name, workspace, branch, open or closed, dir;
+egdir threads                      threads: name, workspace, branch, open, settled, or archived, dir;
                                    the supervisor's records plus each workspace folder's threads/,
                                    ~/work folders included whether or not their session is open
 egdir tail <window> [lines]        what a window shows now
@@ -74,7 +74,12 @@ with no worktrees or agent yet, and `eg thread start THREAD` opens it.
 `eg thread shell THREAD` opens the thread's shell, `THREAD/shell`, in its
 first worktree with the ports and database URLs of the services it owns,
 or names the one open. `eg thread resume THREAD` starts a stopped workspace and resumes the thread's
-agents; `ls|show|close|log` as before. A thread whose agent stopped with a
+agents; `ls|show|log` as before. `eg thread settle THREAD` says its work
+is done: its windows close and its services stop, and its worktrees,
+branch, and clones stay to review and push; a resume or an agent run in
+it again wakes it. `eg thread archive THREAD` puts it away, settled or
+not: its worktrees and clones go too, the branch stays, and the lists
+leave it out. A thread whose agent stopped with a
 diff that moved since it was last reviewed is in review: `eg attention`
 lists it apart, `eg thread diff THREAD` prints the diff, and `eg thread
 comment THREAD [FILE:LINE] TEXT` and `eg thread hold THREAD [NOTE]` answer
@@ -83,8 +88,8 @@ returns from an agent to it, with no supervisor needed. The TUI is the
 list and the footer; there is no prompt line and no conversation panel. Inside
 tmux its window is a desk: Enter on an agent or shell pulls its real pane
 beside `eg` with the keys (a box's, from a laptop, as a pane running the
-ssh attach), `n` pulls the next agent that needs a person, `x` closes the
-selected thread after a y, `c` opens a shell named `shell` in the selected
+ssh attach), `n` pulls the next agent that needs a person, `x` settles the
+selected thread after a y (on a settled one, archives it), `c` opens a shell named `shell` in the selected
 thread or workspace, and `eg desk pull|release AGENT`
 and `eg desk clear` do the same from a shell; `r` pulls the next thread in
 review with its diff in a pane beside it, and `eg desk diff THREAD` opens
@@ -103,7 +108,7 @@ stops the services and the workspace's Postgres, each on a port from one
 counter per host; `eg workspace snapshot NAME` refreshes the
 `<db>_template` threads clone from; `eg thread serve THREAD` gives a thread
 its own copy in its worktree, in a window `<thread>-<component>`, on its own
-port and a `<db>_<thread>` clone, which `eg thread close` stops and drops;
+port and a `<db>_<thread>` clone, which `eg thread settle` stops and `eg thread archive` drops;
 `eg thread pr THREAD` pushes the branch and opens a draft PR per repository
 it changed; `eg tunnel WORKSPACE/COMPONENT` carries a service's port to a
 laptop. A service window is a log, not an agent: do not type into it. The

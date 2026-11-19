@@ -23,7 +23,7 @@ Commands:
                                 a window outside '$SESSION' shows as <session>:<window>
                                 a running service of a workspace follows its windows as
                                 <workspace>/<component>: running or ready, its checkout, its port
-  threads                       threads: name, workspace, branch, open or closed, dir
+  threads                       threads: name, workspace, branch, open, settled, or archived, dir
                                 the supervisor's records plus each workspace folder's threads/,
                                 ~/work folders included whether or not their session is open
   tail <window> [lines]         what a window shows now (default 40 lines)

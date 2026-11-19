@@ -96,13 +96,13 @@ requests.
   `serve` runs `run` and not `setup`: migrations for the thread's own
   schema changes are the agent's job, and `setup` with its dependency
   fetch would make `serve` take minutes. The row appears under
-  the thread. `eg thread close` stops owned services and drops the cloned
-  databases. Nothing is owned that nobody asked for.
+  the thread. `eg thread settle` stops owned services and keeps the
+  cloned databases; `eg thread archive` drops them. Nothing is owned that nobody asked for.
 - As built (slice C): with no components named, `serve` starts every
   service whose repository the thread has a worktree of. A clone that
   exists is kept, so serving again after a stop keeps the thread's data;
   the clones a thread made are listed beside the env files
-  (`<thread id>.clones`), and close drops exactly those, starting a
+  (`<thread id>.clones`), and archive drops exactly those, starting a
   stopped Postgres container for the drop and stopping it again.
   `<db>_<thread>` must fit Postgres's 63 characters, or `serve` says so.
   `workspace down` with nothing named keeps the Postgres while a thread's

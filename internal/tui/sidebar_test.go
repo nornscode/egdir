@@ -14,11 +14,13 @@ import (
 )
 
 // The list is threads as cards, and a window outside any thread as a row
-// of its own only while it needs you or works; Settled is threads alone,
-// folded behind its count until it is opened.
+// of its own only while it needs you or works; an idle thread is in Idle,
+// and one you settled in Settled, folded behind its count until it is opened.
 func TestSidebarByState(t *testing.T) {
 	st := mixedState()
-	st.Threads = append(st.Threads, proto.ThreadView{Thread: model.Thread{ID: "th2", WorkspaceID: "main", Name: "old", CreatedAt: time.Now().Add(-time.Hour)}, Workspace: "main", Activity: model.ActivityIdle})
+	st.Threads = append(st.Threads,
+		proto.ThreadView{Thread: model.Thread{ID: "th2", WorkspaceID: "main", Name: "old", CreatedAt: time.Now().Add(-time.Hour), SettledAt: time.Now()}, Workspace: "main", Activity: model.ActivityDone},
+		proto.ThreadView{Thread: model.Thread{ID: "th3", WorkspaceID: "main", Name: "quiet", CreatedAt: time.Now().Add(-time.Minute)}, Workspace: "main", Activity: model.ActivityIdle})
 	st.Agents = append(st.Agents, proto.AgentView{Agent: model.Agent{ID: "a9", WorkspaceID: "main", Name: "quiet", Profile: "claude", Lifecycle: model.LifecycleLive}, Workspace: "main", Activity: model.ActivityIdle})
 	m, _ := testModel(st)
 	m.opened = nil
@@ -37,7 +39,7 @@ func TestSidebarByState(t *testing.T) {
 		}
 		return strings.Join(out, " ")
 	}
-	want := "group:needs you agent:a4 spacer group:working agent:a3 spacer thread:box/th1 card:name card:meta spacer group:settled"
+	want := "group:needs you agent:a4 spacer group:working agent:a3 spacer thread:box/th1 card:name card:meta spacer group:idle thread:box/th3 card:name card:meta spacer group:settled"
 	if got := keys(); got != want {
 		t.Fatalf("rows\n got %s\nwant %s", got, want)
 	}
@@ -94,10 +96,10 @@ func TestNarrowQuestion(t *testing.T) {
 			m.cursor = i
 		}
 	}
-	m.openPrompt(promptCloseThread)
+	m.openPrompt(promptArchiveThread)
 	lines := strings.Split(m.View().Content, "\n")
 	text := strings.Join(lines, " ")
-	for _, want := range []string{"branch stays", "y to close"} {
+	for _, want := range []string{"branch stays", "y to archive"} {
 		if !strings.Contains(strings.Join(strings.Fields(ansi.Strip(text)), " "), want) {
 			t.Fatalf("no %q in\n%s", want, strings.Join(lines, "\n"))
 		}

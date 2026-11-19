@@ -54,7 +54,7 @@ func fakeState() proto.State {
 				Workspace: "main", Activity: model.ActivityWorking, Agents: 2},
 			{Thread: model.Thread{ID: "th_mig", WorkspaceID: "ws1", Name: "migrate", Branch: "migrate", Dir: "/work/threads/migrate", Components: []string{"norns", "web"}, CreatedAt: t0.Add(-30 * time.Minute)},
 				Workspace: "norns-dev", Activity: model.ActivityWaiting, Attention: model.AttentionWaiting, Agents: 1, Waiting: "Claude needs your permission to use Bash", Ask: ask},
-			{Thread: model.Thread{ID: "th_old", WorkspaceID: "main", Name: "old-work", Branch: "old-work", CreatedAt: t0.Add(-3 * 24 * time.Hour), ClosedAt: t0.Add(-24 * time.Hour)},
+			{Thread: model.Thread{ID: "th_old", WorkspaceID: "main", Name: "old-work", Branch: "old-work", CreatedAt: t0.Add(-3 * 24 * time.Hour), ArchivedAt: t0.Add(-24 * time.Hour)},
 				Workspace: "main", Activity: model.ActivityDone},
 		},
 		Agents: []proto.AgentView{
@@ -282,8 +282,16 @@ func TestThreadShow(t *testing.T) {
 	}
 	buf.Reset()
 	printThread(&buf, st, st.Threads[2])
-	if out := buf.String(); !strings.Contains(out, "  closed     ") || !strings.Contains(out, "  no windows\n") {
-		t.Fatalf("closed thread:\n%s", out)
+	if out := buf.String(); !strings.Contains(out, "  archived   ") || !strings.Contains(out, "  no windows\n") {
+		t.Fatalf("archived thread:\n%s", out)
+	}
+	// A settled thread says so, open and listed.
+	settled := st.Threads[0]
+	settled.SettledAt = settled.CreatedAt.Add(time.Hour)
+	buf.Reset()
+	printThread(&buf, st, settled)
+	if out := buf.String(); !strings.Contains(out, "  state      settled") || !strings.Contains(out, "  settled    ") {
+		t.Fatalf("settled thread:\n%s", out)
 	}
 }
 
@@ -307,7 +315,7 @@ func TestFindThread(t *testing.T) {
 	if got, err := findThread(st, "norns-dev/fix-login"); err != nil || got.ID != "th_fix2" {
 		t.Fatalf("qualified ref: %v %v", got.ID, err)
 	}
-	st.Threads[3].ClosedAt = t0
+	st.Threads[3].ArchivedAt = t0
 	if got, err := findThread(st, "fix-login"); err != nil || got.ID != "th_fix" {
 		t.Fatalf("open thread should win: %v %v", got.ID, err)
 	}
@@ -545,7 +553,7 @@ func TestLimitArg(t *testing.T) {
 }
 
 func TestUsageMentionsThreadsAndWorkspaces(t *testing.T) {
-	for _, want := range []string{"eg thread new NAME [-w WORKSPACE] [-r REPO]...", "eg thread resume THREAD", "eg thread ls", "eg thread show THREAD", "eg thread log THREAD [N]", "eg thread close THREAD", "eg log AGENT [N]"} {
+	for _, want := range []string{"eg thread new NAME [-w WORKSPACE] [-r REPO]...", "eg thread resume THREAD", "eg thread ls", "eg thread show THREAD", "eg thread log THREAD [N]", "eg thread settle THREAD", "eg thread archive THREAD", "eg log AGENT [N]"} {
 		if !strings.Contains(usage, want) {
 			t.Errorf("usage lacks %q", want)
 		}

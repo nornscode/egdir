@@ -139,7 +139,7 @@ var Actions = []string{
 	"nav.down", "nav.up", "nav.top", "nav.bottom", "nav.page_down", "nav.page_up",
 	"agent.enter", "agent.focus", "agent.last", "agent.next_attention", "agent.interrupt", "agent.ack",
 	"desk.pull", "desk.release", "desk.clear",
-	"shell.new", "agent.resume", "workspace.new", "workspace.start", "workspace.stop", "workspace.rm", "thread.new", "thread.launch", "thread.resume", "thread.shell", "thread.close", "thread.pr",
+	"shell.new", "agent.resume", "workspace.new", "workspace.start", "workspace.stop", "workspace.rm", "thread.new", "thread.launch", "thread.resume", "thread.shell", "thread.settle", "thread.archive", "thread.pr",
 	"service.tunnel",
 	"thread.review", "thread.diff", "thread.comment", "thread.hold",
 	"window.close", "window.rename", "window.move_up", "window.move_down",
@@ -155,7 +155,7 @@ func DefaultKeys() map[string][]string {
 		"nav.page_down": {"ctrl+d", "pgdown"}, "nav.page_up": {"ctrl+u", "pgup"},
 		"agent.enter": {"enter"}, "agent.focus": {}, "agent.last": {}, "agent.next_attention": {"n"},
 		"agent.interrupt": {}, "agent.ack": {}, "desk.pull": {}, "desk.release": {},
-		"thread.review": {"r"}, "thread.diff": {"d"}, "thread.comment": {}, "thread.hold": {}, "thread.close": {"x"},
+		"thread.review": {"r"}, "thread.diff": {"d"}, "thread.comment": {}, "thread.hold": {}, "thread.settle": {"x"}, "thread.archive": {},
 		"shell.new": {"c"}, "agent.resume": {}, "workspace.new": {}, "thread.new": {"t"}, "thread.launch": {},
 		"window.close": {}, "thread.shell": {"s"}, "window.rename": {}, "window.move_up": {}, "window.move_down": {},
 		"view.filter": {"/"}, "view.column": {}, "view.panel": {"|"}, "view.drawer": {"_"}, "panel.enter": {"l", "right"}, "panel.leave": {"h", "left"}, "view.attention": {}, "view.messages": {"m"}, "view.refresh": {},
@@ -243,9 +243,21 @@ func loadFile(path string) (Config, error) {
 		}
 		return cfg, fmt.Errorf("%s: unknown key(s) %s; see examples/eg.toml for the keys that exist", path, strings.Join(names, ", "))
 	}
+	// Closing a thread became settling it, 2026-11-18.
+	renamed := false
+	if keys, ok := userKeys["thread.close"]; ok {
+		delete(userKeys, "thread.close")
+		if _, both := userKeys["thread.settle"]; !both {
+			userKeys["thread.settle"] = keys
+		}
+		renamed = true
+	}
 	// Merge: scalars that were set win; maps merge per entry.
 	merge(&cfg, fileCfg, meta)
 	cfg.Warnings = legacy(&cfg, fileCfg, meta)
+	if renamed {
+		cfg.Warnings = append(cfg.Warnings, `[keys] "thread.close" is now "thread.settle"; rename it in `+path)
+	}
 	return cfg, cfg.Validate()
 }
 

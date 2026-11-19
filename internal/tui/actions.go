@@ -218,7 +218,8 @@ func (m *Model) actions() []Action {
 			ws := m.selectedWorkspace()
 			return m.call(m.env(), "workspace.snapshot", proto.WorkspaceSnapshotParams{WorkspaceRef: proto.WorkspaceRef{Workspace: ws.ID}}, nil, ws.Name+"'s templates are its live data now")
 		}},
-		{"thread.close", "Close the thread (asks first): its windows close, its worktrees go, its branch stays", needsThread, (*Model).closeThread},
+		{"thread.settle", "Settle the thread (asks first): its windows close and its services stop, its worktrees stay; on a settled thread, archive it", needsThread, (*Model).settleThread},
+		{"thread.archive", "Archive the thread (asks first): its windows close, its worktrees go, its branch stays, and it leaves the list", needsThread, (*Model).archiveThread},
 		{"thread.review", "Next thread in review: its agent comes onto the desk with its diff beside it", func(m *Model) (bool, string) {
 			if len(m.reviewHits()) == 0 {
 				return false, "nothing to review"
@@ -314,7 +315,7 @@ func (m *Model) actions() []Action {
 			}
 			return true, ""
 		}, (*Model).resumeThread},
-		{"window.close", "Close the window (asks first); a gone window's record is forgotten; on a thread's row, close the thread; on a workspace's row, stop it", func(m *Model) (bool, string) {
+		{"window.close", "Close the window (asks first); a gone window's record is forgotten; on a thread's row, settle the thread; on a workspace's row, stop it", func(m *Model) (bool, string) {
 			if m.selectedThread() != nil {
 				return true, ""
 			}
@@ -327,7 +328,7 @@ func (m *Model) actions() []Action {
 			return needsAgent(m)
 		}, func(m *Model) tea.Cmd {
 			if m.selectedThread() != nil {
-				return m.closeThread()
+				return m.settleThread()
 			}
 			if m.selected() == nil && m.selectedWorkspace() != nil {
 				return m.openPrompt(promptStopWorkspace)

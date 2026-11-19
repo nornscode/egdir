@@ -282,9 +282,9 @@ func TestConfirmInAPopup(t *testing.T) {
 				m.cursor = i
 			}
 		}
-		run(m, m.openPrompt(promptCloseThread))
+		run(m, m.openPrompt(promptArchiveThread))
 		text := strings.Join(screen, "\n")
-		for _, want := range []string{"close thread fix-login?", "the branch stays", "y close", "n keep it"} {
+		for _, want := range []string{"archive thread fix-login?", "the branch stays", "y archive", "n keep it"} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("no %q in\n%s", want, text)
 			}
@@ -292,8 +292,8 @@ func TestConfirmInAPopup(t *testing.T) {
 		if m.mode != modeNav {
 			t.Fatalf("%s: eg's footer asked too: mode %v", key, m.mode)
 		}
-		if _, closed := f.last("thread.close"); closed != (key == "y") {
-			t.Fatalf("%s: thread.close called %v: %v", key, closed, f.methods())
+		if _, closed := f.last("thread.archive"); closed != (key == "y") {
+			t.Fatalf("%s: thread.archive called %v: %v", key, closed, f.methods())
 		}
 	}
 }

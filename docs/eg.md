@@ -133,8 +133,12 @@ or `ctrl+p`) makes a workspace, `t` a thread in the workspace it asks for
 with a shell and no agent, an agent in it. Text for an agent is typed in
 its own pane: Enter puts the keys there.
 
-The list is threads as cards, in three groups: needs you, working, and
-settled, which is folded behind its count until Enter opens it. A window
+The list is threads as cards, in four groups: needs you, working, idle,
+and settled, which is folded behind its count until Enter opens it. A
+thread is settled only when you settle it (`x`, or `eg thread settle`):
+its windows close and its services stop, and its worktrees stay to read,
+review, and push; `thread.resume`, or an agent run in it, wakes it. An
+idle thread is one you still owe a prompt or a settle. A window
 outside any thread is a row of its own only while it needs you or works.
 A card's windows and its own services are in the panel at the right of
 the desk; `l` moves the cursor into it and `h` back. A workspace has no
@@ -142,7 +146,7 @@ row: `t` asks for one, and the palette starts, stops (`workspace.stop`,
 after a `y`), and forgets (`workspace.rm`) the selected card's. Enter on a
 thread of a stopped workspace starts the workspace and resumes that
 thread's agents in one step (`thread.resume`). Nothing eg does deletes a
-folder. Closed threads are not shown.
+folder. Archived threads are not shown.
 
 The column is read a hundred times a day, so it carries only what changes
 what you do next:
@@ -219,9 +223,10 @@ reasons.
   cloned as `<db>_<thread>` from the template (63 characters at most). With
   none named it serves every service the thread has a worktree for. A
   clone that exists is kept, so serving again keeps the thread's data.
-  Otherwise a thread borrows the workspace's services. `eg thread close`,
-  or the thread's directory vanishing, stops its copies and drops exactly
-  the clones it made.
+  Otherwise a thread borrows the workspace's services. `eg thread settle`
+  stops its copies and keeps the clones; `eg thread archive`, or the
+  thread's directory vanishing, stops them and drops exactly the clones it
+  made.
 - `eg thread pr THREAD` pushes the branch in each repository the thread
   changed and opens one draft pull request there with `gh`, titled after
   the thread, the agent's last message as the body, against the default
@@ -319,7 +324,7 @@ palette by its id, where `[keys]` in eg.toml can bind it.
 | `n`            | next thread that needs you, then next window outside a thread; inside tmux its pane comes onto the desk; threads in review are `r`'s |
 | `r`            | next thread in review: inside tmux its agent comes onto the desk and its diff opens beside it |
 | `d`            | the thread's diff in a pane on the desk, since you last reviewed it; `thread.comment` and `thread.hold` are in the palette |
-| `x`            | close the thread, after a y that names it: its windows close, its worktrees go, its branch stays |
+| `x`            | settle the thread, after a y that names it: its windows close and its services stop, its worktrees stay; on a settled thread, archive it: its worktrees go, its branch stays |
 | `1` `2` `3`, `y` `n` | answer an open permission ask (shown above the footer); `y` and `n` only while one is open |
 | `tab`, `z`     | fold or unfold this level: the host, workspace, or thread under the cursor (on a window, what holds it) |
 | `t`            | a new thread, in the launcher: which workspace (the selected thread's first; one alone is not asked), then its name, then its agent's profile, model, and first message: worktrees and the agent |
@@ -346,8 +351,9 @@ here, and again closes it), `open.dir`, `view.refresh`, and every
 
 There is no pane mirror, no conversation panel, and the supervisor has
 no screen stream: an agent is its own pane, on the desk or attached. The
-input box, its menus, and `AskUserQuestion`'s options are answered there. Closing a thread from the TUI asks first, naming the thread, and
-runs `thread.close`. A yes-or-no question (close, stop, forget) opens in
+input box, its menus, and `AskUserQuestion`'s options are answered there. Settling or archiving a thread from the TUI asks first, naming the
+thread, and runs `thread.settle` or `thread.archive`. A yes-or-no question
+(settle, archive, close, stop, forget) opens in
 a small popup over the desk, `y` or `n`, and on the footer line where no
 popup can open.
 
@@ -461,7 +467,7 @@ plans one from a shell. Its card says planned, and
 Enter on it (`thread.start`, or `eg thread start THREAD`) opens it as
 `thread new` would, with the repositories and profile it recorded. So
 five can be written in the morning and started at the pace you can
-review them. Closing a planned thread drops it.
+review them. Archiving a planned thread drops it.
 
 ### Making things, in order
 
@@ -644,7 +650,8 @@ marker, never a stalled supervisor. Event types are `agent.changed`,
 `window.move`, `workspace.new {name, dir, repos}`, `workspace.start`,
 `workspace.stop`, `workspace.rm` (each `{workspace}`; `rm` answers with
 the kept `volume`), `workspace.up`,
-`workspace.down`, `workspace.snapshot`, `thread.new`, `thread.close`,
+`workspace.down`, `workspace.snapshot`, `thread.new`, `thread.settle`, `thread.archive` (`thread.close`, its
+old name, still answers),
 `thread.resume`, `thread.start`, `thread.serve {thread, components, wait}`, `thread.pr`,
 `thread.list`, `thread.diff`, `thread.comment`, `thread.hold`,
 `desk.diff`, `transcript.read`,

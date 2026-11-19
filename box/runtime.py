@@ -129,6 +129,18 @@ def threads():
     return found
 
 
+def archived(record):
+    """An archived thread's record; closed_at is what archived_at was called before."""
+    return bool(record.get("archived_at") or record.get("closed_at"))
+
+
+def thread_state(record):
+    """open, settled (its windows stopped, its worktrees kept), or archived."""
+    if archived(record):
+        return "archived"
+    return "settled" if record.get("settled_at") else "open"
+
+
 def thread_of(path, workspace_id, records):
     """The name of the open thread of workspace_id whose directory holds path, or "".
     Paths compare as POSIX paths, since container paths are read from the host; the
@@ -136,7 +148,7 @@ def thread_of(path, workspace_id, records):
     cwd = PurePosixPath(path)
     best, depth = "", -1
     for record in records:
-        if record.get("closed_at") or record.get("workspace_id", workspace_id) not in (workspace_id, ""):
+        if archived(record) or record.get("workspace_id", workspace_id) not in (workspace_id, ""):
             continue
         root = PurePosixPath(record["dir"])
         if (cwd == root or root in cwd.parents) and len(root.parts) > depth:
@@ -207,7 +219,7 @@ def session_threads(sname, sessions, found):
 
 
 def thread_rows(found=None, workspaces=None, sessions=None):
-    """One row per thread for `egdir threads`: name, workspace, branch, open or closed, dir.
+    """One row per thread for `egdir threads`: name, workspace, branch, open, settled, or archived, dir.
     A managed workspace shows by name, a host workspace by its session; any other id as itself.
     Threads are the supervisor's records plus the threads/ directories of each session's folder."""
     names = {w.get("id"): w["name"] for w in (records() if workspaces is None else workspaces)}
@@ -218,7 +230,7 @@ def thread_rows(found=None, workspaces=None, sessions=None):
         workspace = record.get("workspace_id") or "main"
         label = names.get(workspace) or session_holding(record["dir"], sessions) or workspace
         rows.append((record["name"], label, record.get("branch") or record["name"],
-                     "closed" if record.get("closed_at") else "open", record["dir"]))
+                     thread_state(record), record["dir"]))
     return sorted(rows, key=lambda row: (row[0], row[1]))
 
 
@@ -1128,7 +1140,7 @@ def main():
     sub.add_parser("list", help="all workspaces").add_argument("--json", action="store_true")
     sub.add_parser("recipes", help="recipes installed on this host")
     sub.add_parser("status", help="window rows of running workspaces, tab separated, for egdir status")
-    sub.add_parser("threads", help="thread records: name, workspace, branch, open or closed, dir")
+    sub.add_parser("threads", help="thread records: name, workspace, branch, open, settled, or archived, dir")
     thread_of_parser = sub.add_parser("thread-of", help="the thread whose directory holds a path, or -")
     thread_of_parser.add_argument("path")
     thread_of_parser.add_argument("--workspace", default=MAIN, help="workspace id or host session the path belongs to (default main)")

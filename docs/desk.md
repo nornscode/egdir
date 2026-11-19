@@ -121,7 +121,7 @@ splits over eg's buffers; slice A is the frame.
   on the server.
 - **`Agent.Desk` is the desk's window id** while the agent is on one,
   recomputed every poll and never stored.
-- **Window operations respect the desk.** Kill and thread close kill the
+- **Window operations respect the desk.** Kill, thread settle, and thread archive kill the
   pane, never the desk window. Rename sets `@eg_name` and the window
   takes the name on release. Move refuses until the agent is released.
 
@@ -552,7 +552,7 @@ broken out and split again. A box's attach or a diff runs in the stage's
 own pane (`respawn-pane`), followed by `eg stage --then`, which keeps the
 pane as the stage when it is the last one beside eg and closes it if not,
 so a pager quitting or an ssh ending moves nothing either; a kill or a
-thread close of the last pane respawns it as the stage. The window
+thread settle of the last pane respawns it as the stage. The window
 carries `@eg_staged` while eg keeps a stage: the poll puts back a stage
 closed by hand and takes away one whose eg died, and quitting unsets it
 first. From a plain terminal the window opens as the stage and eg splits
@@ -620,7 +620,8 @@ The layout, after T3 Code's. It began as an alternative behind `L`; the
 list by place is gone, and `[tmux] sidebar` is read and ignored.
 
 - The list holds threads and nothing else, in three groups: what needs
-  you, what is working, and what has settled (folded behind its count).
+  you, what is working, what is idle, and what you settled (folded
+  behind its count).
   A thread is a card: its workspace (and host, when there are two) with
   its state as a rune and a word and its age; its name, with ↗ for a PR;
   its branch, lines added and removed against main (read once per card,
@@ -628,9 +629,8 @@ list by place is gone, and `[tmux] sidebar` is read and ignored.
   shell); and for one that needs you, what it waits on. Only the selected
   card is filled; one that needs you has a rail in its state's colour.
   The marks are ◆ waiting, ✕ failed, ● working, ○ idle, · done, ◇
-  interrupted, » review, ◌ planned. Cards never animate. A workspace with no open thread is a settled row, the place
-  to start its first one. The list is 32 columns, or `desk_width` if
-  that is less.
+  interrupted, » review, ◌ planned, · settled. Cards never animate. The
+  list is 32 columns, or `desk_width` if that is less.
 - The panel is a full-height pane at the right edge of the desk, 36
   columns, running `eg panel`; eg writes what it shows to a file. For the
   selected thread it shows its repositories with lines added and removed

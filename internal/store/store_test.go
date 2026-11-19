@@ -98,7 +98,7 @@ func TestThreadRoundTripAndAgentThreadColumns(t *testing.T) {
 	if err := s.PutThread(ctx, th); err != nil {
 		t.Fatal(err)
 	}
-	th.ClosedAt = now.Add(time.Hour)
+	th.ArchivedAt = now.Add(time.Hour)
 	th.Session = "sess-1"
 	th.PRs = []model.PR{{Component: "egdir", URL: "https://github.com/nornscode/egdir/pull/7"}}
 	if err := s.PutThread(ctx, th); err != nil {
@@ -108,7 +108,7 @@ func TestThreadRoundTripAndAgentThreadColumns(t *testing.T) {
 	if err != nil || len(got) != 1 {
 		t.Fatalf("threads: %v %v", got, err)
 	}
-	if got[0].Name != "login-bug" || len(got[0].Components) != 2 || !got[0].ClosedAt.Equal(th.ClosedAt) || got[0].Open() || got[0].Session != "sess-1" {
+	if got[0].Name != "login-bug" || len(got[0].Components) != 2 || !got[0].ArchivedAt.Equal(th.ArchivedAt) || got[0].Open() || got[0].Session != "sess-1" {
 		t.Fatalf("round trip lost something: %+v", got[0])
 	}
 	if got[0].PRFor("egdir") != "https://github.com/nornscode/egdir/pull/7" || got[0].PRFor("norns") != "" {
