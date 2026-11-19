@@ -413,8 +413,36 @@ func TestWorkspaceLifecycle(t *testing.T) {
 		t.Fatalf("thread agent: %v %+v", perr, a)
 	}
 	// A hook report names the session; the thread remembers it.
-	if perr := svc.Report(ctx, proto.ReportParams{Workspace: "stack", Window: "fix/agent", Event: "Stop", SessionID: "sess-42", At: time.Now()}); perr != nil {
+	turnAt := time.Now()
+	if perr := svc.Report(ctx, proto.ReportParams{Workspace: "stack", Window: "fix/agent", Event: "Stop", SessionID: "sess-42", At: turnAt}); perr != nil {
 		t.Fatal(perr)
+	}
+	// Later turns in the same session move the thread with its agent, and
+	// each announces the thread: a card grouped by state reads it there.
+	for _, turn := range []struct {
+		event string
+		want  model.Activity
+		att   model.Attention
+	}{{"UserPromptSubmit", model.ActivityWorking, model.AttentionNone}, {"Stop", model.ActivityIdle, model.AttentionCompleted}} {
+		events(sub)
+		turnAt = turnAt.Add(time.Second) // reports are deduplicated to the second
+		if perr := svc.Report(ctx, proto.ReportParams{Workspace: "stack", Window: "fix/agent", Event: turn.event, SessionID: "sess-42", At: turnAt}); perr != nil {
+			t.Fatal(perr)
+		}
+		var announced *proto.ThreadView
+		for drained := false; !drained; {
+			select {
+			case ev := <-sub.C:
+				if ev.Type == "thread.changed" && ev.Thread != nil && ev.Thread.ID == tv.ID {
+					announced = ev.Thread
+				}
+			default:
+				drained = true
+			}
+		}
+		if announced == nil || announced.Activity != turn.want || announced.Attention != turn.att {
+			t.Fatalf("%s announces its thread %s/%q: %+v", turn.event, turn.want, turn.att, announced)
+		}
 	}
 	if got := threadNamed(t, svc, "fix"); got.Session != "sess-42" {
 		t.Fatalf("thread session: %+v", got)
