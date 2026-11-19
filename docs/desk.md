@@ -635,13 +635,18 @@ list by place is gone, and `[tmux] sidebar` is read and ignored.
   columns, running `eg panel`; eg writes what it shows to a file. For the
   selected thread it shows its repositories with lines added and removed
   against main (`thread.stat`, read on selection, again after five
-  seconds or an agent's Stop), its agents, its shells, its services, and
-  what can be done. It is marked `@eg_panel`, and the desk never counts
+  seconds or an agent's Stop), the pull request from its branch in each
+  repository, whoever opened it (`thread.prs`, gh on the host: open,
+  draft, merged, or closed, checks passed ✓, failed ✗, and running ●, and
+  the review; read on selection, again after a minute or a Stop, kept by
+  the supervisor for 30 seconds), its agents, its shells, its services,
+  and what can be done. It is marked `@eg_panel`, and the desk never counts
   it: pulls and releases swap the stage, so it never moves.
 - eg keeps the one cursor: `l` or `→` moves it into the panel, `j` and
   `k` within it, `h` or `←` back. The desk follows it there as in the
   list. `|` folds the panel to a 4-column strip, a mark and a count for
-  its diff, agents, shells, and services, and opens it again, remembered;
+  its diff, its pull requests (↗ over ✗, ●, ✓, or their count), agents,
+  shells, and services, and opens it again, remembered;
   `l` opens a folded one. It does not open when
   the window cannot hold the list, a stage of 40, and the panel.
 - The drawer is the selected thread's shell, live, and nothing else.

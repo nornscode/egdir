@@ -137,6 +137,8 @@ type Model struct {
 	panelSel                        int
 	stats                           map[string]statEntry
 	statPending                     map[string]bool
+	prs                             map[string]prEntry // each thread's pull requests, as GitHub said (prs.go)
+	prPending                       map[string]bool
 	openPanel                       func(pane, command string, width int) (string, error)
 	// The drawer's live shell (drawershell.go): its pane, the shell it
 	// shows as "host/agent id", and the viewer it attaches to; drawerUp
@@ -1419,13 +1421,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	m.writePanel()
 	shell := m.syncShell()
-	return mm, tea.Batch(cmd, shell, m.maybeStat(), m.maybePing())
+	return mm, tea.Batch(cmd, shell, m.maybeStat(), m.maybePRs(), m.maybePing())
 }
 
 func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case statMsg:
 		m.gotStat(msg)
+		return m, nil
+	case prMsg:
+		m.gotPRs(msg)
 		return m, nil
 	case panelOpened:
 		return m, m.panelOpened(msg)
@@ -1969,6 +1974,7 @@ func (m *Model) applyEvent(e *env, ev proto.Event) {
 		}
 		if ev.Agent.ThreadID != "" && ev.Agent.Observation.Event == "Stop" {
 			delete(m.stats, e.Name+"/"+ev.Agent.ThreadID) // the panel reads its distance from main again
+			m.stalePRs(e.Name + "/" + ev.Agent.ThreadID)  // and its pull requests, which a push may have moved
 		}
 		replaced := false
 		for i := range st.Agents {

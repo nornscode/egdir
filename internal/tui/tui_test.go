@@ -36,7 +36,7 @@ func (f *fake) dial(*env) caller {
 	return func(method string, params, out any) error {
 		// The cards read their threads' distance from main in the
 		// background; a test that wants those reads gives them a reply.
-		if _, ok := f.replies[method]; method == "thread.stat" && !ok {
+		if _, ok := f.replies[method]; (method == "thread.stat" || method == "thread.prs") && !ok {
 			return nil
 		}
 		f.calls = append(f.calls, call{method, params})

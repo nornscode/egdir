@@ -202,7 +202,7 @@ func (d *Daemon) serveConn(ctx context.Context, conn net.Conn) {
 
 // concurrent are the requests that only read and may be slow: they run
 // beside the connection's others, so a desk pull does not wait behind one.
-var concurrent = map[string]bool{"thread.stat": true, "agent.peek": true}
+var concurrent = map[string]bool{"thread.stat": true, "thread.prs": true, "agent.peek": true}
 
 // serve answers one request, and logs one slow enough for a person to feel.
 func (d *Daemon) serve(ctx context.Context, w *connWriter, req proto.Request) {
@@ -514,6 +514,12 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 			return nil, perr
 		}
 		return s.ThreadStat(ctx, p)
+	case "thread.prs":
+		p, perr := decode[proto.ThreadRef](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.ThreadPRs(ctx, p)
 	case "thread.diff":
 		p, perr := decode[proto.ThreadDiffParams](req.Params)
 		if perr != nil {

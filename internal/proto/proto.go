@@ -500,6 +500,28 @@ type RepoStat struct {
 	Removed int    `json:"removed"`
 }
 
+// ThreadPRsResult is the pull request from the thread's branch in each of
+// its repositories that has one, as GitHub says now (thread.prs).
+type ThreadPRsResult struct {
+	PRs []PRStatus `json:"prs,omitempty"`
+}
+
+// PRStatus is one pull request: its state (open, merged, closed), its
+// review decision (approved, changes_requested, review_required, or ""),
+// and its checks counted by how they stand.
+type PRStatus struct {
+	Repo    string `json:"repo"`
+	Number  int    `json:"number"`
+	URL     string `json:"url"`
+	Title   string `json:"title,omitempty"`
+	State   string `json:"state"`
+	Draft   bool   `json:"draft,omitempty"`
+	Review  string `json:"review,omitempty"`
+	Passed  int    `json:"passed,omitempty"`
+	Failed  int    `json:"failed,omitempty"`
+	Pending int    `json:"pending,omitempty"`
+}
+
 // ThreadDiffResult is the diff as text, every repository's paths prefixed
 // with its name.
 type ThreadDiffResult struct {
