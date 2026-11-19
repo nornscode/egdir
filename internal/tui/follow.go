@@ -181,6 +181,23 @@ func (m *Model) settling(input func() (tea.Model, tea.Cmd)) (tea.Model, tea.Cmd)
 	return mm, tea.Batch(cmd, tea.Tick(m.settleDelay, func(time.Time) tea.Msg { return settleMsg(seq) }))
 }
 
+// refollow is the row under the cursor going away (its thread closed, its
+// window gone): the cursor landed on another row without a key, and that
+// is a rest like a move, or the desk would keep the empty stage. A list
+// that only rearranges keeps the cursor's row and does not come here.
+func (m *Model) refollow() tea.Cmd {
+	if !m.lost {
+		return nil
+	}
+	m.lost = false
+	if m.deskEnv() == nil {
+		return nil
+	}
+	m.settleSeq++
+	seq := m.settleSeq
+	return tea.Tick(m.settleDelay, func(time.Time) tea.Msg { return settleMsg(seq) })
+}
+
 // bootFollow brings the row eg starts on onto the stage, once: the desk
 // follows the cursor's rests, and the first selection is not a move. It
 // waits for both the stage and a selected row.
