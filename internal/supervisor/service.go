@@ -453,8 +453,14 @@ func (s *Service) gatherExtras(ctx context.Context) map[string]proto.Extras {
 	return out
 }
 
+// publishAgent announces an agent and, when it is in a thread, the thread
+// too: a thread's state is its agents' rolled up, and a client that groups
+// threads by state reads it from the thread. Call with s.mu held.
 func (s *Service) publishAgent(a *model.Agent) {
 	s.hub.Publish(proto.Event{Type: "agent.changed", At: s.now(), Agent: ptr(s.view(a))})
+	if t := s.threads[a.ThreadID]; t != nil {
+		s.hub.Publish(proto.Event{Type: "thread.changed", At: s.now(), Thread: ptr(s.threadView(t))})
+	}
 }
 
 func ptr[T any](v T) *T { return &v }
