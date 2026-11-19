@@ -164,6 +164,7 @@ type Model struct {
 	flashAt            time.Time
 	errText            string                   // the error above the footer, until the next key
 	messages           []message                // the last errors and flashes, oldest first
+	unread             int                      // errors since view.messages was last opened
 	paged              func(width int) []string // what the pane shows in modeHelp when no popup can
 	mode               mode
 	focus              focus

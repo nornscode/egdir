@@ -167,8 +167,10 @@ entries`); `-a` prints them there instead.
 An error is a red block above the footer, wrapped to the pane and as many
 lines as it needs, and it stays until the next key, which still does what
 it does. An action that does not apply says why the same way. The
-footer's flash is for successes. `view.messages` in the palette lists the
-last twenty errors and flashes, newest first, with their times.
+success is a toast over the foot of the list, an accent bar beside its
+text wrapped to the pane, gone after six seconds. `m` (`view.messages`)
+lists the last twenty errors and flashes, newest first, with their times;
+until it is opened the footer counts the errors since, `m 2 new`.
 
 While the selected agent has an ask open, a card sits above the footer. A
 permission ask shows the tool, its argument, and the answers: `1` allow,

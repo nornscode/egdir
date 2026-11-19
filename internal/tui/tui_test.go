@@ -206,15 +206,45 @@ func TestEmptyStateIsTwoKeys(t *testing.T) {
 	}
 }
 
-// A fresh flash takes the room of the row's keys; ? and q stay.
-func TestFooterKeepsTwoKeysBesideAFlash(t *testing.T) {
+// A fresh flash is a toast over the foot of the list, wrapped whole in a
+// narrow pane; the footer keeps its keys. Errors are counted there until m
+// opens the messages.
+func TestFlashIsAToastAndErrorsAreCounted(t *testing.T) {
 	m := mixedModel()
+	m.width = 24
 	press(m, "esc")
 	m.flash = ""
-	m.Update(flashMsg("opened fix-login"))
+	m.Update(flashMsg("opened settle-thread/claude in egdir"))
 	lines := view(m)
-	if got := strings.TrimSpace(lines[len(lines)-1]); got != "? help  q quit   opened fix-login" {
+	if got := strings.TrimSpace(lines[len(lines)-1]); !strings.HasPrefix(got, "? help  q quit") || strings.Contains(got, "opened") {
 		t.Fatalf("footer with a flash: %q", got)
+	}
+	var toast []string
+	for _, l := range lines {
+		if strings.Contains(l, "▌") {
+			if ansi.StringWidth(strings.TrimRight(l, " ")) > 24 {
+				t.Fatalf("not wrapped: %q", l)
+			}
+			toast = append(toast, strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(ansi.Strip(l)), "▌")))
+		}
+	}
+	if strings.ReplaceAll(strings.Join(toast, " "), "- ", "-") != "opened settle-thread/claude in egdir" {
+		t.Fatalf("the toast reads %q", toast)
+	}
+	m.flashAt = time.Now().Add(-time.Hour)
+	if strings.Contains(strings.Join(view(m), "\n"), "▌") {
+		t.Fatal("the toast stays")
+	}
+	m.width = 80
+	m.Update(errMsg{errors.New("no such thread")})
+	press(m, "j")
+	if got := ansi.Strip(view(m)[m.height-1]); !strings.Contains(got, "m 1 new") {
+		t.Fatalf("footer with an unread error: %q", got)
+	}
+	press(m, "m")
+	press(m, "esc")
+	if got := ansi.Strip(view(m)[m.height-1]); strings.Contains(got, "new") {
+		t.Fatalf("m read it: %q", got)
 	}
 }
 
