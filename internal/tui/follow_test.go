@@ -556,3 +556,43 @@ func TestBootBringsTheFirstSelectionOntoTheStage(t *testing.T) {
 		}
 	}
 }
+
+// Closing the thread under the cursor lands it on another row with no key
+// pressed; the desk follows there instead of keeping the empty stage. A
+// state that only adds a row leaves the desk alone.
+func TestTheDeskFollowsWhenTheSelectedThreadCloses(t *testing.T) {
+	m, f := deskModel()
+	for i, r := range m.rows {
+		if r.thread != nil {
+			m.cursor = i
+		}
+	}
+	m.afterMove()
+	onDeskAs(m, "a1", "@1")
+	st := m.envs[0].state
+	st.Workspaces = append([]model.Workspace{}, st.Workspaces...)
+	st.Workspaces[1].Kind = "host" // its agent can come onto the desk
+	st.Agents = append([]proto.AgentView{}, st.Agents...)
+	st.Agents = append(st.Agents, proto.AgentView{Agent: model.Agent{ID: "a6", WorkspaceID: "main", Name: "extra", Profile: "claude", Lifecycle: model.LifecycleLive, PaneID: "%a6"}, Workspace: "main"})
+	_, cmd := m.Update(stateMsg{0, st})
+	run(m, cmd)
+	if _, ok := f.last("desk.pull"); ok {
+		t.Fatalf("a new row moved the desk: %v", f.methods())
+	}
+
+	st.Threads = nil
+	for i := range st.Agents {
+		if st.Agents[i].ThreadID == "th1" {
+			st.Agents[i].Lifecycle = model.LifecycleGone
+		}
+	}
+	_, cmd = m.Update(stateMsg{0, st})
+	run(m, cmd)
+	c, ok := f.last("desk.pull")
+	if !ok {
+		t.Fatalf("no pull after the thread closed: %v", f.methods())
+	}
+	if a := m.target(); a == nil || c.params.(proto.DeskParams).Agent != a.ID || !c.params.(proto.DeskParams).Follow {
+		t.Fatalf("pull %+v, cursor on %v", c.params, a)
+	}
+}

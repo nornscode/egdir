@@ -291,6 +291,11 @@ shows what the cursor is on without a keypress:
   the desk, keys staying in eg. On a thread row it is the thread's
   agent. On a workspace, host, or folded row the desk keeps what it has.
 - Enter then only moves the keys into the pane that is already there.
+- When the row under the cursor goes away (its thread closed, its window
+  gone), the row the cursor lands on counts as a rest, so closing a
+  thread brings the next one's pane rather than leaving the stage
+  blank. A list that only rearranges keeps the cursor's row and moves
+  nothing.
 - `p` pins: a pinned pane stays through selection changes and Enter, and
   only `P` or `desk.clear` releases it. The bar at the row's left shows
   pinned and following panes differently.

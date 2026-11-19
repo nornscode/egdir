@@ -199,6 +199,7 @@ type Model struct {
 	bootFollowed bool          // the row eg started on has been brought onto the stage (bootFollow)
 	settleSeq    int           // the rest timer that still counts
 	noSettle     bool          // this input already decided the desk
+	lost         bool          // the row under the cursor went away; where it landed is a rest (refollow)
 
 	tunnels map[string]*tunnelState                                 // "host/ws/port" -> the ssh -L t opened, while eg runs
 	forward func(box *remote.Target, port int) (*liveTunnel, error) // how t opens one; tests swap it
@@ -1466,7 +1467,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.envs[msg.env].Err = ""
 		}
 		m.rebuild()
-		return m, tea.Batch(m.askStage(), m.bootFollow())
+		return m, tea.Batch(m.askStage(), m.bootFollow(), m.refollow())
 	case stagedMsg:
 		cmd := m.staged(msg)
 		return m, tea.Batch(cmd, m.ensureSides(), m.bootFollow())
@@ -1490,7 +1491,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if ev.Type == "resync" {
 			return m, tea.Batch(m.reloadEnv(e, false), m.listenEnv(e))
 		}
-		return m, tea.Batch(m.listenEnv(e), m.deskChanged(before))
+		return m, tea.Batch(m.listenEnv(e), m.deskChanged(before), m.refollow())
 	case disconnect:
 		if msg.env >= len(m.envs) {
 			return m, nil
@@ -2109,6 +2110,7 @@ func (m *Model) rebuild() {
 				return
 			}
 		}
+		m.lost = true
 	}
 	if firstLoad {
 		if i := firstInteresting(rows); i >= 0 {
