@@ -1,8 +1,10 @@
 package tui
 
-// What eg has said: a success flashes in the footer and goes; an error is a
-// red block above the footer until the next key, since it can land while a
-// person types and a modal would take the keys. view.messages lists both.
+// What eg has said: a success is a toast over the foot of the list, wrapped
+// to the pane, and goes; an error is a red block above the footer until the
+// next key, since it can land while a person types and a modal would take
+// the keys. view.messages lists both, and the footer counts the errors it
+// has not shown yet.
 
 import (
 	"strings"
@@ -23,12 +25,15 @@ type message struct {
 
 func (m *Model) remember(text string, isErr bool) {
 	m.messages = append(m.messages, message{time.Now(), text, isErr})
+	if isErr {
+		m.unread++
+	}
 	if over := len(m.messages) - messagesKept; over > 0 {
 		m.messages = append([]message(nil), m.messages[over:]...)
 	}
 }
 
-// setFlash puts a success in the footer. An empty one only clears it.
+// setFlash puts up a success as a toast. An empty one only clears it.
 func (m *Model) setFlash(text string) {
 	m.flash, m.flashAt = text, time.Now()
 	if text != "" {
@@ -83,8 +88,40 @@ func (m *Model) messageLines(width int) []string {
 	return out
 }
 
-// showMessages opens the list the way help opens.
-func (m *Model) showMessages() tea.Cmd { return m.openPager(m.messageLines) }
+// showMessages opens the list the way help opens; its errors are read.
+func (m *Model) showMessages() tea.Cmd {
+	m.unread = 0
+	return m.openPager(m.messageLines)
+}
+
+// toastLines is a fresh flash as a card for a pane w wide: an accent bar
+// down its left and the text wrapped beside it, nothing cut off.
+func (m *Model) toastLines(w int) []string {
+	if !m.flashing() {
+		return nil
+	}
+	bar := keySt.Render("▌") + " "
+	var out []string
+	for _, l := range strings.Split(ansi.Wrap(m.flash, max(10, w-4), ""), "\n") {
+		out = append(out, " "+bar+strings.TrimRight(l, " "))
+	}
+	return out
+}
+
+// overToast lays the toast over the last lines of body, which is h lines w wide.
+func (m *Model) overToast(body string, w, h int) string {
+	toast := m.toastLines(w)
+	if len(toast) == 0 || h < len(toast)+2 {
+		return body
+	}
+	lines := strings.Split(body, "\n")
+	start := len(lines) - len(toast)
+	lines[start-1] = strings.Repeat(" ", w) // a blank line above it, so it reads apart from the rows
+	for i, t := range toast {
+		lines[start+i] = t + strings.Repeat(" ", max(0, w-ansi.StringWidth(t)))
+	}
+	return strings.Join(lines, "\n")
+}
 
 // shortTitle is an action's title up to its first clause: "Close the thread
 // (asks first): …" reads "Close the thread".

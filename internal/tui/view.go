@@ -15,8 +15,8 @@ import (
 )
 
 // Geometry. The footer is the line that is always there: it names ? and q,
-// the keys that matter for the selected row, and a fresh flash in their
-// place. The header is what needs you, and is not there when nothing does;
+// how many errors view.messages holds unread, and the keys that matter for
+// the selected row. A fresh flash is a toast over the foot of the list. The header is what needs you, and is not there when nothing does;
 // an ask card sits above the footer while the selected agent has one open,
 // and under it the error block, until the next key.
 
@@ -62,7 +62,7 @@ func (m *Model) View() tea.View {
 		case modePalette:
 			parts = append(parts, m.viewPalette(h))
 		default:
-			parts = append(parts, m.viewMain(h))
+			parts = append(parts, m.overToast(m.viewMain(h), m.width, h))
 		}
 	}
 	if m.showFooter() {
@@ -461,7 +461,7 @@ func (m *Model) helpLines(width int) []string {
 	b.WriteString("\n" + bold.Render(" the list") + "\n")
 	b.WriteString(" threads as cards in three groups: needs you, working, settled (folded behind its count); a window outside any thread is a row while it needs you or works\n")
 	b.WriteString(" a card's windows and services are in the panel at the right (l goes in, h comes back); " + m.keysFor("palette.open") + " opens the palette, where every command is, and the launchers that make workspaces, threads, and agents\n")
-	b.WriteString(" an error stays above the footer until the next key; view.messages lists the last twenty errors and flashes\n")
+	b.WriteString(" an error stays above the footer until the next key, a success is a toast for six seconds; m lists the last twenty of both\n")
 	b.WriteString("\n" + bold.Render(" the desk") + "\n")
 	b.WriteString(" " + m.keysFor("agent.enter") + " puts the keys in the pane beside eg, and Esc there interrupts an agent; the pane follows the cursor when it rests on an agent or shell; desk.pull pins a pane so it stays, desk.release gives one back to its window\n")
 	b.WriteString(" a permission ask is answered here with 1 2 3 or y n; any other ask in the agent's pane\n")
@@ -519,25 +519,28 @@ func (m *Model) viewFooter() string {
 	case modeHelp:
 		return dim.Render(" esc closes help")
 	}
-	// ? and q, always, and while no flash wants the room the keys that
-	// matter for the selected row.
+	// ? and q, always, the unread errors, and the keys that matter for the
+	// selected row while they fit.
 	hint := func(key, label string) string { return keySt.Render(key) + dim.Render(" "+label) }
 	keys := " " + hint(m.cfg.KeyFor("help.toggle"), "help") + "  " + hint(m.cfg.KeyFor("app.quit"), "quit")
 	if m.pendingKey != "" {
 		return ansi.Truncate(m.viewPending(), m.width, "…")
 	}
-	if !m.flashing() {
-		for _, h := range m.footerHints() {
-			more := "  " + hint(m.cfg.KeyFor(h.id), h.label)
-			if ansi.StringWidth(keys+more) > m.width {
-				break
-			}
-			keys += more
+	if m.unread > 0 {
+		key := m.cfg.KeyFor("view.messages")
+		if key == "" {
+			key = ":messages"
 		}
-		return keys
+		keys += "  " + keySt.Render(key) + " " + errSt.Render(fmt.Sprintf("%d new", m.unread))
 	}
-	room := m.width - ansi.StringWidth(keys) - 3
-	return keys + "   " + ansi.Truncate(m.flash, max(0, room), "…")
+	for _, h := range m.footerHints() {
+		more := "  " + hint(m.cfg.KeyFor(h.id), h.label)
+		if ansi.StringWidth(keys+more) > m.width {
+			break
+		}
+		keys += more
+	}
+	return keys
 }
 
 // footerActions are the actions the footer may name, in the order they
