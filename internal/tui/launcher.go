@@ -298,7 +298,8 @@ func (m *Model) pickWorkspace() tea.Cmd {
 }
 
 // newThreadIn is the launcher for a thread in workspace wsID on e: its
-// name and, on main, its projects; no agent.
+// name and, on main, its projects, then its agent's profile, model, and
+// first message, so a new thread opens working rather than settled.
 func (m *Model) newThreadIn(e *env, wsID string) tea.Cmd {
 	ws := m.workspace(e, wsID)
 	if ws == nil {
@@ -310,6 +311,11 @@ func (m *Model) newThreadIn(e *env, wsID string) tea.Cmd {
 		steps = append(steps, launchStep{Key: stepProjects, Prompt: "its projects:", Text: m.guessProject(e, wsID),
 			Hint: m.projectsHint(e, ws)})
 	}
+	// A new thread's first message is required: an agent with nothing to
+	// do sits idle, and the thread would open settled.
+	msg := messageStep()
+	msg.Optional, msg.Hint = false, "what the agent starts on"
+	steps = append(steps, m.profileStep(), m.modelStep(), msg)
 	return m.openLauncher(&launcher{
 		title: "new thread in " + ws.Name,
 		steps: steps,
@@ -318,9 +324,10 @@ func (m *Model) newThreadIn(e *env, wsID string) tea.Cmd {
 			if len(f) != 1 {
 				return func() tea.Msg { return errMsg{fmt.Errorf("a thread's name is one word, its branch")} }
 			}
-			p := proto.ThreadNewParams{Workspace: wsID, Name: f[0], Projects: strings.Fields(a[stepProjects])}
+			p := proto.ThreadNewParams{Workspace: wsID, Name: f[0], Projects: strings.Fields(a[stepProjects]),
+				Profile: m.profileOrDefault(a[stepProfile]), Model: a[stepModel], Message: strings.TrimSpace(a[stepMessage])}
 			m.pendingThread = p.Name
-			return m.call(e, "thread.new", p, nil, "opened "+p.Name+"; enter on it launches an agent")
+			return m.call(e, "thread.new", p, nil, "opened "+p.Name+" with "+p.Profile)
 		},
 	})
 }

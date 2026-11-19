@@ -1434,8 +1434,16 @@ func TestMakingThingsInOrder(t *testing.T) {
 	}
 	typeText(m, "fix-api")
 	press(m, "enter")
+	// Then the agent: its profile, model, and first message.
+	if _, opened := f.last("thread.new"); opened || m.launch == nil {
+		t.Fatalf("t opens the thread before its agent's steps: %v", f.methods())
+	}
+	press(m, "enter") // the default profile
+	press(m, "enter") // its default model
+	typeText(m, "fix the api")
+	press(m, "enter")
 	c, ok := f.last("thread.new")
-	if p, _ := c.params.(proto.ThreadNewParams); !ok || p.Workspace != "host:norns" || p.Name != "fix-api" || p.Message != "" || p.Profile != "" {
+	if p, _ := c.params.(proto.ThreadNewParams); !ok || p.Workspace != "host:norns" || p.Name != "fix-api" || p.Message != "fix the api" || p.Profile != "claude" || p.Model != "claude-opus-5-5" {
 		t.Fatalf("t's thread: %+v (%v)", c, f.methods())
 	}
 
@@ -1450,14 +1458,32 @@ func TestMakingThingsInOrder(t *testing.T) {
 	}
 	m.input.SetValue("egdir")
 	press(m, "enter")
+	press(m, "enter") // the default profile
+	press(m, "enter") // its default model
+	// An empty first message makes no thread.
+	n := len(f.calls)
+	press(m, "enter")
+	if len(f.calls) != n || m.launch != nil {
+		t.Fatalf("an empty first message makes no thread: %v", f.methods())
+	}
+	press(m, "t")
+	press(m, "enter")
+	typeText(m, "chore")
+	press(m, "enter")
+	m.input.SetValue("egdir")
+	press(m, "enter")
+	press(m, "enter")
+	press(m, "enter")
+	typeText(m, "tidy up")
+	press(m, "enter")
 	c, _ = f.last("thread.new")
-	if p := c.params.(proto.ThreadNewParams); p.Workspace != "main" || p.Name != "chore" || len(p.Projects) != 1 || p.Projects[0] != "egdir" || p.Message != "" {
+	if p := c.params.(proto.ThreadNewParams); p.Workspace != "main" || p.Name != "chore" || len(p.Projects) != 1 || p.Projects[0] != "egdir" || p.Message != "tidy up" || p.Profile != "claude" {
 		t.Fatalf("t on main: %+v", p)
 	}
 
 	// Enter on the thread with only its shell opens the launcher for its agent.
 	selectRow(t, m, "thread:box/th2")
-	n := len(f.calls)
+	n = len(f.calls)
 	press(m, "enter")
 	if len(f.calls) != n || m.launch == nil || m.mode != modePalette {
 		t.Fatalf("enter on a thread with no agent opens the launcher: %v mode %v", f.methods(), m.mode)
