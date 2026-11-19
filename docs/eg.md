@@ -320,7 +320,7 @@ palette by its id, where `[keys]` in eg.toml can bind it.
 | `x`            | close the thread, after a y that names it: its windows close, its worktrees go, its branch stays |
 | `1` `2` `3`, `y` `n` | answer an open permission ask (shown above the footer); `y` and `n` only while one is open |
 | `tab`, `z`     | fold or unfold this level: the host, workspace, or thread under the cursor (on a window, what holds it) |
-| `t`            | a new thread, in the launcher: which workspace (the selected thread's first; one alone is not asked), then its name: worktrees and its shell, no agent |
+| `t`            | a new thread, in the launcher: which workspace (the selected thread's first; one alone is not asked), then its name, then its agent's profile, model, and first message: worktrees and the agent |
 | `c`            | new shell named `shell` in the selected thread's worktree, else the workspace's folder; asks nothing (`shell.new`) |
 | `s`            | the thread's shell, `<thread>/shell` in its first worktree, onto the desk with the keys in it; opened first when it has none, with the ports and database URLs of the services the thread owns (`thread.shell`, `eg thread shell THREAD`); into the drawer's live shell when that shows it |
 | `/`            | filter by workspace, thread, agent, state, directory      |
@@ -476,10 +476,13 @@ sent to an agent: only the step called first message is.
 URLs to clone and paths of checkouts to link in, space separated (Enter
 alone leaves it empty); its folder is `<[paths] work>/<name>`, and `eg
 workspace new --dir` picks another. `t` asks which workspace (the
-selected card's first) and makes a thread there from a name alone: the branch, a worktree of every repository (on `main` a second
-step asks which), and one shell window, `<thread>/shell`, in the first
-worktree, with no agent; `eg thread new NAME` does the same, and with
-`-m TEXT` (or `--profile`) opens the agent with that brief instead.
+selected card's first) and makes a thread there: its name, the branch,
+a worktree of every repository (on `main` a second step asks which),
+then the agent's steps below with the first message required (empty,
+no thread is made), so the thread opens with its agent working in the
+first worktree. `eg thread new NAME` alone opens one
+shell window, `<thread>/shell`, and no agent; with `-m TEXT` (or
+`--profile`) it opens the agent with that brief instead.
 `thread.launch` on a thread launches an agent in its first worktree in
 three steps: its profile, from those configured that run an agent (the
 default first; with one it is not asked); its model, from the profile's

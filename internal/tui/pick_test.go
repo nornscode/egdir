@@ -24,6 +24,12 @@ func TestTAsksWhichWorkspace(t *testing.T) {
 		case 2:
 			popupType(p, "login")
 			popupPress(p, "enter")
+			// the agent's steps follow the name: the defaults, a first message
+			for p.ls != nil && p.ls.idx < len(p.req.Steps) && p.req.Steps[p.ls.idx].Key != stepMessage {
+				popupPress(p, "enter")
+			}
+			popupType(p, "sign in")
+			popupPress(p, "enter")
 		}
 	})
 	st := &m.envs[0].state
@@ -39,7 +45,7 @@ func TestTAsksWhichWorkspace(t *testing.T) {
 	if !ok {
 		t.Fatalf("no thread.new: %v", f.methods())
 	}
-	if p := c.params.(proto.ThreadNewParams); p.Workspace != "web" || p.Name != "login" {
+	if p := c.params.(proto.ThreadNewParams); p.Workspace != "web" || p.Name != "login" || p.Message != "sign in" || p.Profile == "" {
 		t.Fatalf("thread.new %+v", p)
 	}
 }
