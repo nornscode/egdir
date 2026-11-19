@@ -113,6 +113,11 @@ func (m *Model) panelEntries() []panelEntry {
 	for _, r := range st.repos {
 		stats[r.Name] = r
 	}
+	prs := m.prs[statKey(e, th)].prs
+	live := map[string]bool{}
+	for _, pr := range prs {
+		live[pr.Repo] = true
+	}
 	repos := append([]string{}, th.Components...)
 	if len(repos) == 0 {
 		for _, r := range st.repos {
@@ -123,7 +128,7 @@ func (m *Model) panelEntries() []panelEntry {
 		out = append(out, blank, heading("repositories"))
 		for _, name := range repos {
 			name := name
-			pr := th.PRFor(name) != ""
+			pr := th.PRFor(name) != "" || live[name]
 			r, moved := stats[name]
 			out = append(out, panelEntry{line: func(w int, _ bool) string {
 				right := ""
@@ -139,6 +144,17 @@ func (m *Model) panelEntries() []panelEntry {
 				n := ansi.Truncate(name, max(4, w-3-ansi.StringWidth(right)), "…")
 				return "   " + n + strings.Repeat(" ", max(1, w-3-ansi.StringWidth(n)-ansi.StringWidth(right))) + right
 			}})
+		}
+	}
+
+	if len(prs) > 0 {
+		out = append(out, blank, heading("pull requests"))
+		for _, pr := range prs {
+			pr := pr
+			for i := range prLines(pr, panelWidth-1) {
+				i := i
+				out = append(out, panelEntry{line: func(w int, _ bool) string { return prLines(pr, w)[i] }})
+			}
 		}
 	}
 
@@ -267,6 +283,10 @@ func (m *Model) stripText() string {
 				n += r.Added + r.Removed
 			}
 			lines = append(lines, "", " "+addSt.Render("±"), " "+dim.Render(shortCount(n)))
+		}
+		// Its pull requests, by how their checks stand.
+		if prs := m.prs[statKey(e, th)].prs; len(prs) > 0 {
+			lines = append(lines, "", " "+dim.Render("↗"), " "+prMark(prs))
 		}
 		// Each agent by its state, so a folded panel still says what it does.
 		var agents []string

@@ -205,3 +205,36 @@ func TestSelectionKeepsTheDeskBar(t *testing.T) {
 		}
 	}
 }
+
+// The panel shows the thread's pull requests as GitHub said: state, checks,
+// and review; the repository gets its ↗, and the strip says how the checks
+// stand. Pull request lines are not stops for the cursor.
+func TestPanelPullRequests(t *testing.T) {
+	m := mixedModel()
+	m.panelPane = "%99"
+	for i, r := range m.rows {
+		if r.thread != nil {
+			m.cursor = i
+		}
+	}
+	m.rows[m.cursor].thread.Components = []string{"egdir"}
+	n := m.panelCount()
+	m.prs = map[string]prEntry{"box/th1": {at: time.Now(), prs: []proto.PRStatus{{Repo: "egdir", Number: 16, State: "open", Review: "approved", Passed: 4, Failed: 1}}}}
+	text := ansi.Strip(m.panelText(panelWidth - 1))
+	for _, want := range []string{"pull requests", "egdir #16", "open", "✓4 ✗1", "approved", "↗"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("panel has no %q:\n%s", want, text)
+		}
+	}
+	for _, l := range strings.Split(text, "\n") {
+		if ansi.StringWidth(l) > panelWidth-1 {
+			t.Fatalf("line wider than the panel: %q", l)
+		}
+	}
+	if m.panelCount() != n {
+		t.Fatal("pull request lines took the cursor")
+	}
+	if strip := ansi.Strip(m.stripText()); !strings.Contains(strip, "↗\n ✗") {
+		t.Fatalf("strip has no failing ↗:\n%s", strip)
+	}
+}
