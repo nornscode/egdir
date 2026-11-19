@@ -239,7 +239,7 @@ func TestThreadServe(t *testing.T) {
 	}
 
 	// Closing t1 stops its copies and drops its clone; t2 and the workspace keep theirs.
-	if _, perr := svc.ThreadClose(ctx, proto.ThreadCloseParams{ThreadRef: proto.ThreadRef{Thread: t1}}); perr != nil {
+	if _, perr := svc.ThreadArchive(ctx, proto.ThreadArchiveParams{ThreadRef: proto.ThreadRef{Thread: t1}}); perr != nil {
 		t.Fatal(perr)
 	}
 	svc.Reconcile(ctx)
@@ -264,7 +264,7 @@ func TestThreadServe(t *testing.T) {
 
 	// down keeps the Postgres while t2 owns a copy. t2's directory then
 	// vanishes: the reconcile that closes it stops its copy and drops its
-	// clone, as thread close does.
+	// clone, as thread archive does.
 	if _, perr := svc.DownWorkspace(ctx, proto.WorkspaceDownParams{WorkspaceRef: proto.WorkspaceRef{Workspace: name}}); perr != nil {
 		t.Fatal(perr)
 	}

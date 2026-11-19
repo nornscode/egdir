@@ -101,7 +101,7 @@ func TestThreadOpensEmptyAndTakesAgents(t *testing.T) {
 	}
 	waitFile(t, resumed, "s-1\n", "s-2\n")
 
-	closed, perr := svc.ThreadClose(ctx, proto.ThreadCloseParams{ThreadRef: proto.ThreadRef{Thread: "tidy"}})
+	closed, perr := svc.ThreadArchive(ctx, proto.ThreadArchiveParams{ThreadRef: proto.ThreadRef{Thread: "tidy"}})
 	if perr != nil || closed.Open() {
 		t.Fatalf("close: %v %+v", perr, closed)
 	}

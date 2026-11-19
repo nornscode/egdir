@@ -201,7 +201,7 @@ func TestEmptyStateIsTwoKeys(t *testing.T) {
 	// A box that is unreachable is news, so it gets a row that names it.
 	m.envs[0].Err = "unreachable: no route"
 	m.rebuild()
-	if len(m.rows) != 2 || m.rows[0].group != groupSettled || !strings.Contains(m.rows[1].note, "box: unreachable") {
+	if len(m.rows) != 2 || m.rows[0].group != groupIdle || !strings.Contains(m.rows[1].note, "box: unreachable") {
 		t.Fatalf("an unreachable host should show as such: %v", rowKeys(m))
 	}
 }
@@ -236,7 +236,7 @@ func TestStoppedWorkspaceRowAndEnter(t *testing.T) {
 			Workspace: "norns", Activity: model.ActivityIdle,
 		}},
 	})
-	if got := strings.Join(strings.Fields(strings.Join(rowKeys(m), " ")), " "); got != "group:settled thread:box/th1 thread:box/th2" {
+	if got := strings.Join(strings.Fields(strings.Join(rowKeys(m), " ")), " "); got != "group:idle thread:box/th1 thread:box/th2" {
 		t.Fatalf("rows: %v", got)
 	}
 	selectRow(t, m, "thread:box/th1")
@@ -345,7 +345,7 @@ func TestOneThreadRendersItsGroup(t *testing.T) {
 		t.Fatalf("header: %q", lines[0])
 	}
 	// A closed thread is not shown, and its windows are outside any thread.
-	m.envs[0].state.Threads[0].ClosedAt = time.Now()
+	m.envs[0].state.Threads[0].ArchivedAt = time.Now()
 	m.rebuild()
 	working, shell := false, false
 	for _, r := range m.rows {
@@ -502,7 +502,8 @@ func TestEnterPullsAnyAgentOntoTheDesk(t *testing.T) {
 	}
 }
 
-func TestCloseThreadAsksFirst(t *testing.T) {
+// x settles a thread after a y; on a settled thread it archives it.
+func TestSettleThreadAsksFirst(t *testing.T) {
 	m, f := testModel(mixedState())
 	press(m, "esc")
 	selectRow(t, m, "thread:box/th1")
@@ -515,15 +516,28 @@ func TestCloseThreadAsksFirst(t *testing.T) {
 	}
 	press(m, "n")
 	press(m, "enter")
-	if _, ok := f.last("thread.close"); ok {
+	if _, ok := f.last("thread.settle"); ok {
 		t.Fatal("anything but y keeps the thread")
 	}
 	press(m, "x")
 	press(m, "y")
 	press(m, "enter")
-	c, ok := f.last("thread.close")
-	if !ok || c.params.(proto.ThreadCloseParams).Thread != "th1" {
-		t.Fatalf("close: %+v", c)
+	c, ok := f.last("thread.settle")
+	if !ok || c.params.(proto.ThreadSettleParams).Thread != "th1" {
+		t.Fatalf("settle: %+v", c)
+	}
+	if _, ok := f.last("thread.archive"); ok {
+		t.Fatal("x on an open thread archived it")
+	}
+	m.selectedThread().SettledAt = time.Now()
+	press(m, "x")
+	if !strings.Contains(m.input.Prompt, "archive") {
+		t.Fatalf("x on a settled thread asks to archive it: %q", m.input.Prompt)
+	}
+	press(m, "y")
+	press(m, "enter")
+	if c, ok := f.last("thread.archive"); !ok || c.params.(proto.ThreadArchiveParams).Thread != "th1" {
+		t.Fatalf("archive: %+v", c)
 	}
 	// f attaches to the thread's agent.
 	press(m, "f")

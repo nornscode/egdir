@@ -299,7 +299,7 @@ func (s *Service) dropThreadService(ctx context.Context, w model.Workspace, row 
 	_ = os.Remove(s.rowEnvPath(w.Name, row))
 }
 
-// ownsServices says whether a thread has anything closeThreadServices
+// ownsServices says whether a thread has anything archiveThreadServices
 // would stop or drop, without waiting on svcMu: a reconcile that closes a
 // thread with nothing to clean up does not queue behind a long up.
 func (s *Service) ownsServices(ctx context.Context, w model.Workspace, threadID string) bool {
@@ -318,15 +318,31 @@ func (s *Service) ownsServices(ctx context.Context, w model.Workspace, threadID 
 	return false
 }
 
-// closeThreadServices is what thread.close does to services: every copy the
-// thread owns stops, and every database it cloned is dropped. A Postgres
-// container that is stopped is started for the drop and stopped again.
-func (s *Service) closeThreadServices(ctx context.Context, w model.Workspace, threadID string) {
+// stopThreadServices is what thread.settle does to services: every copy the
+// thread owns stops, and the databases it cloned stay for the next serve.
+func (s *Service) stopThreadServices(ctx context.Context, w model.Workspace, threadID string) {
 	svcMu.Lock()
 	defer svcMu.Unlock()
 	rows, err := s.store.Services(ctx)
 	if err != nil {
-		s.log.Printf("close thread: services: %v", err)
+		s.log.Printf("settle thread: services: %v", err)
+	}
+	for _, r := range rows {
+		if r.WorkspaceID == w.ID && r.ThreadID == threadID {
+			s.dropThreadService(ctx, w, r.Service)
+		}
+	}
+}
+
+// archiveThreadServices is what thread.archive does to services: every copy
+// the thread owns stops, and every database it cloned is dropped. A Postgres
+// container that is stopped is started for the drop and stopped again.
+func (s *Service) archiveThreadServices(ctx context.Context, w model.Workspace, threadID string) {
+	svcMu.Lock()
+	defer svcMu.Unlock()
+	rows, err := s.store.Services(ctx)
+	if err != nil {
+		s.log.Printf("archive thread: services: %v", err)
 	}
 	for _, r := range rows {
 		if r.WorkspaceID == w.ID && r.ThreadID == threadID {
@@ -340,14 +356,14 @@ func (s *Service) closeThreadServices(ctx context.Context, w model.Workspace, th
 	wasUp := s.cfg.Defaults.Postgres != "" || s.containerRunning(ctx, dbContainer(w.Name))
 	pg, perr := s.postgresUp(ctx, w)
 	if perr != nil {
-		s.log.Printf("thread close: databases %s kept: %s", strings.Join(clones, ", "), perr.Message)
+		s.log.Printf("archive thread: databases %s kept: %s", strings.Join(clones, ", "), perr.Message)
 		return
 	}
 	var kept []string
 	for _, db := range clones {
 		// The windows are gone, but a connection may not have closed yet.
 		if _, err := pg.psql(ctx, "DROP DATABASE IF EXISTS "+quoteIdent(db)+" WITH (FORCE)"); err != nil {
-			s.log.Printf("thread close: drop %s: %v", db, err)
+			s.log.Printf("archive thread: drop %s: %v", db, err)
 			kept = append(kept, db)
 		}
 	}

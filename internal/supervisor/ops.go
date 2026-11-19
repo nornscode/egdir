@@ -106,6 +106,10 @@ func (s *Service) Report(ctx context.Context, p proto.ReportParams) *proto.Error
 		t.Session = p.SessionID
 		s.putThread(ctx, t)
 	}
+	if t := s.threads[a.ThreadID]; t != nil && (activity == model.ActivityWorking || activity == model.ActivityWaiting) &&
+		a.Lifecycle != model.LifecycleGone && p.At.After(t.SettledAt) {
+		s.unsettle(ctx, t) // an agent opened by hand in its directory; not a report late from before
+	}
 	if s.forward != nil && w.Kind == "managed" && activity == model.ActivityWaiting {
 		// The hook inside the container could not tell Fulla; we can. Off the request path.
 		// Fulla knows threads by name, not by the id the hook's environment carries.
@@ -589,6 +593,8 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 	}
 	if len(profile.Command) == 0 {
 		a.Profile = "" // a shell is not an agent; Profile names the agent program
+	} else {
+		s.unsettle(ctx, s.threads[a.ThreadID]) // an agent runs in it again
 	}
 	a.Command = ""
 	if len(argv) > 0 {

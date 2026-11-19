@@ -36,7 +36,8 @@
 //	eg thread ls [-a]       open threads with their rolled-up state
 //	eg thread show THREAD   one thread in detail, with its windows
 //	eg thread log THREAD [N]
-//	eg thread close THREAD  close a thread; the branch stays
+//	eg thread settle THREAD its work is done: its windows and services stop, its worktrees stay
+//	eg thread archive THREAD put it away: its worktrees go too; the branch stays
 //	eg thread pr THREAD     push its branch and open a draft pull request per repository it changed
 //	eg thread serve THREAD [COMPONENT...]
 //	                        run the thread's own copy of services, on its own port and cloned databases
@@ -1555,8 +1556,10 @@ func cmdThread(ctx context.Context, c *client.Client, args []string) error {
 		return cmdThreadShow(ctx, c, rest)
 	case "log":
 		return cmdThreadLog(ctx, c, rest)
-	case "close":
-		return cmdThreadClose(ctx, c, rest)
+	case "settle":
+		return cmdThreadSettle(ctx, c, rest)
+	case "archive":
+		return cmdThreadArchive(ctx, c, rest)
 	case "pr":
 		return cmdThreadPR(ctx, c, rest)
 	case "serve":
@@ -1716,21 +1719,33 @@ func cmdThreadStart(ctx context.Context, c *client.Client, args []string) error 
 	return nil
 }
 
-func cmdThreadClose(ctx context.Context, c *client.Client, args []string) error {
+func cmdThreadSettle(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) != 1 {
-		return fmt.Errorf("usage: eg thread close THREAD")
+		return fmt.Errorf("usage: eg thread settle THREAD")
 	}
 	var t proto.ThreadView
-	if err := c.Call(ctx, "thread.close", proto.ThreadCloseParams{ThreadRef: proto.ThreadRef{Thread: args[0]}}, &t); err != nil {
+	if err := c.Call(ctx, "thread.settle", proto.ThreadSettleParams{ThreadRef: proto.ThreadRef{Thread: args[0]}}, &t); err != nil {
 		return err
 	}
-	fmt.Printf("%s/%s closed; branch %s kept\n", threadWorkspace(t), t.Name, orDash(t.Branch))
+	fmt.Printf("%s/%s settled; its worktrees stay at %s\n", threadWorkspace(t), t.Name, orDash(t.Dir))
+	return nil
+}
+
+func cmdThreadArchive(ctx context.Context, c *client.Client, args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: eg thread archive THREAD")
+	}
+	var t proto.ThreadView
+	if err := c.Call(ctx, "thread.archive", proto.ThreadArchiveParams{ThreadRef: proto.ThreadRef{Thread: args[0]}}, &t); err != nil {
+		return err
+	}
+	fmt.Printf("%s/%s archived; branch %s kept\n", threadWorkspace(t), t.Name, orDash(t.Branch))
 	return nil
 }
 
 func cmdThreadLs(ctx context.Context, c *client.Client, args []string) error {
 	fs := flag.NewFlagSet("thread ls", flag.ContinueOnError)
-	all := fs.Bool("a", false, "closed threads too")
+	all := fs.Bool("a", false, "archived threads too")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -1746,7 +1761,7 @@ func cmdThreadLs(ctx context.Context, c *client.Client, args []string) error {
 }
 
 // printThreads is one line per thread: where it is, what it adds up to,
-// and what it waits on. Closed threads show only with all.
+// and what it waits on. Archived threads show only with all.
 func printThreads(w io.Writer, threads []proto.ThreadView, all bool) {
 	shown := make([]proto.ThreadView, 0, len(threads))
 	for _, t := range threads {
@@ -1779,11 +1794,14 @@ func threadWorkspace(t proto.ThreadView) string {
 	return t.WorkspaceID
 }
 
-// threadState is the rolled-up activity, done once closed.
+// threadState is the rolled-up activity: settled once settled, done once
+// archived.
 func threadState(t proto.ThreadView) string {
 	switch {
 	case !t.Open():
 		return string(model.ActivityDone)
+	case t.Settled():
+		return "settled"
 	case t.Planned:
 		return "planned"
 	case t.Review && t.Held:
@@ -1797,7 +1815,7 @@ func threadState(t proto.ThreadView) string {
 }
 
 // findThread resolves a ref against the state: an id, a name, or
-// workspace/name. An open thread wins over closed ones of the same name;
+// workspace/name. An open thread wins over archived ones of the same name;
 // a name two open threads share needs its workspace or the id.
 func findThread(st proto.State, ref string) (proto.ThreadView, error) {
 	ws, name, qualified := strings.Cut(ref, "/")
@@ -1886,8 +1904,11 @@ func printThread(w io.Writer, st proto.State, t proto.ThreadView) {
 	fmt.Fprintf(w, "  dir        %s\n", orDash(t.Dir))
 	fmt.Fprintf(w, "  components %s\n", orDash(strings.Join(t.Components, ", ")))
 	fmt.Fprintf(w, "  opened     %s\n", stamp(t.CreatedAt))
-	if !t.ClosedAt.IsZero() {
-		fmt.Fprintf(w, "  closed     %s\n", stamp(t.ClosedAt))
+	if !t.SettledAt.IsZero() {
+		fmt.Fprintf(w, "  settled    %s\n", stamp(t.SettledAt))
+	}
+	if !t.ArchivedAt.IsZero() {
+		fmt.Fprintf(w, "  archived   %s\n", stamp(t.ArchivedAt))
 	}
 	if t.Waiting != "" {
 		fmt.Fprintf(w, "  waiting    %s\n", oneLine(t.Waiting))
@@ -2104,10 +2125,13 @@ const threadUsage = `eg thread: one piece of work inside a workspace, on its own
                             repositories and profile, and nothing else until it starts
   eg thread start THREAD    open a planned thread: its worktrees, branch, and agent with its prompt
   eg thread resume THREAD   start its workspace if it is stopped and resume its agent's conversation
-  eg thread ls [-a]         open threads with their rolled-up state (-a: closed ones too)
+  eg thread ls [-a]         open threads with their rolled-up state (-a: archived ones too)
   eg thread show THREAD     one thread in detail, with its windows
   eg thread log THREAD [N] [-a]  the last N entries of its agent's conversation (default 40)
-  eg thread close THREAD    close it: its windows and worktrees go, the branch and transcript stay
+  eg thread settle THREAD   its work is done: its windows close and its services stop; the worktrees,
+                            branch, and cloned databases stay to review and push; resume wakes it
+  eg thread archive THREAD  put it away, settled or not: its windows, services, cloned databases,
+                            and worktrees go, the branch and transcript stay, and the lists leave it out
   eg thread pr THREAD       in each repository its branch changed, push the branch and open a draft
                             pull request with gh against the default branch, titled THREAD, the
                             agent's last message as the body; the URLs stay on the thread
@@ -2211,7 +2235,9 @@ const usage = `eg: egdir's agent harness
   eg thread ls [-a]       open threads with their rolled-up state
   eg thread show THREAD   one thread in detail, with its windows
   eg thread log THREAD [N]
-  eg thread close THREAD  close a thread; the branch stays (eg thread for more)
+  eg thread settle THREAD its work is done: windows and services stop, the worktrees stay
+  eg thread archive THREAD
+                          put it away: its worktrees go; the branch stays (eg thread for more)
   eg thread pr THREAD     push its branch and open a draft pull request per repository it changed
   eg thread shell THREAD  open the thread's shell, THREAD/shell, in its first worktree, or find it;
                           with the ports and database URLs of the services the thread owns

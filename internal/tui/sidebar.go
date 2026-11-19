@@ -1,15 +1,15 @@
 package tui
 
 // The list by state: an alternative to host > workspace > thread. It holds
-// threads and nothing else, in three groups, what needs you, what is
-// working, and what has settled (folded behind its count), each a card:
+// threads and nothing else, in four groups, what needs you, what is
+// working, what sits idle, and what you settled (folded behind its count),
+// each a card:
 // its workspace and its state, the thread, its branch with how far it has
 // moved and who works in it, and for one that needs you, what it waits on.
 // Only the selected card is filled; one that needs you has a rail in its
 // state's colour. Cards never animate; one moves only when its group does. A
 // thread's shells, services, and repositories belong to a panel on the
-// right, not to this list. A workspace with no open thread is a settled
-// row, the one place to start its first thread. L switches; [tmux]
+// right, not to this list. L switches; [tmux]
 // sidebar = "state" starts here.
 
 import (
@@ -35,6 +35,7 @@ func (m *Model) deskWidth() int { return min(stateWidth, m.cfg.Tmux.DeskWidth) }
 const (
 	groupNeeds   = "needs you"
 	groupWorking = "working"
+	groupIdle    = "idle"
 	groupSettled = "settled"
 )
 
@@ -73,15 +74,15 @@ func (m *Model) stateRows(q string) []row {
 	many := len(m.envs) >= 2
 	for _, e := range m.envs {
 		if e.Err != "" && len(e.state.Workspaces) == 0 {
-			put(groupSettled, time.Time{}, row{env: e, note: e.Name + ": " + e.Err})
+			put(groupIdle, time.Time{}, row{env: e, note: e.Name + ": " + e.Err})
 			continue
 		}
 		for _, w := range e.state.Workspaces {
 			body, _, _ := m.workspaceRows(e, w, q)
 			// workspaceRows lays a thread out with its windows beneath it;
 			// a card takes the thread alone. A window outside any thread is
-			// a row of its own while it needs you or works; settled, it and
-			// the workspace's services are not listed: Settled is threads.
+			// a row of its own while it needs you or works; quiet, it and
+			// the workspace's services are not listed: the groups are threads.
 			for _, r := range body {
 				switch {
 				case r.thread != nil:
@@ -104,7 +105,7 @@ func (m *Model) stateRows(q string) []row {
 		}
 	}
 	var rows []row
-	for _, g := range []string{groupNeeds, groupWorking, groupSettled} {
+	for _, g := range []string{groupNeeds, groupWorking, groupIdle, groupSettled} {
 		us := groups[g]
 		if len(us) == 0 {
 			continue
@@ -126,12 +127,14 @@ func (m *Model) stateRows(q string) []row {
 
 func threadGroup(th *proto.ThreadView) string {
 	switch {
+	case th.Settled():
+		return groupSettled
 	case th.Attention != model.AttentionNone || th.Review:
 		return groupNeeds
 	case th.Activity == model.ActivityWorking:
 		return groupWorking
 	}
-	return groupSettled
+	return groupIdle
 }
 
 // renderGroup is a group's heading: its name and how many it holds, the
@@ -146,7 +149,7 @@ func (m *Model) renderGroup(r row, w int, selected bool) string {
 	if selected {
 		return selRow(ansi.Truncate(" "+label+gap+count, w, ""))
 	}
-	st := map[string]lipgloss.Style{groupNeeds: attnSt, groupWorking: bold, groupSettled: dim}[r.group]
+	st := map[string]lipgloss.Style{groupNeeds: attnSt, groupWorking: bold, groupIdle: dim, groupSettled: dim}[r.group]
 	return " " + st.Render(label) + gap + dim.Render(count)
 }
 
@@ -165,6 +168,8 @@ func cardState(th *proto.ThreadView) (string, lipgloss.Style) {
 	switch {
 	case th.Planned:
 		return markPlanned + " planned", dim
+	case th.Settled():
+		return glyphs[model.ActivityDone] + " settled", dim
 	case th.Review && th.Held:
 		return markReview + " held", reviewSt
 	case th.Review:

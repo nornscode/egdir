@@ -104,8 +104,8 @@ func (r *reviewer) snap(id string) *reviewSnap {
 
 // inReview derives a thread's review state. Call with s.mu held.
 func (s *Service) inReview(t *model.Thread, v proto.ThreadView) bool {
-	if !t.Open() || t.Planned {
-		return false
+	if !t.Open() || t.Planned || t.Settled() {
+		return false // settling a thread is the decision review asks for
 	}
 	switch v.Activity {
 	case model.ActivityWorking, model.ActivityWaiting, model.ActivityFailed:

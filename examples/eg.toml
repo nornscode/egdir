@@ -70,7 +70,7 @@ base = 4000
 "agent.focus"          = ["f"]           # attach your whole terminal to the agent's pane
 "agent.last"           = ["'"]
 "agent.next_attention" = ["n"]           # threads that need you first, then windows outside threads
-"agent.interrupt"      = ["x"]           # on a thread's row: close the thread, after a y
+"agent.interrupt"      = ["x"]           # on a thread's row: settle the thread, after a y
 "agent.ack"            = ["a"]
 "shell.new"            = ["c"]           # a shell named shell in the thread or workspace, asking nothing
 "agent.resume"         = ["R"]
@@ -93,7 +93,7 @@ base = 4000
 "palette.open"         = ["ctrl+p", ":"]
 "help.toggle"          = ["?"]
 "app.quit"             = ["q", "ctrl+c"]
-# "thread.close" has no key of its own; x or D on a thread's row closes it, and the palette lists it.
+# "thread.settle" and "thread.archive" have no key here; x or D on a thread's row settles it, again archives it, and the palette lists both.
 
 # Launch profiles. command is argv: no shell interpretation, so arguments with
 # spaces are safe. resume continues the directory's last session; resume_session

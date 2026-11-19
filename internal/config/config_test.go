@@ -45,8 +45,8 @@ interrupt = ["C-c"]
 	if strings.Join(cfg.Keys["agent.focus"], ",") != "enter" || strings.Join(cfg.Keys["nav.down"], ",") != "j,down" {
 		t.Fatalf("keys: %v", cfg.Keys)
 	}
-	if strings.Join(cfg.Keys["agent.enter"], ",") != "" || strings.Join(cfg.Keys["thread.close"], ",") != "x" {
-		t.Fatalf("enter should have moved off agent.enter and left other defaults: %v %v", cfg.Keys["agent.enter"], cfg.Keys["thread.close"])
+	if strings.Join(cfg.Keys["agent.enter"], ",") != "" || strings.Join(cfg.Keys["thread.settle"], ",") != "x" {
+		t.Fatalf("enter should have moved off agent.enter and left other defaults: %v %v", cfg.Keys["agent.enter"], cfg.Keys["thread.settle"])
 	}
 	if cfg.Profiles["claude"].Command[2] != "opus" || cfg.Profiles["aider"].Interrupt[0] != "C-c" || cfg.Profiles["codex"].Command[0] != "codex" {
 		t.Fatalf("profiles: %v", cfg.Profiles)
@@ -258,11 +258,11 @@ func TestExampleConfigLoads(t *testing.T) {
 }
 
 // The default keys are few: Enter goes into a pane, Esc there interrupts,
-// and x closes a thread; the rest is in the palette.
+// and x settles a thread; the rest is in the palette.
 func TestDefaultKeysAreFew(t *testing.T) {
 	keys := Default().Keys
-	if got := keys["thread.close"]; len(got) != 1 || got[0] != "x" {
-		t.Fatalf("thread.close: %v", got)
+	if got := keys["thread.settle"]; len(got) != 1 || got[0] != "x" {
+		t.Fatalf("thread.settle: %v", got)
 	}
 	for _, id := range []string{"agent.interrupt", "agent.ack", "agent.focus", "desk.pull", "window.close", "service.tunnel"} {
 		if len(keys[id]) != 0 {
@@ -286,5 +286,26 @@ func TestRetiredKeysWarn(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("no warning: %v", cfg.Warnings)
+	}
+}
+
+// A file from before settling binds thread.close: it works as thread.settle,
+// with a warning.
+func TestThreadCloseKeyIsThreadSettle(t *testing.T) {
+	cfg, err := LoadFile(write(t, `
+[keys]
+"thread.close" = ["X"]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(cfg.Keys["thread.settle"], ","); got != "X" {
+		t.Fatalf("thread.settle: %q", got)
+	}
+	if len(cfg.Warnings) == 0 || !strings.Contains(strings.Join(cfg.Warnings, " "), "thread.settle") {
+		t.Fatalf("warnings: %v", cfg.Warnings)
 	}
 }

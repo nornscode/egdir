@@ -86,8 +86,8 @@ func (m *Model) messageLines(width int) []string {
 // showMessages opens the list the way help opens.
 func (m *Model) showMessages() tea.Cmd { return m.openPager(m.messageLines) }
 
-// shortTitle is an action's title up to its first clause: "Close the thread
-// (asks first): …" reads "Close the thread".
+// shortTitle is an action's title up to its first clause: "Settle the thread
+// (asks first): …" reads "Settle the thread".
 func shortTitle(title string) string {
 	if i := strings.IndexAny(title, ":;("); i > 0 {
 		return strings.TrimSpace(title[:i])

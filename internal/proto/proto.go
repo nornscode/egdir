@@ -445,7 +445,13 @@ type ThreadNewParams struct {
 	Later bool `json:"later,omitempty"`
 }
 
-type ThreadCloseParams struct {
+// ThreadSettleParams stops a thread's windows and services and keeps its
+// worktrees; ThreadArchiveParams removes the worktrees too.
+type ThreadSettleParams struct {
+	ThreadRef
+}
+
+type ThreadArchiveParams struct {
 	ThreadRef
 }
 

@@ -42,6 +42,13 @@ attention. Every agent works in a thread; a thread usually has one and
 may have several. A thread remembers its agents' conversations, so it
 can be resumed after its terminals are gone.
 
+A thread you are done with is **settled**: its terminals and services
+stop, its worktrees and branch stay to review and push, and running an
+agent in it again wakes it. One you are done looking at is **archived**:
+its worktrees go too, the branch stays, and the lists leave it out.
+Settled is a decision, not a state an agent reaches; an agent that
+stopped leaves its thread idle. Archiving was called closing.
+
 ## Repository
 
 A git repository, declared once in the atlas by its URL and default

@@ -470,12 +470,18 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 			return nil, perr
 		}
 		return s.ThreadNew(ctx, p)
-	case "thread.close":
-		p, perr := decode[proto.ThreadCloseParams](req.Params)
+	case "thread.settle":
+		p, perr := decode[proto.ThreadSettleParams](req.Params)
 		if perr != nil {
 			return nil, perr
 		}
-		return s.ThreadClose(ctx, p)
+		return s.ThreadSettle(ctx, p)
+	case "thread.archive", "thread.close": // thread.close: an eg from before settling
+		p, perr := decode[proto.ThreadArchiveParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.ThreadArchive(ctx, p)
 	case "thread.serve":
 		p, perr := decode[proto.ThreadServeParams](req.Params)
 		if perr != nil {

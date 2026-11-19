@@ -75,7 +75,7 @@ func threadNamed(t *testing.T, svc *Service, name string) proto.ThreadView {
 	return proto.ThreadView{}
 }
 
-func TestThreadOpensJoinsAndCloses(t *testing.T) {
+func TestThreadOpensJoinsSettlesAndArchives(t *testing.T) {
 	srv, svc, st, dir := threadFixture(t)
 	defer st.Close()
 	ctx := context.Background()
@@ -169,11 +169,42 @@ func TestThreadOpensJoinsAndCloses(t *testing.T) {
 		t.Fatalf("reopening an open thread: %v", perr)
 	}
 
-	closed, perr := svc.ThreadClose(ctx, proto.ThreadCloseParams{ThreadRef: proto.ThreadRef{Thread: "main/fix-login"}})
+	// Settling stops its windows and keeps its worktrees and state file.
+	settled, perr := svc.ThreadSettle(ctx, proto.ThreadSettleParams{ThreadRef: proto.ThreadRef{Thread: "main/fix-login"}})
 	if perr != nil {
 		t.Fatal(perr)
 	}
-	if closed.ClosedAt.IsZero() || closed.Open() || closed.Activity != model.ActivityDone || closed.Attention != model.AttentionNone {
+	if !settled.Settled() || !settled.Open() || settled.Activity != model.ActivityDone || settled.Attention != model.AttentionNone || settled.Review {
+		t.Fatalf("settled view: %+v", settled)
+	}
+	if ids, _ := srv.WindowIDs(ctx, "main"); len(ids) != 1 {
+		t.Fatalf("thread windows left after settle: %v", ids)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "note.txt")); err != nil {
+		t.Fatalf("settle took the worktree: %v", err)
+	}
+	if data, err := os.ReadFile(statePath); err != nil || !strings.Contains(string(data), `"settled_at"`) {
+		t.Fatalf("state file of a settled thread: %v %s", err, data)
+	}
+	if again, perr := svc.ThreadSettle(ctx, proto.ThreadSettleParams{ThreadRef: proto.ThreadRef{Thread: "fix-login"}}); perr != nil || !again.SettledAt.Equal(settled.SettledAt) {
+		t.Fatalf("settling twice: %v %+v", perr, again)
+	}
+	// Resuming wakes it; settling again puts it back.
+	if _, perr := svc.ThreadResume(ctx, proto.ThreadResumeParams{ThreadRef: proto.ThreadRef{Thread: "fix-login"}}); perr != nil {
+		t.Fatal(perr)
+	}
+	if tv = threadNamed(t, svc, "fix-login"); tv.Settled() {
+		t.Fatalf("resume left it settled: %+v", tv)
+	}
+	if _, perr := svc.ThreadSettle(ctx, proto.ThreadSettleParams{ThreadRef: proto.ThreadRef{Thread: "fix-login"}}); perr != nil {
+		t.Fatal(perr)
+	}
+
+	closed, perr := svc.ThreadArchive(ctx, proto.ThreadArchiveParams{ThreadRef: proto.ThreadRef{Thread: "main/fix-login"}})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if closed.ArchivedAt.IsZero() || closed.Open() || closed.Activity != model.ActivityDone || closed.Attention != model.AttentionNone {
 		t.Fatalf("closed view: %+v", closed)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "threads", "fix-login")); !os.IsNotExist(err) {
@@ -195,7 +226,7 @@ func TestThreadOpensJoinsAndCloses(t *testing.T) {
 			t.Fatalf("%s still recorded after close: %+v", name, a)
 		}
 	}
-	if _, perr := svc.ThreadClose(ctx, proto.ThreadCloseParams{ThreadRef: proto.ThreadRef{Thread: "fix-login"}}); perr == nil || perr.Code != proto.ErrUnavailable {
+	if _, perr := svc.ThreadArchive(ctx, proto.ThreadArchiveParams{ThreadRef: proto.ThreadRef{Thread: "fix-login"}}); perr == nil || perr.Code != proto.ErrUnavailable {
 		t.Fatalf("closing twice: %v", perr)
 	}
 
@@ -302,8 +333,8 @@ func TestThreadsReconcileWithDirectories(t *testing.T) {
 	if a, _ := svc2.Agent("main/gone-soon"); a.ThreadID != "" {
 		t.Fatalf("agent of the closed thread: %+v", a)
 	}
-	// The found thread closes like any other, and the branch stays.
-	if _, perr := svc2.ThreadClose(ctx, proto.ThreadCloseParams{ThreadRef: proto.ThreadRef{Thread: found.ID}}); perr != nil {
+	// The found thread archives like any other, and the branch stays.
+	if _, perr := svc2.ThreadArchive(ctx, proto.ThreadArchiveParams{ThreadRef: proto.ThreadRef{Thread: found.ID}}); perr != nil {
 		t.Fatal(perr)
 	}
 	if _, err := os.Stat(byHand); !os.IsNotExist(err) {

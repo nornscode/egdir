@@ -85,7 +85,7 @@ func TestPlannedThreadStartsLater(t *testing.T) {
 	if _, perr := svc.ThreadNew(ctx, proto.ThreadNewParams{Name: "someday", Projects: []string{"demo"}, Message: "maybe", Later: true}); perr != nil {
 		t.Fatal(perr)
 	}
-	if _, perr := svc.ThreadClose(ctx, proto.ThreadCloseParams{ThreadRef: proto.ThreadRef{Thread: "someday"}}); perr != nil {
+	if _, perr := svc.ThreadArchive(ctx, proto.ThreadArchiveParams{ThreadRef: proto.ThreadRef{Thread: "someday"}}); perr != nil {
 		t.Fatal(perr)
 	}
 	for _, th := range svc.State().Threads {

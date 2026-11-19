@@ -248,7 +248,7 @@ class ThreadTests(unittest.TestCase):
             "/home/anson/threads/fix-login": "fix-login",
             "/home/anson/threads/fix-login-2/norns": "",  # a sibling with a longer name is not inside
             "/home/anson/projects/norns": "",
-            "/home/anson/threads/old/norns": "",  # closed threads do not claim windows
+            "/home/anson/threads/old/norns": "",  # archived threads do not claim windows
         }
         for path, expected in cases.items():
             self.assertEqual(r.thread_of(path, "main", known), expected, path)
@@ -280,7 +280,7 @@ class ThreadTests(unittest.TestCase):
     def test_thread_rows_name_the_workspace(self):
         rows = r.thread_rows(workspaces=[{"id": "egdir-ws-demo-1", "name": "demo"}], sessions={})
         self.assertEqual(rows, [("fix-login", "main", "fix-login", "open", "/home/anson/threads/fix-login"),
-                                ("old", "main", "old", "closed", "/home/anson/threads/old"),
+                                ("old", "main", "old", "archived", "/home/anson/threads/old"),
                                 ("tidy", "demo", "tidy", "open", "/workspace/threads/tidy")])
 
 
@@ -399,7 +399,7 @@ class HostSessionTests(unittest.TestCase):
             "closed_at": "2026-10-30T09:00:00Z"}))
         rows = r.thread_rows(workspaces=[], sessions={k: v for k, v in self.sessions.items() if k != "eg-1"})
         self.assertEqual(rows, [
-            ("old", "main", "old", "closed", str(self.root / "home/threads/old")),
+            ("old", "main", "old", "archived", str(self.root / "home/threads/old")),
             ("q", "norns", "q", "open", str(self.work / "threads/q")),
             ("tidy", "norns", "tidy-up", "open", str(self.work / "threads/fix-login")),
         ])

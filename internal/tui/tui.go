@@ -52,7 +52,8 @@ type promptKind int
 const (
 	promptRename promptKind = iota
 	promptKill
-	promptCloseThread
+	promptSettleThread
+	promptArchiveThread
 	promptStopWorkspace
 	promptRmWorkspace
 	promptComment // a review comment for the thread's agent
@@ -1225,13 +1226,25 @@ func (m *Model) atDesk(a *proto.AgentView) bool {
 	return false
 }
 
-// closeThread asks before closing the selected thread.
-func (m *Model) closeThread() tea.Cmd {
+// settleThread asks before settling the selected thread, or, when it is
+// settled already, before archiving it: x twice puts a thread away.
+func (m *Model) settleThread() tea.Cmd {
 	th := m.selectedThread()
 	if th == nil {
 		return nil
 	}
-	return m.openPrompt(promptCloseThread)
+	if th.Settled() || th.Planned {
+		return m.openPrompt(promptArchiveThread)
+	}
+	return m.openPrompt(promptSettleThread)
+}
+
+// archiveThread asks before archiving the selected thread.
+func (m *Model) archiveThread() tea.Cmd {
+	if m.selectedThread() == nil {
+		return nil
+	}
+	return m.openPrompt(promptArchiveThread)
 }
 
 // promptWorkspace is the workspace a new window or thread goes in, with its
@@ -1806,8 +1819,10 @@ func (m *Model) confirmFor(kind promptKind) (ask, what, verb string, ok bool) {
 		return "forget workspace " + m.selectedWorkspace().Name + "?", "its session closes and eg drops it; the folder stays.", "forget", true
 	case promptKill:
 		return "close " + m.selected().Workspace + "/" + m.selected().Name + "?", "what runs in it ends.", "close", true
-	case promptCloseThread:
-		return "close thread " + m.selectedThread().Name + "?", "its windows close and its worktrees go; the branch stays.", "close", true
+	case promptSettleThread:
+		return "settle thread " + m.selectedThread().Name + "?", "its windows close and its services stop; the worktrees stay to review and push.", "settle", true
+	case promptArchiveThread:
+		return "archive thread " + m.selectedThread().Name + "?", "its windows close and its worktrees go; the branch stays.", "archive", true
 	}
 	return "", "", "", false
 }
@@ -1864,12 +1879,18 @@ func (m *Model) submitPrompt(text string) tea.Cmd {
 			return nil
 		}
 		return m.call(e, "window.kill", m.selectedRef(), nil, m.selected().Name+" closed")
-	case promptCloseThread:
+	case promptSettleThread:
 		th := m.selectedThread()
 		if !yes || th == nil {
 			return nil
 		}
-		return m.call(e, "thread.close", proto.ThreadCloseParams{ThreadRef: proto.ThreadRef{Thread: th.ID}}, nil, th.Name+" closed")
+		return m.call(e, "thread.settle", proto.ThreadSettleParams{ThreadRef: proto.ThreadRef{Thread: th.ID}}, nil, th.Name+" settled")
+	case promptArchiveThread:
+		th := m.selectedThread()
+		if !yes || th == nil {
+			return nil
+		}
+		return m.call(e, "thread.archive", proto.ThreadArchiveParams{ThreadRef: proto.ThreadRef{Thread: th.ID}}, nil, th.Name+" archived")
 	case promptStopWorkspace:
 		ws := m.selectedWorkspace()
 		if !yes || ws == nil {
