@@ -156,7 +156,7 @@ func DefaultKeys() map[string][]string {
 		"agent.enter": {"enter"}, "agent.focus": {}, "agent.last": {}, "agent.next_attention": {"n"},
 		"agent.interrupt": {}, "agent.ack": {}, "desk.pull": {}, "desk.release": {},
 		"thread.review": {"r"}, "thread.diff": {"d"}, "thread.comment": {}, "thread.hold": {}, "thread.settle": {"x"}, "thread.archive": {},
-		"shell.new": {"c"}, "agent.resume": {}, "workspace.new": {}, "thread.new": {"t"}, "thread.launch": {},
+		"shell.new": {}, "agent.resume": {}, "workspace.new": {}, "thread.new": {"t"}, "thread.launch": {},
 		"window.close": {}, "thread.shell": {"s"}, "window.rename": {}, "window.move_up": {}, "window.move_down": {},
 		"view.filter": {"/"}, "view.column": {}, "view.panel": {"|"}, "view.drawer": {"_"}, "panel.enter": {"l", "right"}, "panel.leave": {"h", "left"}, "view.attention": {}, "view.messages": {"m"}, "view.refresh": {},
 		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "host.toggle": {"tab", "z"}, "open.dir": {},

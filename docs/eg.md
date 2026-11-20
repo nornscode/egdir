@@ -269,7 +269,7 @@ On the box the default server is eg's, so nothing is set there.
 ## Managing windows
 
 A workspace's windows are tmux windows, and eg opens, renames, moves and
-closes them: `c` opens a shell named `shell`, asking nothing, in
+closes them: `shell.new`, in the palette, opens a shell named `shell`, asking nothing, in
 the selected thread's worktree or else the selected workspace's folder
 (`shell2` when the name is taken; in a thread, `<thread>/shell-2`
 beside the thread's own), `e` renames, `[` and `]` swap the
@@ -328,7 +328,6 @@ palette by its id, where `[keys]` in eg.toml can bind it.
 | `1` `2` `3`, `y` `n` | answer an open permission ask (shown above the footer); `y` and `n` only while one is open |
 | `tab`, `z`     | fold or unfold this level: the host, workspace, or thread under the cursor (on a window, what holds it) |
 | `t`            | a new thread, in the launcher: which workspace (the selected thread's first; one alone is not asked), then its name, then its agent's profile, model, and first message: worktrees and the agent |
-| `c`            | new shell named `shell` in the selected thread's worktree, else the workspace's folder; asks nothing (`shell.new`) |
 | `s`            | the thread's shell, `<thread>/shell` in its first worktree, onto the desk with the keys in it; opened first when it has none, with the ports and database URLs of the services the thread owns (`thread.shell`, `eg thread shell THREAD`); into the drawer's live shell when that shows it |
 | `/`            | filter by workspace, thread, agent, state, directory      |
 | `\|` `_`       | fold the panel; fold or open the drawer, the thread's live shell under the stage |
