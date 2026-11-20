@@ -263,9 +263,6 @@ func (m *Model) panelText(w int) string {
 	for _, p := range m.panelEntries() {
 		lines = append(lines, p.line(w, sel != nil && p.key != "" && p.key == sel.key))
 	}
-	if len(lines) == 0 {
-		lines = []string{"", dim.Render(" select a thread")}
-	}
 	return strings.Join(lines, "\n") + "\n"
 }
 
