@@ -69,8 +69,19 @@ type Host struct {
 	Name   string
 	Client *client.Client // nil while unreachable
 	Box    *remote.Target // nil for this machine
-	Err    string         // why it is unreachable, if it is
+	Err    string         // that it is unreachable or connecting, if it is
 	Redial func() (*client.Client, error)
+}
+
+// unreachable marks a host as such. Its row says only that; the reason is
+// an error like any other, above the footer and in the messages, said once
+// however often the redial fails the same way.
+func (m *Model) unreachable(e *env, why string) {
+	e.Err = "unreachable"
+	if why != e.why {
+		e.why = why
+		m.fail(e.Name + " is unreachable: " + why)
+	}
 }
 
 // env is a Host plus what the TUI knows about it.
@@ -79,6 +90,7 @@ type env struct {
 	idx    int
 	state  proto.State
 	client proto.ClientInfo // the tmux client we run in, for the local env
+	why    string           // the reason it is unreachable, as last said
 }
 
 // row is one line of the list: a group's heading, a thread's card, a
@@ -301,6 +313,9 @@ func Run(cfg config.Config, envs []Host) error {
 			ev.client = tmuxClient(cfg)
 		}
 		m.envs = append(m.envs, ev)
+		if e.Err != "" && e.Err != "connecting" {
+			m.unreachable(ev, e.Err)
+		}
 	}
 	_, err := tea.NewProgram(m).Run()
 	m.closePanel()
@@ -1527,8 +1542,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		e := m.envs[msg.env]
 		if msg.err != nil {
-			e.Err = "unreachable: " + msg.err.Error()
-			m.rebuild() // the row carries the reason
+			m.unreachable(e, msg.err.Error())
+			m.rebuild()
 			idx := e.idx
 			return m, tea.Tick(5*time.Second, func(time.Time) tea.Msg { return redialNow{idx} })
 		}
@@ -1536,7 +1551,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if e.Err == "connecting" {
 			word = "connected"
 		}
-		e.Client, e.Err = msg.c, ""
+		e.Client, e.Err, e.why = msg.c, "", ""
 		m.setFlash(e.Name + ": " + word)
 		return m, tea.Batch(m.reloadEnv(e, false), m.listenEnv(e))
 	case tea.MouseClickMsg:

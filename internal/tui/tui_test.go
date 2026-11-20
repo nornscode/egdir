@@ -822,11 +822,17 @@ func TestBoxDialsAfterOpen(t *testing.T) {
 		t.Fatalf("redial called %d times, want 1", calls)
 	}
 	_, retry := m.Update(res)
-	if got := m.envs[1].Err; got != "unreachable: ssh: no route to host" {
+	if got := m.envs[1].Err; got != "unreachable" {
 		t.Fatalf("Err = %q", got)
 	}
 	if retry == nil {
 		t.Fatal("a failed dial scheduled no retry")
+	}
+	// The reason is an error like any other, said once however often the
+	// dial fails the same way.
+	m.Update(res)
+	if n := len(m.messages); n != 1 || !m.messages[0].err || !strings.Contains(m.messages[0].text, "ssh: no route to host") {
+		t.Fatalf("messages = %+v", m.messages)
 	}
 	if !strings.Contains(ansi.Strip(m.View().Content), "box: unreachable") {
 		t.Fatal("the failed dial did not reach the box's row")
