@@ -106,7 +106,7 @@ command        = ["claude"]
 resume         = ["claude", "--continue"]
 resume_session = ["claude", "--resume", "{session}"]
 interrupt      = ["Escape"]
-models         = ["claude-opus-5-5", "claude-fable-5-2"]
+models         = ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"]
 
 [profiles.codex]
 command   = ["codex"]

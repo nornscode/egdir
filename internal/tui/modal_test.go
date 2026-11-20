@@ -149,7 +149,7 @@ func TestLauncherGoesThroughThePopup(t *testing.T) {
 		}
 		screens = append(screens, popupScreen(p))
 		popupPress(p, "enter") // claude
-		if len(p.shown) != 2 || p.shown[0].ID != "claude-opus-5-5" || p.shown[1].ID != "claude-fable-5-2" {
+		if len(p.shown) != 4 || p.shown[0].ID != "claude-opus-5-5" || p.shown[1].ID != "claude-fable-5-2" {
 			t.Fatalf("models: %+v", p.shown)
 		}
 		screens = append(screens, popupScreen(p))

@@ -193,7 +193,7 @@ func Default() Config {
 		Hosts:      map[string]Host{},
 		Profiles: map[string]Profile{
 			"claude": {Command: []string{"claude"}, Resume: []string{"claude", "--continue"}, ResumeSession: []string{"claude", "--resume", "{session}"}, Interrupt: []string{"Escape"},
-				Models: []string{"claude-opus-5-5", "claude-fable-5-2"}},
+				Models: []string{"claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"}},
 			"codex": {Command: []string{"codex"}, Resume: []string{"codex", "resume", "--last"}, Interrupt: []string{"Escape"}},
 			"shell": {Command: []string{}, Interrupt: []string{"C-c"}},
 		},

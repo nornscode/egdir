@@ -48,7 +48,7 @@ owner-only under `~/.local/state/egdir/`.
 Configuration lives in `~/.config/egdir/eg.toml` (`$EG_CONFIG` overrides).
 `examples/eg.toml` lists every key with its default. Errors name the key and
 the fix. A profile may name its models, `models = ["claude-opus-5-5",
-"claude-fable-5-2"]`, the first its default: the launcher offers them after
+"claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"]`, the first its default: the launcher offers them after
 the profile, and the agent starts with `--model`. A profile without models,
 as every config before them, asks for none and passes none; the shipped
 `claude` profile names these two.
