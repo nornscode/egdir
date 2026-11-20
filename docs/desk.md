@@ -231,8 +231,8 @@ only what changes what you do next:
   Enter unfolds. Gone agents are not listed at all (`eg ls -a` and
   `eg forget` still know them). Two or more shells in one workspace
   fold into "2 shells"; one shell is a row.
-- `c` opens a shell in the selected workspace or thread, named `shell`,
-  asking nothing. Agents come only from threads, by typing at the
+- `shell.new` (palette only; `c` was too easy to hit) opens a shell in
+  the selected workspace or thread, named `shell`, asking nothing. Agents come only from threads, by typing at the
   prompt. `agent.launch` leaves the TUI and the palette; `eg launch`
   stays in the CLI for the box's `main`.
 - No blank line between the workspaces of one host; a host's group is
@@ -370,7 +370,7 @@ agents by hand:
   sentence as the first message, rather than starting something.
 - A workspace opens no shell. Its session's first window is a hold
   window (`@eg_hold`, as releases already use) that the list never
-  shows. `c` makes a shell when one is wanted.
+  shows. `shell.new` makes a shell when one is wanted.
 - Shells under a thread are never folded; folding is for loose shells
   under a workspace. Enter on a fold line unfolds it, and the desk
   does not follow onto a fold line.

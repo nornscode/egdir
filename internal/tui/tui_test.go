@@ -153,6 +153,17 @@ func keyMsg(k string) tea.KeyPressMsg {
 	return tea.KeyPressMsg{Code: rune(k[0]), Text: k}
 }
 
+// act runs the action id as the palette would.
+func act(m *Model, id string) {
+	for _, a := range m.actions() {
+		if a.ID == id {
+			run(m, m.runAction(a))
+			return
+		}
+	}
+	panic("no action " + id)
+}
+
 func press(m *Model, k string) {
 	_, cmd := m.Update(keyMsg(k))
 	run(m, cmd)
@@ -703,7 +714,7 @@ func TestSelectionSurvivesEvents(t *testing.T) {
 func TestViewRendersEveryMode(t *testing.T) {
 	m := mixedModel()
 	press(m, "esc")
-	for _, k := range []string{"", "?", "esc", ":", "esc", "/", "esc", "c", "esc", "i", "esc", "l"} {
+	for _, k := range []string{"", "?", "esc", ":", "esc", "/", "esc", "i", "esc", "l"} {
 		if k != "" {
 			press(m, k)
 		}
@@ -1331,10 +1342,10 @@ func TestReleaseABoxAgent(t *testing.T) {
 	}
 }
 
-// c opens a shell named shell, asking nothing: in the selected thread's
-// worktree, else in the workspace's folder, with the next number when the
-// name is taken. Agents do not come from c, and the palette has no launch.
-func TestCOpensAShellAskingNothing(t *testing.T) {
+// shell.new opens a shell named shell, asking nothing: in the selected
+// thread's worktree, else in the workspace's folder, with the next number
+// when the name is taken. It has no key; the palette has it, and no launch.
+func TestNewShellAsksNothing(t *testing.T) {
 	m, f := testModel(mixedState())
 	press(m, "esc")
 	for i, r := range m.rows {
@@ -1343,23 +1354,23 @@ func TestCOpensAShellAskingNothing(t *testing.T) {
 		}
 	}
 	// In a thread it is a second shell beside the thread's own: <thread>/shell-2.
-	press(m, "c")
+	act(m, "shell.new")
 	if m.mode != modeNav {
-		t.Fatalf("c asked something: mode %v %q", m.mode, m.input.Prompt)
+		t.Fatalf("shell.new asked something: mode %v %q", m.mode, m.input.Prompt)
 	}
 	c, ok := f.last("agent.launch")
 	p, _ := c.params.(proto.LaunchParams)
 	if !ok || p.Name != "fix-login/shell-2" || p.Profile != "shell" || p.Workspace != "main" || p.Dir != "/home/u/threads/fix-login" {
-		t.Fatalf("c on a thread: %+v %v", p, f.methods())
+		t.Fatalf("shell.new on a thread: %+v %v", p, f.methods())
 	}
 	// On the workspace, with shell taken, it is shell2 at the workspace's folder.
 	m.envs[0].state.Agents = append(m.envs[0].state.Agents, proto.AgentView{Agent: model.Agent{ID: "a5", WorkspaceID: "main", Name: "shell", Lifecycle: model.LifecycleShell}, Workspace: "main"})
 	m.rebuild()
 	m.selectID("a3")
-	press(m, "c")
+	act(m, "shell.new")
 	c, _ = f.last("agent.launch")
 	if p = c.params.(proto.LaunchParams); p.Name != "shell2" || p.Dir != "/home/u/projects" {
-		t.Fatalf("c on a loose window: %+v", p)
+		t.Fatalf("shell.new on a loose window: %+v", p)
 	}
 	for _, a := range m.actions() {
 		if a.ID == "agent.launch" || a.ID == "window.shell" {
@@ -1631,7 +1642,7 @@ func TestSOpensTheThreadsShellOnTheDesk(t *testing.T) {
 	if len(f.calls) != 0 || !strings.Contains(m.errText, "no thread selected") {
 		t.Fatalf("s off a thread: %v %q", f.methods(), m.errText)
 	}
-	if m.keysFor("shell.new") != "c" || m.keysFor("thread.shell") != "s" {
+	if m.keysFor("shell.new") != "" || m.keysFor("thread.shell") != "s" {
 		t.Fatalf("keys: shell.new %q thread.shell %q", m.keysFor("shell.new"), m.keysFor("thread.shell"))
 	}
 }

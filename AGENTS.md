@@ -89,8 +89,7 @@ list and the footer; there is no prompt line and no conversation panel. Inside
 tmux its window is a desk: Enter on an agent or shell pulls its real pane
 beside `eg` with the keys (a box's, from a laptop, as a pane running the
 ssh attach), `n` pulls the next agent that needs a person, `x` settles the
-selected thread after a y (on a settled one, archives it), `c` opens a shell named `shell` in the selected
-thread or workspace, and `eg desk pull|release AGENT`
+selected thread after a y (on a settled one, archives it), `s` opens the thread's shell (a second one is `shell.new` in the palette), and `eg desk pull|release AGENT`
 and `eg desk clear` do the same from a shell; `r` pulls the next thread in
 review with its diff in a pane beside it, and `eg desk diff THREAD` opens
 one. A pulled pane keeps its id and
