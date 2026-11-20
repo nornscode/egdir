@@ -252,7 +252,7 @@ func TestExampleConfigLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Profiles["claude"].Models) != 2 {
+	if len(cfg.Profiles["claude"].Models) != 4 {
 		t.Fatalf("example claude models %v", cfg.Profiles["claude"].Models)
 	}
 }

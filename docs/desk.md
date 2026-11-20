@@ -361,8 +361,8 @@ agents by hand:
   never the one-line prompt at the bottom: `C` asks a name, then
   repositories; `t` asks a thread's name; `A` on a thread asks the
   agent's profile (claude, codex, pi, amp: the configured ones), then
-  its model (the profile's models, its default first, so Opus or Fable
-  is chosen before anything starts and passed as `--model`), then an
+  its model (the profile's models, its default first, so Opus, Fable, Sonnet,
+  or Haiku is chosen before anything starts and passed as `--model`), then an
   optional first message. An empty first message starts the agent with
   no prompt. Nothing typed as a name is ever sent to an agent.
 - The bottom prompt only talks to the selected agent. A sentence typed
@@ -614,7 +614,7 @@ that pane's viewer for the next `desk.list` to drop.
 The section above. Files: `internal/tui` (launcher steps for `C`, `t`,
 `A`; the prompt grammar; row order and folds), `internal/config`
 (profiles name their models: `models = ["claude-opus-5-5",
-"claude-fable-5-2"]`, the first the default; `examples/eg.toml`),
+"claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"]`, the first the default; `examples/eg.toml`),
 `internal/supervisor` (launch takes a model; workspace.new opens a hold
 window, no shell), `cmd/eg` (`eg launch THREAD [-p PROFILE] [-m MODEL]`),
 `docs/eg.md`. Tests on the private tmux server.
