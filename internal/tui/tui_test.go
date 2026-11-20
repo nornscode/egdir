@@ -1561,7 +1561,7 @@ func TestMakingThingsInOrder(t *testing.T) {
 	// default first, and the message is typed, never a name.
 	delete(m.cfg.Profiles, "codex")
 	press(m, "A")
-	if m.mode != modePalette || len(m.palette) != 2 || m.palette[0].ID != "claude-opus-5-5" || m.palette[1].ID != "claude-fable-5-2" {
+	if m.mode != modePalette || len(m.palette) != 4 || m.palette[0].ID != "claude-opus-5-5" || m.palette[1].ID != "claude-fable-5-2" {
 		t.Fatalf("one profile asks its model: %v %+v", m.mode, m.palette)
 	}
 	press(m, "down")
