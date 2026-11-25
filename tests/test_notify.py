@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -36,6 +37,44 @@ class NotifyTests(unittest.TestCase):
         self.assertEqual(body["event"], "Stop")
         self.assertEqual(body["session_id"], "s1")
         self.assertEqual(self.hook(hook_event_name="SessionEnd")["state"], "done")
+
+    def test_a_heartbeat_touches_only_its_own_file(self):
+        events = Path(self.temp.name) / ".local/state/egdir/events"
+        self.hook(hook_event_name="UserPromptSubmit")
+        before = (events / "norns.json").read_text()
+        # Neither Fulla's URL nor the supervisor's socket hears of it; the listeners stay unconnected.
+        http = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(http.close)
+        self.env["EGDIR_NOTIFY_URL"] = f"http://127.0.0.1:{http.getsockname()[1]}/hook"
+        unix = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(unix.close)
+        unix.bind(str(events.parent / "eg.sock"))
+        unix.listen()
+        self.assertEqual(self.hook(hook_event_name="PostToolUse", tool_name="Bash")["event"], "UserPromptSubmit")
+        for listener in (http, unix):
+            listener.settimeout(0.05)
+            with self.assertRaises(TimeoutError):
+                listener.accept()
+        self.assertEqual((events / "norns.json").read_text(), before)
+        beat = json.loads((events / "norns.beat").read_text())
+        self.assertEqual(beat["event"], "PostToolUse")
+        self.assertEqual(beat["window"], "norns")
+        self.assertNotIn("state", beat)
+
+    def test_a_threads_window_is_one_file_with_its_slash_encoded(self):
+        # A thread's window is THREAD/claude: its event and its heartbeat are one file each in
+        # the events directory, named with the slash as %2F, and the body keeps the real name.
+        self.env["EGDIR_WINDOW"] = "desk-K/claude"
+        events = Path(self.temp.name) / ".local/state/egdir/events"
+        for event in ("UserPromptSubmit", "PostToolUse", "Stop"):
+            result = subprocess.run([NOTIFY], input=json.dumps({"hook_event_name": event}), text=True,
+                                    capture_output=True, env=self.env)
+            self.assertEqual((result.returncode, result.stdout), (0, ""))
+        self.assertEqual(sorted(p.name for p in events.iterdir()), ["desk-K%2Fclaude.beat", "desk-K%2Fclaude.json"])
+        body = json.loads((events / "desk-K%2Fclaude.json").read_text())
+        self.assertEqual((body["window"], body["state"]), ("desk-K/claude", "idle"))
+        self.assertEqual(json.loads((events / "desk-K%2Fclaude.beat").read_text())["window"], "desk-K/claude")
+        self.assertFalse((events / "desk-K").exists())  # never a directory named for the thread
 
     def test_records_the_tmux_server_it_runs_on(self):
         self.env["TMUX"] = "/tmp/tmux-1000/egtest,123,0"
@@ -109,7 +148,7 @@ class WorkspaceField(unittest.TestCase):
         # A tmux that answers for one pane of session norns, recording how it was asked.
         (root / "bin").mkdir()
         (root / "bin/tmux").write_text("#!/bin/sh\necho \"$@\" >> \"$FAKE_TMUX_LOG\"\n"
-                                       "case \"$*\" in *'#{session_name}') echo norns ;; *'#W') echo claude ;; esac\n")
+                                       "case \"$*\" in *'#{session_name}}') echo norns ;; *'#W') echo claude ;; esac\n")
         (root / "bin/tmux").chmod(0o755)
         self.log = root / "tmux.log"
         self.env = {**os.environ, "HOME": self.temp.name, "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
@@ -148,7 +187,7 @@ class WorkspaceField(unittest.TestCase):
         self.assertEqual((params["window"], params["workspace"]), ("claude", "norns"))
         asked = self.log.read_text().splitlines()
         self.assertEqual(asked, ["-S /tmp/tmux-1000/egtest display-message -p -t %7 #W",
-                                 "-S /tmp/tmux-1000/egtest display-message -p -t %7 #{session_name}"])
+                                 "-S /tmp/tmux-1000/egtest display-message -p -t %7 #{?#{@eg_home},#{@eg_home},#{session_name}}"])
 
     def test_egdir_workspace_wins_over_the_session(self):
         self.env["EGDIR_WORKSPACE"] = "egdir-ws-demo-1"

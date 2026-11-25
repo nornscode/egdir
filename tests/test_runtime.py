@@ -200,7 +200,7 @@ class StateTests(unittest.TestCase):
         self.assertEqual(set(merged["hooks"]), {"PreToolUse", "Stop"})
         self.assertEqual(r.merge_hooks({}, hooks)["hooks"], hooks)
         shipped = json.loads((Path(__file__).parents[1] / "box/claude/settings.json").read_text())["hooks"]
-        self.assertEqual(set(shipped), {"SessionStart", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop", "SessionEnd"})
+        self.assertEqual(set(shipped), {"SessionStart", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop", "SessionEnd", "PostToolUse"})
 
 
 def tmux_lines(*rows):
@@ -248,7 +248,7 @@ class ThreadTests(unittest.TestCase):
             "/home/anson/threads/fix-login": "fix-login",
             "/home/anson/threads/fix-login-2/norns": "",  # a sibling with a longer name is not inside
             "/home/anson/projects/norns": "",
-            "/home/anson/threads/old/norns": "",  # closed threads do not claim windows
+            "/home/anson/threads/old/norns": "",  # archived threads do not claim windows
         }
         for path, expected in cases.items():
             self.assertEqual(r.thread_of(path, "main", known), expected, path)
@@ -280,7 +280,7 @@ class ThreadTests(unittest.TestCase):
     def test_thread_rows_name_the_workspace(self):
         rows = r.thread_rows(workspaces=[{"id": "egdir-ws-demo-1", "name": "demo"}], sessions={})
         self.assertEqual(rows, [("fix-login", "main", "fix-login", "open", "/home/anson/threads/fix-login"),
-                                ("old", "main", "old", "closed", "/home/anson/threads/old"),
+                                ("old", "main", "old", "archived", "/home/anson/threads/old"),
                                 ("tidy", "demo", "tidy", "open", "/workspace/threads/tidy")])
 
 
@@ -372,6 +372,18 @@ class HostSessionTests(unittest.TestCase):
         self.assertEqual(lines[2][5], "yes")
         self.assertEqual([len(cells) for cells in lines], [7] * 4)
 
+    def test_a_threads_window_reads_its_hook_file_with_the_slash_encoded(self):
+        # A thread's window is THREAD/claude in tmux; egdir-notify names its file with %2F.
+        self.windows["norns"] = tmux_lines((1700000000, 0, "node", "fix-login/claude", str(self.work / "threads/fix-login/norns")),
+                                           (1700000000, 0, "bash", "fix-login/shell", str(self.work / "threads/fix-login/norns")))
+        self.event("fix-login%2Fclaude", workspace="norns", state="waiting")
+        lines = self.status()
+        self.assertEqual([(cells[0], cells[1], cells[2]) for cells in lines if cells[0].startswith("norns:")], [
+            ("norns:fix-login/claude", "waiting", "fix-login"),
+            ("norns:fix-login/shell", "shell", "fix-login"),
+        ])
+        self.assertEqual((r.event_file("a/b%c"), r.event_window(r.event_file("a/b%c"))), ("a%2Fb%25c", "a/b%c"))
+
     def test_an_event_file_without_a_workspace_still_counts(self):
         self.event("egdir", state="working")
         lines = self.status()
@@ -387,7 +399,7 @@ class HostSessionTests(unittest.TestCase):
             "closed_at": "2026-10-30T09:00:00Z"}))
         rows = r.thread_rows(workspaces=[], sessions={k: v for k, v in self.sessions.items() if k != "eg-1"})
         self.assertEqual(rows, [
-            ("old", "main", "old", "closed", str(self.root / "home/threads/old")),
+            ("old", "main", "old", "archived", str(self.root / "home/threads/old")),
             ("q", "norns", "q", "open", str(self.work / "threads/q")),
             ("tidy", "norns", "tidy-up", "open", str(self.work / "threads/fix-login")),
         ])

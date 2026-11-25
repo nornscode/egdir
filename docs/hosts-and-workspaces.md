@@ -302,7 +302,8 @@ stopped row. The `C` key's `promptNew` calls `workspace.create`, which
 now fails; it becomes `workspace.new`.
 
 - Empty state as decided: prompt and a footer of `?` and `q`, and the
-  footer stays those two keys (plus a flash) once rows exist.
+  footer stays those two keys (plus a flash, and since desk slice I the
+  row's own keys) once rows exist.
 - The prompt grammar as decided; a workspace is created on the selected
   row's host, else this machine; `guessProject` and the
   `promptThreadProject` step stay only for `main`.

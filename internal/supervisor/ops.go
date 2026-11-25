@@ -32,6 +32,11 @@ func (s *Service) Report(ctx context.Context, p proto.ReportParams) *proto.Error
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	w, perr := s.workspace(p.Workspace)
+	if t := s.threads[p.Thread]; t != nil && s.workspaces[t.WorkspaceID] != nil {
+		// The thread's own word over the session's: a pane pulled onto a
+		// desk is in eg's session, and an older hook names that.
+		w, perr = s.workspaces[t.WorkspaceID], nil
+	}
 	if perr != nil {
 		return perr
 	}
@@ -46,6 +51,14 @@ func (s *Service) Report(ctx context.Context, p proto.ReportParams) *proto.Error
 			a = c
 			break
 		}
+	}
+	if p.Event == model.HeartbeatEvent {
+		// Only the time: no event row, no state, no attention, nothing published or forwarded.
+		// A beat for a window not seen yet is still in its file on the next poll.
+		if a != nil && p.At.After(a.HeartbeatAt) {
+			a.HeartbeatAt = p.At
+		}
+		return nil
 	}
 	if a == nil {
 		// The hook spoke before we saw the window; the next reconcile fills in the pane.
@@ -92,6 +105,10 @@ func (s *Service) Report(ctx context.Context, p proto.ReportParams) *proto.Error
 		// The thread remembers its conversation, so it can be resumed after the window is gone.
 		t.Session = p.SessionID
 		s.putThread(ctx, t)
+	}
+	if t := s.threads[a.ThreadID]; t != nil && (activity == model.ActivityWorking || activity == model.ActivityWaiting) &&
+		a.Lifecycle != model.LifecycleGone && p.At.After(t.SettledAt) {
+		s.unsettle(ctx, t) // an agent opened by hand in its directory; not a report late from before
 	}
 	if s.forward != nil && w.Kind == "managed" && activity == model.ActivityWaiting {
 		// The hook inside the container could not tell Fulla; we can. Off the request path.
@@ -212,6 +229,9 @@ func (s *Service) Forget(ctx context.Context, ref string) *proto.Error {
 	if err := s.store.DeleteAgent(ctx, a.ID); err != nil {
 		return &proto.Error{Code: proto.ErrInternal, Message: err.Error()}
 	}
+	if w := s.workspaces[a.WorkspaceID]; w != nil {
+		s.removeHookFiles(a, w.Session) // or the next poll would make it again
+	}
 	s.hub.Publish(proto.Event{Type: "agent.removed", At: s.now(), Agent: ptr(s.view(a))})
 	return nil
 }
@@ -245,7 +265,7 @@ func (s *Service) Kill(ctx context.Context, ref string) (proto.AgentView, *proto
 	// On a desk the window is eg's; only the agent's pane goes.
 	var err error
 	if desk != "" {
-		err = server.KillPane(ctx, pane)
+		err = s.vacate(ctx, desk, pane)
 	} else {
 		err = server.KillWindow(ctx, window)
 	}
@@ -267,8 +287,8 @@ func (s *Service) Kill(ctx context.Context, ref string) (proto.AgentView, *proto
 
 // Rename gives the agent's window a new name.
 func (s *Service) Rename(ctx context.Context, p proto.RenameParams) (proto.AgentView, *proto.Error) {
-	if p.Name == "" || strings.ContainsAny(p.Name, " :./") {
-		return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: "a name is a tmux window name: no spaces, ':', '.', or '/'"}
+	if !validWindowName(p.Name) {
+		return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: "a name is a tmux window name: no spaces, ':', or '.', and one '/' at most, as in THREAD/claude"}
 	}
 	s.mu.Lock()
 	a, server, _, perr := s.windowOf(p.Agent)
@@ -393,8 +413,8 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 	if p.Name == "" {
 		return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: "name is required"}
 	}
-	if strings.ContainsAny(p.Name, " :./") {
-		return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: "a name is a tmux window name: no spaces, ':', '.', or '/'"}
+	if !validWindowName(p.Name) {
+		return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: "a name is a tmux window name: no spaces, ':', or '.', and one '/' at most, as in THREAD/claude"}
 	}
 	s.mu.Lock()
 	w, perr := s.workspace(p.Workspace)
@@ -475,6 +495,13 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 		case len(profile.Resume) > 0:
 			argv = append([]string{}, profile.Resume...)
 		}
+	}
+	if p.Model != "" {
+		if len(argv) == 0 {
+			s.mu.Unlock()
+			return proto.AgentView{}, &proto.Error{Code: proto.ErrBadRequest, Message: fmt.Sprintf("profile %s runs no command to pass --model to", profileName)}
+		}
+		argv = append(argv, "--model", p.Model)
 	}
 	argv = append(argv, p.Extra...)
 	env := map[string]string{"EGDIR_WINDOW": p.Name}
@@ -566,6 +593,8 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 	}
 	if len(profile.Command) == 0 {
 		a.Profile = "" // a shell is not an agent; Profile names the agent program
+	} else {
+		s.unsettle(ctx, s.threads[a.ThreadID]) // an agent runs in it again
 	}
 	a.Command = ""
 	if len(argv) > 0 {

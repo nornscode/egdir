@@ -32,6 +32,7 @@ func (s *Service) viewerName(key string) string { return "eg-" + key }
 // client itself. From an ordinary terminal it returns argv for the client to
 // exec, and the session to release afterwards.
 func (s *Service) Focus(ctx context.Context, p proto.FocusParams) (proto.FocusResult, *proto.Error) {
+	s.log.Printf("focus %s%s%s client=%q overview=%s bare=%v follow=%v", p.Agent, p.Workspace, p.Window, p.Client.TTY, p.Client.Overview, p.Bare, p.Follow)
 	if p.Agent == "" && p.Window != "" {
 		return s.focusWindow(ctx, p)
 	}
@@ -46,9 +47,12 @@ func (s *Service) Focus(ctx context.Context, p proto.FocusParams) (proto.FocusRe
 		s.mu.Unlock()
 		return proto.FocusResult{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("%s has no window to show (%s)", a.Name, a.Lifecycle)}
 	}
-	// Looking at an agent acknowledges what it was asking.
-	a.AckAt = s.now()
-	s.save(ctx, a)
+	// Looking at an agent acknowledges what it was asking; passing it with
+	// the cursor does not.
+	if !p.Follow {
+		a.AckAt = s.now()
+		s.save(ctx, a)
+	}
 	agent := *a
 	ws := *w
 	s.mu.Unlock()
@@ -114,12 +118,18 @@ func (s *Service) handOff(ctx context.Context, p proto.FocusParams, ws model.Wor
 		if err := s.local.NewGroupedSession(ctx, viewer, ws.Session); err != nil {
 			return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 		}
-		s.styleViewer(ctx, viewer)
+		if p.Bare {
+			if err := s.local.BareViewer(ctx, viewer); err != nil {
+				s.log.Printf("bare %s: %v", viewer, err)
+			}
+		} else {
+			s.styleViewer(ctx, viewer)
+		}
 		if err := s.local.SelectWindow(ctx, viewer+":"+agent.WindowID); err != nil {
 			_ = s.local.KillSession(ctx, viewer)
 			return res, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 		}
-		res.Argv, res.Session = s.local.Argv("attach-session", "-t", viewer), viewer
+		res.Argv, res.Session = s.local.Argv("-u", "attach-session", "-t", viewer), viewer // -u: UTF-8 even when the ssh brings no locale, or tmux draws _ for every glyph
 		return res, nil
 	}
 
@@ -310,7 +320,7 @@ func (s *Service) Leave(ctx context.Context, tty string) *proto.Error {
 		return nil
 	}
 	if rec.OverviewWindow != "" {
-		_ = s.clearDesk(ctx, rec.OverviewWindow)
+		_ = s.clearDesk(ctx, rec.OverviewWindow, true)
 	}
 	current := s.clientSession(ctx, tty)
 	if current != "" && (current == rec.ViewerSession || current == rec.WrapperSession) && rec.OriginSession != "" {

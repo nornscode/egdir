@@ -27,7 +27,7 @@ func nextReport() time.Time {
 // stop reports a Stop from the thread's agent, as its hook would.
 func stop(t *testing.T, svc *Service, thread proto.ThreadView) {
 	t.Helper()
-	if perr := svc.Report(context.Background(), proto.ReportParams{Window: thread.Name, Thread: thread.ID, Event: "Stop", At: nextReport()}); perr != nil {
+	if perr := svc.Report(context.Background(), proto.ReportParams{Window: thread.Name + "/agent", Thread: thread.ID, Event: "Stop", At: nextReport()}); perr != nil {
 		t.Fatal(perr)
 	}
 }
@@ -78,7 +78,7 @@ func TestReviewQueueAndDiffPane(t *testing.T) {
 		t.Fatalf("the worktree's index changed: %q", got)
 	}
 	// A working agent is not in review, whatever its diff.
-	if perr := svc.Report(ctx, proto.ReportParams{Window: "fix", Thread: th.ID, Event: "UserPromptSubmit", At: nextReport()}); perr != nil {
+	if perr := svc.Report(ctx, proto.ReportParams{Window: "fix/agent", Thread: th.ID, Event: "UserPromptSubmit", At: nextReport()}); perr != nil {
 		t.Fatal(perr)
 	}
 	if v := threadNamed(t, svc, "fix"); v.Review || v.Activity != model.ActivityWorking {
@@ -138,7 +138,7 @@ func TestReviewQueueAndDiffPane(t *testing.T) {
 	if _, perr := svc.ThreadComment(ctx, proto.ThreadCommentParams{ThreadRef: proto.ThreadRef{Thread: "fix"}, File: "demo/new.txt", Line: 1, Text: "say goodbye too"}); perr != nil {
 		t.Fatal(perr)
 	}
-	agent := agentNamed(t, svc, "main/fix")
+	agent := agentNamed(t, svc, "main/fix/agent")
 	deadline = time.Now().Add(5 * time.Second)
 	for {
 		out, _ := srv.Capture(ctx, agent.PaneID, 20)

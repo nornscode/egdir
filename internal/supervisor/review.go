@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	pathpkg "path"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -103,8 +104,8 @@ func (r *reviewer) snap(id string) *reviewSnap {
 
 // inReview derives a thread's review state. Call with s.mu held.
 func (s *Service) inReview(t *model.Thread, v proto.ThreadView) bool {
-	if !t.Open() || t.Planned {
-		return false
+	if !t.Open() || t.Planned || t.Settled() {
+		return false // settling a thread is the decision review asks for
 	}
 	switch v.Activity {
 	case model.ActivityWorking, model.ActivityWaiting, model.ActivityFailed:
@@ -299,6 +300,57 @@ func (s *Service) ThreadDiff(ctx context.Context, p proto.ThreadDiffParams) (pro
 	return proto.ThreadDiffResult{Text: out}, nil
 }
 
+// ThreadStat counts the lines each repository of the thread added and
+// removed against main, for the panel beside the desk.
+func (s *Service) ThreadStat(ctx context.Context, p proto.ThreadRef) (proto.ThreadStatResult, *proto.Error) {
+	w, t, perr := s.reviewTarget(p.Thread)
+	if perr != nil {
+		return proto.ThreadStatResult{}, perr
+	}
+	snap, err := s.readTrees(ctx, &w, t)
+	if err != nil {
+		return proto.ThreadStatResult{}, &proto.Error{Code: proto.ErrInternal, Message: err.Error()}
+	}
+	out, err := s.shIn(ctx, &w, statScript(t, snap))
+	if err != nil {
+		return proto.ThreadStatResult{}, &proto.Error{Code: proto.ErrInternal, Message: err.Error()}
+	}
+	return parseStat(out), nil
+}
+
+// statScript prints "NAME ADDED REMOVED" for each repository that moved.
+func statScript(t model.Thread, snap *reviewSnap) string {
+	names := make([]string, 0, len(snap.trees))
+	for name := range snap.trees {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	for _, name := range names {
+		tr := snap.trees[name]
+		if tr.base == tr.tree {
+			continue
+		}
+		fmt.Fprintf(&b, "( cd %s && git diff --numstat %s %s | awk -v n=%s '{a+=$1; d+=$2} END {print n, a+0, d+0}' )\n",
+			q(pathpkg.Join(t.Dir, name)), q(tr.base), q(tr.tree), q(name))
+	}
+	return b.String()
+}
+
+func parseStat(out string) proto.ThreadStatResult {
+	var res proto.ThreadStatResult
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) != 3 {
+			continue
+		}
+		a, _ := strconv.Atoi(f[1])
+		d, _ := strconv.Atoi(f[2])
+		res.Repos = append(res.Repos, proto.RepoStat{Name: f[0], Added: a, Removed: d})
+	}
+	return res
+}
+
 // remember keeps the trees a diff showed, so a comment or hold marks what
 // the person saw rather than what is there by then.
 func (s *Service) remember(id string, snap *reviewSnap) {
@@ -353,33 +405,17 @@ func (s *Service) DeskDiff(ctx context.Context, p proto.DeskDiffParams) (proto.D
 	if panes, err := s.local.WindowPanes(ctx, desk); err == nil {
 		for _, pane := range panes {
 			if pane.Diff == t.ID {
-				_ = s.local.KillPane(ctx, pane.PaneID)
+				_ = s.vacate(ctx, desk, pane.PaneID)
 			}
 		}
 	}
-	command := "{ " + script + "} | " + pager
-	var pane string
-	if below := s.local.LowestPane(ctx, desk); below != "" {
-		pane, err = s.local.SplitPane(ctx, below, t.Dir, command, false, 0)
-		if err == nil {
-			_ = s.local.SpreadPanes(ctx, pane)
-		}
-	} else {
-		size := 0
-		if ww, pw := s.widths(ctx, desk, egPane); pw == ww && ww > s.cfg.Tmux.DeskWidth+10 {
-			size = ww - s.cfg.Tmux.DeskWidth - 1
-		}
-		pane, err = s.local.SplitPane(ctx, egPane, t.Dir, command, true, size)
-	}
+	pane, err := s.openOnDesk(ctx, desk, egPane, t.Dir, "{ "+script+"} | "+pager)
 	if err != nil {
 		return proto.DeskResult{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 	}
 	_ = s.local.SetPaneOption(ctx, pane, optDiff, t.ID)
 	_ = s.local.SetPaneOption(ctx, pane, optName, t.Name)
 	_ = s.local.SetPaneOption(ctx, pane, optState, "diff")
-	_ = s.local.SetPaneOption(ctx, egPane, optDesk, "1")
-	_ = s.local.SetWindowOption(ctx, desk, "pane-border-status", "top")
-	_ = s.local.SetWindowOption(ctx, desk, "pane-border-format", borderFormat)
 	return proto.DeskResult{Pulled: true, Target: pane}, nil
 }
 
@@ -410,12 +446,13 @@ func (s *Service) markReviewed(ctx context.Context, w model.Workspace, t model.T
 }
 
 // threadAgent is the live agent of a thread a comment goes to: the window
-// named after the thread, else the thread's first live agent. Call with
-// s.mu held.
+// named after the thread, as one opened before windows were named for what
+// they are, else the thread's first live agent by name, never its shell.
+// Call with s.mu held.
 func (s *Service) threadAgent(t model.Thread) *model.Agent {
 	var first *model.Agent
 	for _, a := range s.agents {
-		if a.ThreadID != t.ID || a.Lifecycle != model.LifecycleLive {
+		if a.ThreadID != t.ID || a.Lifecycle != model.LifecycleLive || isThreadShell(a.Name, t.Name) {
 			continue
 		}
 		if a.Name == t.Name {

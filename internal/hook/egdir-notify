@@ -12,8 +12,12 @@ agent said, never what the screen looks like:
   Notification       waiting   a permission or question prompt; idle_prompt means idle
   Stop               idle      the turn ended
   SessionEnd         done      the session ended
+  PostToolUse        (none)    a heartbeat: the agent is alive, and nothing more
 
-Other events keep the last state. Never fails the hook, prints nothing on stdout.
+Other events keep the last state. A heartbeat goes to its own file, <window>.beat, so it
+never replaces the window's last event, and to nobody else. A thread's window has a slash in
+its name, THREAD/claude, so in a file's name '%' is %25 and '/' is %2F (file_name). Never
+fails the hook, prints nothing on stdout.
 """
 import json
 import os
@@ -27,6 +31,7 @@ import urllib.request
 STATES = {"SessionStart": "idle", "UserPromptSubmit": "working", "PermissionRequest": "waiting",
           "Stop": "idle", "SessionEnd": "done"}
 FORWARD = {"Notification", "Stop"}
+HEARTBEAT = "PostToolUse"
 
 
 def env_file():
@@ -72,12 +77,13 @@ def window_name():
 
 def workspace_name():
     """The workspace the pane is in: $EGDIR_WORKSPACE inside a managed one, else the tmux
-    session, since a host workspace is a folder with a session of its name."""
+    session, since a host workspace is a folder with a session of its name. A pane pulled
+    onto eg's desk is in eg's session for now; its home (@eg_home) is its workspace."""
     if os.environ.get("EGDIR_WORKSPACE"):
         return os.environ["EGDIR_WORKSPACE"]
     if not (os.environ.get("TMUX") or os.environ.get("TMUX_PANE")):
         return ""
-    return pane_format("#{session_name}")
+    return pane_format("#{?#{@eg_home},#{@eg_home},#{session_name}}")
 
 
 def state_of(event, hook, previous):
@@ -127,6 +133,24 @@ def push_eg(sock_path, body):
         pass
 
 
+def file_name(window):
+    """The window's name as its files are named: '%' is %25 and '/' is %2F, so THREAD/claude is
+    one file in the events directory. Any other name is itself."""
+    return window.replace("%", "%25").replace("/", "%2F")
+
+
+def beat(events, window):
+    """Record that the agent is alive. The supervisor reads this file on its poll, inside
+    containers as well, and takes the time from it; a stop or a prompt in the event file
+    beside it stays where it is."""
+    if not window:
+        return
+    body = {"window": window, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "event": HEARTBEAT,
+            "tmux_socket": tmux_socket(), "workspace": workspace_name() or None}
+    events.mkdir(parents=True, exist_ok=True)
+    (events / f"{file_name(window)}.beat").write_text(json.dumps(body) + "\n")
+
+
 def main():
     try:
         hook = json.loads(sys.stdin.read() or "{}")
@@ -135,10 +159,13 @@ def main():
     event = hook.get("hook_event_name") or ""
     window = window_name()
     events = Path(os.environ.get("EGDIR_STATE", str(Path.home() / ".local/state/egdir"))) / "events"
+    if event == HEARTBEAT:
+        beat(events, window)
+        return
     previous = None
     if window:
         try:
-            previous = json.loads((events / f"{window}.json").read_text()).get("state")
+            previous = json.loads((events / f"{file_name(window)}.json").read_text()).get("state")
         except (OSError, ValueError, AttributeError):
             previous = None
     body = {"host": socket.gethostname(), "window": window, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -153,7 +180,7 @@ def main():
         body["tool_input"] = one_line(hook["tool_input"]) if hook.get("tool_input") is not None else None
     if window:
         events.mkdir(parents=True, exist_ok=True)
-        (events / f"{window}.json").write_text(json.dumps(body) + "\n")
+        (events / f"{file_name(window)}.json").write_text(json.dumps(body) + "\n")
     push_eg(events.parent / "eg.sock", body)
     settings = {**env_file(), **os.environ}
     url = settings.get("EGDIR_NOTIFY_URL")

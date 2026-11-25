@@ -8,7 +8,7 @@
 //	eg attention            threads and agents that need a person
 //	eg focus AGENT          hand this terminal (or this tmux client) to the agent
 //	eg back [TTY]           return a tmux client to its overview (bound to prefix+g)
-//	eg launch NAME [-p PROFILE] [-w WORKSPACE] [-d DIR] [-- extra args]
+//	eg launch NAME [-p PROFILE] [-m MODEL] [-w WORKSPACE] [-d DIR] [-- extra args]
 //	eg resume NAME          launch NAME again, continuing its last session
 //	eg workspace new NAME [--dir DIR] [URL|PATH...]
 //	                        a folder of repositories with a tmux session of its name (eg new is the same)
@@ -36,7 +36,8 @@
 //	eg thread ls [-a]       open threads with their rolled-up state
 //	eg thread show THREAD   one thread in detail, with its windows
 //	eg thread log THREAD [N]
-//	eg thread close THREAD  close a thread; the branch stays
+//	eg thread settle THREAD its work is done: its windows and services stop, its worktrees stay
+//	eg thread archive THREAD put it away: its worktrees go too; the branch stays
 //	eg thread pr THREAD     push its branch and open a draft pull request per repository it changed
 //	eg thread serve THREAD [COMPONENT...]
 //	                        run the thread's own copy of services, on its own port and cloned databases
@@ -77,10 +78,22 @@ import (
 	"github.com/nornscode/egdir/internal/store"
 	"github.com/nornscode/egdir/internal/supervisor"
 	"github.com/nornscode/egdir/internal/tmux"
+	"github.com/nornscode/egdir/internal/transcript"
 	"github.com/nornscode/egdir/internal/tui"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "stage" {
+		// The placeholder beside eg on the desk: before the config, so nothing it might say reaches the screen.
+		if err := runStage(os.Args[2:]); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "panel" {
+		_ = runPanel(os.Args[2:]) // the pane at the right of the desk; it says nothing either
+		return
+	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "eg:", err)
 		os.Exit(1)
@@ -130,6 +143,22 @@ func run(args []string) error {
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil
+	case "pager":
+		// What the TUI's help popup runs: eg pager [--rm] FILE.
+		rm := len(args) > 0 && args[0] == "--rm"
+		if rm {
+			args = args[1:]
+		}
+		if len(args) != 1 {
+			return fmt.Errorf("usage: eg pager [--rm] FILE")
+		}
+		return tui.Pager(args[0], rm)
+	case "popup":
+		// What the TUI's palette and long-line popups run: eg popup DIR.
+		if len(args) != 1 {
+			return fmt.Errorf("usage: eg popup DIR")
+		}
+		return tui.RunPopup(args[0])
 	case "stop":
 		return cmdStop(cfg)
 	case "thread":
@@ -147,6 +176,9 @@ func run(args []string) error {
 	defer cancel()
 	if cmd == "ls" && slices.Contains(args, "-a") {
 		return cmdLsAll(ctx, cfg, args)
+	}
+	if cmd == "back" && backLocally(ctx, cfg, args) {
+		return nil
 	}
 	c, err := connect(cfg)
 	if err != nil {
@@ -303,6 +335,7 @@ func runDaemon(cfg config.Config) error {
 	logger := log.New(os.Stderr, "eg ", log.LstdFlags)
 	st, err := store.Open(cfg.Paths.Database)
 	if err != nil {
+		logger.Printf("exiting: open %s: %v", cfg.Paths.Database, err)
 		return err
 	}
 	defer st.Close()
@@ -310,12 +343,32 @@ func runDaemon(cfg config.Config) error {
 	if os.Getenv("INVOCATION_ID") == "" { // not under systemd: an on-demand daemon, which leaves when unused
 		svc.Idle = cfg.Supervisor.IdleExit.Duration
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Printf("exiting: panic: %v", r)
+			panic(r)
+		}
+	}()
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	// A signal ends the daemon with its name in the log. A hangup does not:
+	// the daemon has no terminal of its own, so it says so and stays.
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigs)
+	go func() {
+		for sig := range sigs {
+			if sig == syscall.SIGHUP {
+				logger.Print("hangup; a daemon has no terminal to lose, staying")
+				continue
+			}
+			cancel(fmt.Errorf("signal %s", sig))
+			return
+		}
+	}()
 	err = supervisor.NewDaemon(svc, cfg.Paths.Socket).Serve(ctx)
 	if err == supervisor.ErrAlreadyRunning {
-		logger.Print("another daemon holds the lock; exiting")
-		return nil
+		return nil // Serve said so in the log
 	}
 	return err
 }
@@ -362,12 +415,87 @@ func insideRightTmux(cfg config.Config) error {
 		}
 	}
 	out, _ := t("list-windows", "-t", "="+main+":", "-F", "#{window_name}")
+	attach := []string{"tmux", "-L", name, "attach", "-t", "=" + main}
 	if slices.Contains(strings.Fields(string(out)), "eg") {
 		_, _ = t("select-window", "-t", "="+main+":eg")
-	} else if _, err := t("new-window", "-n", "eg", "-t", "="+main+":", exe); err != nil {
-		return fmt.Errorf("open eg's window: %w", err)
+	} else {
+		// The stage is there before eg draws (docs/desk.md, "The stage"), so
+		// eg is never wider than it stays.
+		pane, err := (tmux.Server{SocketName: name}).OpenDeskWindow(context.Background(), main, "eg", exe, cfg.Tmux.DeskWidth)
+		if err != nil {
+			return fmt.Errorf("open eg's window: %w", err)
+		}
+		// The window takes this terminal's size as the client attaches, and
+		// tmux shares the change between eg and the stage: eg gets its width
+		// back in the same command, before the first frame.
+		attach = append(attach, ";", "resize-pane", "-t", pane, "-x", strconv.Itoa(cfg.Tmux.DeskWidth))
 	}
-	return syscall.Exec(tmuxPath, []string{"tmux", "-L", name, "attach", "-t", "=" + main}, os.Environ())
+	// This terminal came for eg, so q should give it back: the attach below
+	// keeps this pid, and the TUI detaches a client it finds recorded under
+	// its tty with that pid. A client someone attached by hand has no record.
+	if tty := terminalTTY(); tty != "" {
+		_ = writeOwnClient(ownClientDir(cfg), tty, os.Getpid())
+	}
+	return syscall.Exec(tmuxPath, attach, os.Environ())
+}
+
+// terminalTTY is the terminal this process reads from, or "".
+func terminalTTY() string {
+	cmd := exec.Command("tty")
+	cmd.Stdin = os.Stdin
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// ownClientDir holds one file per terminal eg attached itself to, named after
+// the tty and holding the tmux client's pid.
+func ownClientDir(cfg config.Config) string {
+	return filepath.Join(filepath.Dir(cfg.Paths.Socket), "own-client")
+}
+
+func writeOwnClient(dir, tty string, pid int) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, filepath.Base(tty)), []byte(strconv.Itoa(pid)+"\n"), 0o600)
+}
+
+// ownClientPID is the pid recorded for the tty, and whether there is one.
+// The record is removed either way: it is for one quit.
+func ownClientPID(dir, tty string) (int, bool) {
+	path := filepath.Join(dir, filepath.Base(tty))
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, false
+	}
+	_ = os.Remove(path)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	return pid, err == nil
+}
+
+// detachOwnClient, after the TUI quits, detaches the tmux client that eg
+// attached for this terminal, when it is still that client: the recorded
+// pid is the client's pid. The tmux server and every agent stay.
+func detachOwnClient(cfg config.Config) {
+	tty := clientInfo(cfg).TTY
+	if tty == "" || cfg.Tmux.SocketName == "" {
+		return
+	}
+	pid, ok := ownClientPID(ownClientDir(cfg), tty)
+	if !ok {
+		return
+	}
+	t := func(args ...string) ([]byte, error) {
+		return exec.Command("tmux", append([]string{"-L", cfg.Tmux.SocketName}, args...)...).Output()
+	}
+	out, err := t("display-message", "-p", "-t", tty, "#{client_pid}")
+	if err != nil || strings.TrimSpace(string(out)) != strconv.Itoa(pid) {
+		return
+	}
+	_, _ = t("detach-client", "-t", tty)
 }
 
 func runTUI(cfg config.Config) error {
@@ -404,7 +532,9 @@ func runTUI(cfg config.Config) error {
 			}
 		}
 	}()
-	return tui.Run(cfg, hosts)
+	err := tui.Run(cfg, hosts)
+	detachOwnClient(cfg)
+	return err
 }
 
 func simple(ctx context.Context, c *client.Client, method string, args []string, usage string) error {
@@ -927,6 +1057,47 @@ func cmdFocus(ctx context.Context, c *client.Client, args []string) error {
 	return err
 }
 
+// backLocally is eg back when no supervisor is needed, which is the
+// common case and must not wait for an on-demand one to start: an ssh
+// attach the TUI runs for this client is its own child and ends with a
+// signal, and on a desk the keys go back to eg's pane with plain tmux.
+// It reports whether it did either.
+func backLocally(ctx context.Context, cfg config.Config, args []string) bool {
+	tty := ""
+	if len(args) > 0 {
+		tty = args[0]
+	}
+	if tty == "" {
+		tty = clientInfo(cfg).TTY
+	}
+	if remote.EndAttach(remote.AttachKey(tty)) || (len(args) == 0 && remote.EndAttach("")) {
+		return true
+	}
+	if tty == "" {
+		return false
+	}
+	return backToDesk(ctx, tmux.Server{SocketName: cfg.Tmux.SocketName}, tty)
+}
+
+// backToDesk selects eg's pane, unzoomed, when the client at tty is on a desk.
+func backToDesk(ctx context.Context, srv tmux.Server, tty string) bool {
+	window, err := srv.DisplayClient(ctx, tty, "#{window_id}")
+	if err != nil || window == "" {
+		return false
+	}
+	panes, err := srv.WindowPanes(ctx, window)
+	if err != nil {
+		return false
+	}
+	for _, p := range panes {
+		if p.IsDesk {
+			_ = srv.Unzoom(ctx, window)
+			return srv.SelectPane(ctx, p.PaneID) == nil
+		}
+	}
+	return false
+}
+
 func cmdBack(ctx context.Context, c *client.Client, args []string) error {
 	cfg, _ := config.Load()
 	if t := box(cfg); t != nil {
@@ -954,19 +1125,28 @@ func cmdLaunch(ctx context.Context, c *client.Client, resume bool, args []string
 	profile := fs.String("p", "", "profile")
 	workspace := fs.String("w", "", "workspace (default main)")
 	dir := fs.String("d", "", "directory")
+	modelName := fs.String("m", "", "model, passed to the agent as --model (default: none, the agent's own)")
 	if err := fs.Parse(flagsFirst(args)); err != nil {
 		return err
 	}
 	rest := fs.Args()
 	if len(rest) < 1 {
-		return fmt.Errorf("usage: eg launch NAME [-p PROFILE] [-w WORKSPACE] [-d DIR] [-- args]")
+		if resume {
+			return fmt.Errorf("usage: eg resume NAME [-p PROFILE] [-m MODEL] [-w WORKSPACE] [-d DIR]")
+		}
+		return fmt.Errorf("usage: eg launch THREAD [-p PROFILE] [-m MODEL] [-- args], or eg launch NAME -w main [-d DIR] for a window on the box's main")
+	}
+	p := proto.LaunchParams{Workspace: *workspace, Name: rest[0], Profile: *profile, Dir: *dir, Resume: resume, Extra: rest[1:], Model: *modelName}
+	if !resume && *workspace == "" && *dir == "" {
+		// An agent is launched in a thread; it names its own window.
+		p.Thread, p.Name = rest[0], ""
 	}
 	var a proto.AgentView
-	err := c.Call(ctx, "agent.launch", proto.LaunchParams{Workspace: *workspace, Name: rest[0], Profile: *profile, Dir: *dir, Resume: resume, Extra: rest[1:]}, &a)
+	err := c.Call(ctx, "agent.launch", p, &a)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s/%s running in %s (%s)\n", a.Workspace, a.Name, a.Target, a.ID)
+	fmt.Fprintf(stdout, "%s/%s running in %s (%s)\n", a.Workspace, a.Name, a.Target, a.ID)
 	return nil
 }
 
@@ -1183,7 +1363,7 @@ func cmdWorkspaceNew(ctx context.Context, cfg config.Config, c *client.Client, a
 	if err := c.Call(ctx, "workspace.new", p, &w); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "%s open at %s; eg thread new NAME -w %s starts an agent there\n", w.Name, w.Location, w.Name)
+	fmt.Fprintf(stdout, "%s open at %s; eg thread new NAME -w %s opens a thread there, -m TEXT with an agent\n", w.Name, w.Location, w.Name)
 	return nil
 }
 
@@ -1266,7 +1446,7 @@ func cmdWorkspaceAdopt(ctx context.Context, cfg config.Config, c *client.Client,
 		}
 		fmt.Fprintf(stdout, "  %s -> %s\n", name, target)
 	}
-	fmt.Fprintf(stdout, "eg thread new NAME -w %s starts an agent there; windows already open on these checkouts stay where they are\n", w.Name)
+	fmt.Fprintf(stdout, "eg thread new NAME -w %s opens a thread there; windows already open on these checkouts stay where they are\n", w.Name)
 	return nil
 }
 
@@ -1376,12 +1556,24 @@ func cmdThread(ctx context.Context, c *client.Client, args []string) error {
 		return cmdThreadShow(ctx, c, rest)
 	case "log":
 		return cmdThreadLog(ctx, c, rest)
-	case "close":
-		return cmdThreadClose(ctx, c, rest)
+	case "settle":
+		return cmdThreadSettle(ctx, c, rest)
+	case "archive":
+		return cmdThreadArchive(ctx, c, rest)
 	case "pr":
 		return cmdThreadPR(ctx, c, rest)
 	case "serve":
 		return cmdThreadServe(ctx, c, rest)
+	case "shell":
+		if len(rest) != 1 {
+			return fmt.Errorf("usage: eg thread shell THREAD")
+		}
+		var a proto.AgentView
+		if err := c.Call(ctx, "thread.shell", proto.ThreadShellParams{ThreadRef: proto.ThreadRef{Thread: rest[0]}}, &a); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "%s/%s in %s (%s)\n", a.Workspace, a.Name, a.Dir, a.Target)
+		return nil
 	case "diff":
 		return cmdThreadDiff(ctx, c, rest)
 	case "comment":
@@ -1466,7 +1658,7 @@ func threadNewParams(args []string, warn io.Writer) (proto.ThreadNewParams, erro
 	fs.Var(&repos, "r", "a repository in the workspace folder (repeatable; default all of them, required on main)")
 	fs.Var(&projects, "p", "the old name of -r")
 	fs.Var(&components, "c", "a recipe component, in a managed workspace (repeatable)")
-	message := fs.String("m", "", "the agent's first prompt")
+	message := fs.String("m", "", "the agent's first prompt; without it (or --profile) the thread opens with its shell and no agent")
 	profile := fs.String("profile", "", "profile")
 	later := fs.Bool("later", false, "plan it: record the name and -m as its prompt; eg thread start opens it")
 	if err := fs.Parse(flagsFirst(args, "later")); err != nil {
@@ -1527,21 +1719,33 @@ func cmdThreadStart(ctx context.Context, c *client.Client, args []string) error 
 	return nil
 }
 
-func cmdThreadClose(ctx context.Context, c *client.Client, args []string) error {
+func cmdThreadSettle(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) != 1 {
-		return fmt.Errorf("usage: eg thread close THREAD")
+		return fmt.Errorf("usage: eg thread settle THREAD")
 	}
 	var t proto.ThreadView
-	if err := c.Call(ctx, "thread.close", proto.ThreadCloseParams{ThreadRef: proto.ThreadRef{Thread: args[0]}}, &t); err != nil {
+	if err := c.Call(ctx, "thread.settle", proto.ThreadSettleParams{ThreadRef: proto.ThreadRef{Thread: args[0]}}, &t); err != nil {
 		return err
 	}
-	fmt.Printf("%s/%s closed; branch %s kept\n", threadWorkspace(t), t.Name, orDash(t.Branch))
+	fmt.Printf("%s/%s settled; its worktrees stay at %s\n", threadWorkspace(t), t.Name, orDash(t.Dir))
+	return nil
+}
+
+func cmdThreadArchive(ctx context.Context, c *client.Client, args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: eg thread archive THREAD")
+	}
+	var t proto.ThreadView
+	if err := c.Call(ctx, "thread.archive", proto.ThreadArchiveParams{ThreadRef: proto.ThreadRef{Thread: args[0]}}, &t); err != nil {
+		return err
+	}
+	fmt.Printf("%s/%s archived; branch %s kept\n", threadWorkspace(t), t.Name, orDash(t.Branch))
 	return nil
 }
 
 func cmdThreadLs(ctx context.Context, c *client.Client, args []string) error {
 	fs := flag.NewFlagSet("thread ls", flag.ContinueOnError)
-	all := fs.Bool("a", false, "closed threads too")
+	all := fs.Bool("a", false, "archived threads too")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -1557,7 +1761,7 @@ func cmdThreadLs(ctx context.Context, c *client.Client, args []string) error {
 }
 
 // printThreads is one line per thread: where it is, what it adds up to,
-// and what it waits on. Closed threads show only with all.
+// and what it waits on. Archived threads show only with all.
 func printThreads(w io.Writer, threads []proto.ThreadView, all bool) {
 	shown := make([]proto.ThreadView, 0, len(threads))
 	for _, t := range threads {
@@ -1590,11 +1794,14 @@ func threadWorkspace(t proto.ThreadView) string {
 	return t.WorkspaceID
 }
 
-// threadState is the rolled-up activity, done once closed.
+// threadState is the rolled-up activity: settled once settled, done once
+// archived.
 func threadState(t proto.ThreadView) string {
 	switch {
 	case !t.Open():
 		return string(model.ActivityDone)
+	case t.Settled():
+		return "settled"
 	case t.Planned:
 		return "planned"
 	case t.Review && t.Held:
@@ -1608,7 +1815,7 @@ func threadState(t proto.ThreadView) string {
 }
 
 // findThread resolves a ref against the state: an id, a name, or
-// workspace/name. An open thread wins over closed ones of the same name;
+// workspace/name. An open thread wins over archived ones of the same name;
 // a name two open threads share needs its workspace or the id.
 func findThread(st proto.State, ref string) (proto.ThreadView, error) {
 	ws, name, qualified := strings.Cut(ref, "/")
@@ -1697,8 +1904,11 @@ func printThread(w io.Writer, st proto.State, t proto.ThreadView) {
 	fmt.Fprintf(w, "  dir        %s\n", orDash(t.Dir))
 	fmt.Fprintf(w, "  components %s\n", orDash(strings.Join(t.Components, ", ")))
 	fmt.Fprintf(w, "  opened     %s\n", stamp(t.CreatedAt))
-	if !t.ClosedAt.IsZero() {
-		fmt.Fprintf(w, "  closed     %s\n", stamp(t.ClosedAt))
+	if !t.SettledAt.IsZero() {
+		fmt.Fprintf(w, "  settled    %s\n", stamp(t.SettledAt))
+	}
+	if !t.ArchivedAt.IsZero() {
+		fmt.Fprintf(w, "  archived   %s\n", stamp(t.ArchivedAt))
 	}
 	if t.Waiting != "" {
 		fmt.Fprintf(w, "  waiting    %s\n", oneLine(t.Waiting))
@@ -1746,19 +1956,21 @@ func askLine(a proto.Ask) string {
 const logDefault = 40
 
 func cmdLog(ctx context.Context, c *client.Client, args []string) error {
+	args, open := cutFlag(args, "-a")
 	if len(args) < 1 || len(args) > 2 {
-		return fmt.Errorf("usage: eg log AGENT [N]")
+		return fmt.Errorf("usage: eg log AGENT [N] [-a]")
 	}
 	n, err := limitArg(args, 1)
 	if err != nil {
 		return err
 	}
-	return printTranscript(ctx, c, proto.AgentRef{Agent: args[0]}, n)
+	return printTranscript(ctx, c, proto.AgentRef{Agent: args[0]}, n, open)
 }
 
 func cmdThreadLog(ctx context.Context, c *client.Client, args []string) error {
+	args, open := cutFlag(args, "-a")
 	if len(args) < 1 || len(args) > 2 {
-		return fmt.Errorf("usage: eg thread log THREAD [N]")
+		return fmt.Errorf("usage: eg thread log THREAD [N] [-a]")
 	}
 	n, err := limitArg(args, 1)
 	if err != nil {
@@ -1776,7 +1988,21 @@ func cmdThreadLog(ctx context.Context, c *client.Client, args []string) error {
 	if !ok {
 		return fmt.Errorf("thread %s/%s has no agent window to read", threadWorkspace(t), t.Name)
 	}
-	return printTranscript(ctx, c, proto.AgentRef{Agent: a.ID}, n)
+	return printTranscript(ctx, c, proto.AgentRef{Agent: a.ID}, n, open)
+}
+
+// cutFlag takes flag out of args, wherever it is, and says whether it was there.
+func cutFlag(args []string, flag string) ([]string, bool) {
+	var out []string
+	found := false
+	for _, a := range args {
+		if a == flag {
+			found = true
+			continue
+		}
+		out = append(out, a)
+	}
+	return out, found
 }
 
 // limitArg is args[i] as a count, or the default when absent.
@@ -1791,7 +2017,7 @@ func limitArg(args []string, i int) (int, error) {
 	return n, nil
 }
 
-func printTranscript(ctx context.Context, c *client.Client, ref proto.AgentRef, limit int) error {
+func printTranscript(ctx context.Context, c *client.Client, ref proto.AgentRef, limit int, open bool) error {
 	var res proto.TranscriptResult
 	if err := c.Call(ctx, "transcript.read", proto.TranscriptParams{AgentRef: ref, Limit: limit}, &res); err != nil {
 		return err
@@ -1800,21 +2026,47 @@ func printTranscript(ctx context.Context, c *client.Client, ref proto.AgentRef, 
 		fmt.Println("nothing in the conversation yet")
 		return nil
 	}
-	printEntries(os.Stdout, res.Entries, termWidth())
+	printEntries(os.Stdout, res.Entries, termWidth(), open)
 	return nil
 }
 
-// printEntries writes one line per entry, cut to width columns:
+// printEntries writes one line per entry, cut to width columns. A
+// subagent's lines fold under the call that started it, as one line with
+// its name and a count; open prints them there instead, set in:
 //
 //	10:36 assistant  Hello. I'm here…
-//	10:37 tool  Bash go test ./...
+//	10:37 tool  Agent find the key
+//	      ▸ Explore · 14 entries
 //	10:38 ask  permission Bash rm -rf build
-func printEntries(w io.Writer, entries []proto.Entry, width int) {
-	for _, e := range entries {
-		if e.Side != "" {
-			continue // a subagent's line; the conversation panel folds them
+func printEntries(w io.Writer, entries []proto.Entry, width int, open bool) {
+	f := transcript.Fold(entries)
+	fold := func(key string) {
+		kids := f.Groups[key]
+		if len(kids) == 0 {
+			return
+		}
+		if !open {
+			count := fmt.Sprintf("%d entries", len(kids))
+			if len(kids) == 1 {
+				count = "1 entry"
+			}
+			fmt.Fprintln(w, cut("      ▸ "+f.Names[key]+" · "+count, width))
+			return
+		}
+		fmt.Fprintln(w, cut("      ▾ "+f.Names[key], width))
+		for _, k := range kids {
+			fmt.Fprintln(w, cut("      │ "+entryLine(k), width))
+		}
+	}
+	for _, e := range f.Main {
+		if e.Role == transcript.RoleFold {
+			fold(e.Call)
+			continue
 		}
 		fmt.Fprintln(w, cut(entryLine(e), width))
+		if e.Role == transcript.RoleTool && e.Subagent != "" {
+			fold(e.Call)
+		}
 	}
 }
 
@@ -1873,13 +2125,18 @@ const threadUsage = `eg thread: one piece of work inside a workspace, on its own
                             repositories and profile, and nothing else until it starts
   eg thread start THREAD    open a planned thread: its worktrees, branch, and agent with its prompt
   eg thread resume THREAD   start its workspace if it is stopped and resume its agent's conversation
-  eg thread ls [-a]         open threads with their rolled-up state (-a: closed ones too)
+  eg thread ls [-a]         open threads with their rolled-up state (-a: archived ones too)
   eg thread show THREAD     one thread in detail, with its windows
-  eg thread log THREAD [N]  the last N entries of its agent's conversation (default 40)
-  eg thread close THREAD    close it: its windows and worktrees go, the branch and transcript stay
+  eg thread log THREAD [N] [-a]  the last N entries of its agent's conversation (default 40)
+  eg thread settle THREAD   its work is done: its windows close and its services stop; the worktrees,
+                            branch, and cloned databases stay to review and push; resume wakes it
+  eg thread archive THREAD  put it away, settled or not: its windows, services, cloned databases,
+                            and worktrees go, the branch and transcript stay, and the lists leave it out
   eg thread pr THREAD       in each repository its branch changed, push the branch and open a draft
                             pull request with gh against the default branch, titled THREAD, the
                             agent's last message as the body; the URLs stay on the thread
+  eg thread shell THREAD  open the thread's shell, THREAD/shell, in its first worktree, or find it;
+                          with the ports and database URLs of the services the thread owns
   eg thread serve THREAD [COMPONENT...] [--wait SECONDS]
                             run the thread's own copy of each service of the recipe it has a
                             worktree of (or the ones named): the component's run, not its setup, in
@@ -1905,7 +2162,7 @@ const workspaceUsage = `eg workspace: a folder of repositories with a tmux sessi
   eg workspace new NAME [--dir DIR] [URL|PATH...]
                             make the folder (default ~/work/NAME), clone each URL into it as a
                             repository named after the URL, link each PATH to an existing checkout
-                            in, and open the session with one shell. No agent starts: a thread does.
+                            in, and open the session with only its hidden hold window: no shell, no agent.
   eg workspace adopt NAME REPO...
                             the same from checkouts that exist on the host, nothing cloned: a bare
                             REPO is a checkout under the host's [paths] projects (the box's
@@ -1938,14 +2195,18 @@ const usage = `eg: egdir's agent harness
   eg daemon               run the supervisor in the foreground
   eg ls [-a] [--json]     workspaces, threads, and windows with state (-a: every host)
   eg show AGENT           one agent in detail, with recent events
-  eg log AGENT [N]        the last N entries of the agent's conversation (default 40)
+  eg log AGENT [N] [-a]   the last N entries of the agent's conversation (default 40);
+                          a subagent's lines fold under its call, -a prints them
   eg attention            threads and agents that need a person
   eg focus AGENT          hand this terminal (or tmux client) to the agent
   eg back [TTY]           return a tmux client to its overview (prefix+g); on the desk, to eg's pane
   eg desk pull AGENT      pull the agent's pane onto the desk in this window, beside eg
   eg desk release AGENT   give the pane its own window back; eg desk clear releases them all
   eg desk diff THREAD     the thread's diff in a pane on the desk, through [defaults] pager
-  eg launch NAME [-p PROFILE] [-w WORKSPACE] [-d DIR] [-- extra args]
+  eg launch THREAD [-p PROFILE] [-m MODEL] [-- extra args]
+                          an agent in the thread, in its first worktree; a second one is <thread>-2
+  eg launch NAME -w main [-p PROFILE] [-d DIR]
+                          a window outside any thread, on the box's main only (a shell anywhere)
   eg resume NAME          launch NAME again, continuing its last session
   eg workspace new NAME [--dir DIR] [URL|PATH...]
                           a folder of repositories with a tmux session of its name (eg new is the same)
@@ -1968,13 +2229,18 @@ const usage = `eg: egdir's agent harness
   eg hooks                install the Claude Code hook on this machine, so local sessions report state
   eg stop                 stop this machine's on-demand supervisor (it also leaves by itself after idle_exit)
   eg thread new NAME [-w WORKSPACE] [-r REPO]... [-c COMPONENT]... [-m MESSAGE] [--profile P] [--later]
+                          worktrees on branch NAME and its shell, NAME/shell; with -m or --profile, its agent, NAME/PROFILE
   eg thread start THREAD  open a planned thread (--later) with its prompt
-  eg thread resume THREAD start its workspace if stopped and resume its agent's conversation
+  eg thread resume THREAD start its workspace if stopped and resume every agent it had
   eg thread ls [-a]       open threads with their rolled-up state
   eg thread show THREAD   one thread in detail, with its windows
   eg thread log THREAD [N]
-  eg thread close THREAD  close a thread; the branch stays (eg thread for more)
+  eg thread settle THREAD its work is done: windows and services stop, the worktrees stay
+  eg thread archive THREAD
+                          put it away: its worktrees go; the branch stays (eg thread for more)
   eg thread pr THREAD     push its branch and open a draft pull request per repository it changed
+  eg thread shell THREAD  open the thread's shell, THREAD/shell, in its first worktree, or find it;
+                          with the ports and database URLs of the services the thread owns
   eg thread serve THREAD [COMPONENT...]
                           run the thread's own copy of services, on its own port and cloned databases
   eg tunnel WORKSPACE/COMPONENT | THREAD

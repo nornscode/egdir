@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -47,6 +48,7 @@ type Paths struct {
 type Supervisor struct {
 	Poll            Duration `toml:"poll"`              // how often tmux is read
 	StaleAfter      Duration `toml:"stale_after"`       // a working claim older than this is shown as stale
+	StuckAfter      Duration `toml:"stuck_after"`       // working with no hook event this long is failed ("no event for 20m"); 0 never
 	Containers      Duration `toml:"containers"`        // how often managed containers are read (slower: docker exec)
 	ForgetGoneAfter Duration `toml:"forget_gone_after"` // drop the record of a window gone this long; 0 keeps forever
 	IdleExit        Duration `toml:"idle_exit"`         // an on-demand daemon exits after this long with no client; 0 never
@@ -57,7 +59,8 @@ type Tmux struct {
 	SocketName  string `toml:"socket_name"` // -L; empty for the default server
 	ReturnKey   string `toml:"return_key"`  // documentation of the prefix binding that runs `eg back`
 	Style       *bool  `toml:"style"`       // on a server of eg's own: hide the status line and bind the return key (default true)
-	DeskWidth   int    `toml:"desk_width"`  // columns eg keeps when the first pane is pulled beside it (default 48)
+	DeskWidth   int    `toml:"desk_width"`  // columns eg keeps beside the stage on its desk (default 48)
+	Sidebar     string `toml:"sidebar"`     // ignored: the list is by state; read so a config that sets it still loads
 }
 
 // Styled says whether eg sets up its own tmux server's look and keys.
@@ -89,6 +92,18 @@ type Profile struct {
 	Interrupt     []string          `toml:"interrupt"`      // tmux key names to send
 	Env           map[string]string `toml:"env"`
 	Shell         bool              `toml:"shell"` // when true, Command is one string run by the shell
+	// Models are the models the launcher offers for this profile, passed to
+	// the agent as --model; the first is the default. Empty asks nothing
+	// and passes nothing, as a config from before models did.
+	Models []string `toml:"models"`
+}
+
+// DefaultModel is the profile's first model, "" when it names none.
+func (p Profile) DefaultModel() string {
+	if len(p.Models) == 0 {
+		return ""
+	}
+	return p.Models[0]
 }
 
 type Defaults struct {
@@ -124,30 +139,43 @@ var Actions = []string{
 	"nav.down", "nav.up", "nav.top", "nav.bottom", "nav.page_down", "nav.page_up",
 	"agent.enter", "agent.focus", "agent.last", "agent.next_attention", "agent.interrupt", "agent.ack",
 	"desk.pull", "desk.release", "desk.clear",
-	"agent.launch", "agent.resume", "workspace.new", "workspace.start", "workspace.stop", "workspace.rm", "thread.resume", "thread.close", "thread.pr",
+	"shell.new", "agent.resume", "workspace.new", "workspace.start", "workspace.stop", "workspace.rm", "thread.new", "thread.launch", "thread.resume", "thread.shell", "thread.settle", "thread.archive", "thread.pr",
 	"service.tunnel",
 	"thread.review", "thread.diff", "thread.comment", "thread.hold",
-	"window.close", "window.shell", "window.rename", "window.move_up", "window.move_down",
-	"prompt.focus", "panel.focus", "list.focus",
-	"view.filter", "view.attention", "view.gone", "view.refresh", "view.list_narrower", "view.list_wider",
+	"window.close", "window.rename", "window.move_up", "window.move_down",
+	"view.filter", "view.column", "view.panel", "view.drawer", "panel.enter", "panel.leave", "view.attention", "view.messages", "view.refresh",
 	"palette.open", "help.toggle", "app.quit", "host.toggle", "open.dir",
 }
 
 func DefaultKeys() map[string][]string {
 	return map[string][]string{
+		// Few keys: Enter goes into a pane (Esc there interrupts an agent),
+		// the desk follows the cursor, and the rest is in the palette.
 		"nav.down": {"j", "down"}, "nav.up": {"k", "up"}, "nav.top": {"g g", "home"}, "nav.bottom": {"G", "end"},
 		"nav.page_down": {"ctrl+d", "pgdown"}, "nav.page_up": {"ctrl+u", "pgup"},
-		"agent.enter": {"enter"}, "agent.focus": {"f"}, "agent.last": {"'"}, "agent.next_attention": {"n"},
-		"agent.interrupt": {"x"}, "agent.ack": {"a"}, "desk.pull": {"p"}, "desk.release": {"P"},
-		"thread.review": {"r"}, "thread.diff": {"d"}, "thread.comment": {}, "thread.hold": {},
-		"agent.launch": {"c"}, "agent.resume": {"R"}, "workspace.new": {"C"},
-		"window.close": {"D"}, "window.shell": {"s"}, "window.rename": {"e"}, "window.move_up": {"["}, "window.move_down": {"]"},
-		"prompt.focus": {"i", "m"}, "panel.focus": {"l", "right"}, "list.focus": {"h", "left"},
-		"view.filter": {"/"}, "view.attention": {"A"}, "view.gone": {"."}, "view.refresh": {"ctrl+r"},
-		"view.list_narrower": {"shift+left", "<", "H"}, "view.list_wider": {"shift+right", ">", "L"},
-		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "host.toggle": {"tab", "z"}, "open.dir": {"o"},
-		"service.tunnel": {"t"},
+		"agent.enter": {"enter"}, "agent.focus": {}, "agent.last": {}, "agent.next_attention": {"n"},
+		"agent.interrupt": {}, "agent.ack": {}, "desk.pull": {}, "desk.release": {},
+		"thread.review": {"r"}, "thread.diff": {"d"}, "thread.comment": {}, "thread.hold": {}, "thread.settle": {"x"}, "thread.archive": {},
+		"shell.new": {}, "agent.resume": {}, "workspace.new": {}, "thread.new": {"t"}, "thread.launch": {},
+		"window.close": {}, "thread.shell": {"s"}, "window.rename": {}, "window.move_up": {}, "window.move_down": {},
+		"view.filter": {"/"}, "view.column": {}, "view.panel": {"|"}, "view.drawer": {"_"}, "panel.enter": {"l", "right"}, "panel.leave": {"h", "left"}, "view.attention": {}, "view.messages": {"m"}, "view.refresh": {},
+		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "host.toggle": {"tab", "z"}, "open.dir": {},
+		"service.tunnel": {},
 	}
+}
+
+// SharedKeys are actions that may share a key because they apply to
+// different rows: t is the thread on a workspace and the tunnel on a
+// service. The key runs the first of them that is for the selected row.
+var SharedKeys = [][]string{{"service.tunnel", "thread.new"}}
+
+func shareable(a, b string) bool {
+	for _, set := range SharedKeys {
+		if slices.Contains(set, a) && slices.Contains(set, b) {
+			return true
+		}
+	}
+	return false
 }
 
 func Default() Config {
@@ -159,14 +187,15 @@ func Default() Config {
 			Events: filepath.Join(state, "events"), Workspaces: filepath.Join(state, "workspaces"),
 			Projects: filepath.Join(home, "projects"), Work: filepath.Join(home, "work"), Threads: filepath.Join(home, "threads"), Log: filepath.Join(state, "eg.log"),
 		},
-		Supervisor: Supervisor{Poll: Duration{2 * time.Second}, StaleAfter: Duration{10 * time.Minute}, Containers: Duration{6 * time.Second}, ForgetGoneAfter: Duration{7 * 24 * time.Hour}, IdleExit: Duration{15 * time.Minute}},
+		Supervisor: Supervisor{Poll: Duration{2 * time.Second}, StaleAfter: Duration{10 * time.Minute}, StuckAfter: Duration{20 * time.Minute}, Containers: Duration{6 * time.Second}, ForgetGoneAfter: Duration{7 * 24 * time.Hour}, IdleExit: Duration{15 * time.Minute}},
 		Tmux:       Tmux{MainSession: "main", ReturnKey: "g", DeskWidth: 48},
 		Keys:       DefaultKeys(),
 		Hosts:      map[string]Host{},
 		Profiles: map[string]Profile{
-			"claude": {Command: []string{"claude"}, Resume: []string{"claude", "--continue"}, ResumeSession: []string{"claude", "--resume", "{session}"}, Interrupt: []string{"Escape"}},
-			"codex":  {Command: []string{"codex"}, Resume: []string{"codex", "resume", "--last"}, Interrupt: []string{"Escape"}},
-			"shell":  {Command: []string{}, Interrupt: []string{"C-c"}},
+			"claude": {Command: []string{"claude"}, Resume: []string{"claude", "--continue"}, ResumeSession: []string{"claude", "--resume", "{session}"}, Interrupt: []string{"Escape"},
+				Models: []string{"claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"}},
+			"codex": {Command: []string{"codex"}, Resume: []string{"codex", "resume", "--last"}, Interrupt: []string{"Escape"}},
+			"shell": {Command: []string{}, Interrupt: []string{"C-c"}},
 		},
 		Defaults: Defaults{Profile: "claude"},
 		Ports:    Ports{Base: 4000},
@@ -214,9 +243,21 @@ func loadFile(path string) (Config, error) {
 		}
 		return cfg, fmt.Errorf("%s: unknown key(s) %s; see examples/eg.toml for the keys that exist", path, strings.Join(names, ", "))
 	}
+	// Closing a thread became settling it, 2026-11-18.
+	renamed := false
+	if keys, ok := userKeys["thread.close"]; ok {
+		delete(userKeys, "thread.close")
+		if _, both := userKeys["thread.settle"]; !both {
+			userKeys["thread.settle"] = keys
+		}
+		renamed = true
+	}
 	// Merge: scalars that were set win; maps merge per entry.
 	merge(&cfg, fileCfg, meta)
 	cfg.Warnings = legacy(&cfg, fileCfg, meta)
+	if renamed {
+		cfg.Warnings = append(cfg.Warnings, `[keys] "thread.close" is now "thread.settle"; rename it in `+path)
+	}
 	return cfg, cfg.Validate()
 }
 
@@ -248,6 +289,42 @@ func legacy(cfg *Config, f Config, meta toml.MetaData) []string {
 			cfg.Keys[now] = keys
 			delete(cfg.Keys, old)
 			warns = append(warns, "[keys] "+old+" is now "+now)
+		}
+	}
+	// c is a shell now, and s with it; agents come from threads, and eg
+	// launch stays in the CLI.
+	var shellKeys []string
+	for _, old := range []string{"agent.launch", "window.shell"} {
+		if keys, ok := f.Keys[old]; ok {
+			shellKeys = append(shellKeys, keys...)
+			delete(cfg.Keys, old)
+			warns = append(warns, "[keys] "+old+" is now shell.new, a shell named shell asking nothing; agents start from a thread")
+		}
+	}
+	if shellKeys != nil {
+		cfg.Keys["shell.new"] = shellKeys
+	}
+	// eg has no prompt line, one list, and a drawer that is only the shell.
+	for old, why := range map[string]string{
+		"prompt.focus":    "is gone with the prompt line; remove it (the palette and the launcher make things)",
+		"view.sidebar":    "is gone: the list by state is the only list; remove it",
+		"view.drawer_tab": "is gone: the drawer is the shell alone; remove it",
+	} {
+		if _, ok := f.Keys[old]; ok {
+			delete(cfg.Keys, old)
+			warns = append(warns, "[keys] "+old+" "+why)
+		}
+	}
+	// The conversation panel left the TUI (docs/desk.md): eg's pane is the
+	// list alone, so nothing scrolls a panel or sizes the list against one.
+	for _, old := range []string{"panel.focus", "list.focus", "view.list_narrower", "view.list_wider", "view.gone"} {
+		if _, ok := f.Keys[old]; ok {
+			delete(cfg.Keys, old)
+			why := "is gone with the conversation panel; remove it (eg log prints a conversation)"
+			if old == "view.gone" {
+				why = "is gone: the list never shows gone windows; eg ls -a lists them, eg forget drops them"
+			}
+			warns = append(warns, "[keys] "+old+" "+why)
 		}
 	}
 	return warns
@@ -284,6 +361,9 @@ func merge(cfg *Config, f Config, meta toml.MetaData) {
 	}
 	if set("supervisor", "stale_after") {
 		cfg.Supervisor.StaleAfter = f.Supervisor.StaleAfter
+	}
+	if set("supervisor", "stuck_after") {
+		cfg.Supervisor.StuckAfter = f.Supervisor.StuckAfter
 	}
 	if set("supervisor", "containers") {
 		cfg.Supervisor.Containers = f.Supervisor.Containers
@@ -380,7 +460,7 @@ func (c Config) Validate() error {
 			if k == "" {
 				return fmt.Errorf("[keys] %s: empty key", action)
 			}
-			if other, dup := seen[k]; dup && other != action {
+			if other, dup := seen[k]; dup && other != action && !shareable(other, action) {
 				return fmt.Errorf("[keys] %q is bound to both %s and %s; give one of them another key", k, other, action)
 			}
 			seen[k] = action
@@ -391,6 +471,14 @@ func (c Config) Validate() error {
 			c.Defaults.Profile, c.Defaults.Profile, strings.Join(c.ProfileNames(), ", "))
 	}
 	for name, p := range c.Profiles {
+		if len(p.Models) > 0 && len(p.Command) == 0 {
+			return fmt.Errorf("[profiles.%s] models needs a command to pass --model to", name)
+		}
+		for _, m := range p.Models {
+			if strings.TrimSpace(m) == "" || strings.ContainsAny(m, " \t") {
+				return fmt.Errorf("[profiles.%s] models: %q is not a model name", name, m)
+			}
+		}
 		if p.Shell && len(p.Command) != 1 {
 			return fmt.Errorf("[profiles.%s] shell = true needs command = [\"one shell string\"]", name)
 		}

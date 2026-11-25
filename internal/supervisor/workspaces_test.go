@@ -273,14 +273,22 @@ func TestWorkspaceLifecycle(t *testing.T) {
 	if evs := events(sub); !containsString(evs, "workspace.changed:stack") {
 		t.Fatalf("events: %v", evs)
 	}
-	var shells int
+	// No shell: the session's one window is its hold, which nothing lists,
+	// and it stays when a window comes and a release looks for holds to close.
 	for _, a := range svc.State().Agents {
-		if a.WorkspaceID == "host:stack" && a.Lifecycle == model.LifecycleShell {
-			shells++
+		if a.WorkspaceID == "host:stack" {
+			t.Fatalf("a new workspace lists a window: %+v", a)
 		}
 	}
-	if shells != 1 {
-		t.Fatalf("the new session should show one shell window, shows %d: %+v", shells, svc.State().Agents)
+	if hold, _ := srv.Display(ctx, ids[0], "#{window_name} #{@eg_hold}"); hold != workspaceHold+" 1" {
+		t.Fatalf("the session's window is %q, want its hold", hold)
+	}
+	if _, err := srv.NewWindow(ctx, "stack", "later", folder, "sleep 300", nil); err != nil {
+		t.Fatal(err)
+	}
+	svc.releaseHold(ctx, "stack")
+	if ids, _ := srv.WindowIDs(ctx, "stack"); len(ids) != 2 {
+		t.Fatalf("a release closed the workspace's hold: %v", ids)
 	}
 	// The same name again is refused, and so is main's.
 	if _, perr := svc.NewWorkspace(ctx, proto.WorkspaceNewParams{Name: "stack"}); perr == nil || perr.Code != proto.ErrUnavailable {
@@ -400,13 +408,41 @@ func TestWorkspaceLifecycle(t *testing.T) {
 	if out := gitIn(t, filepath.Join(tv.Dir, "alpha"), "status", "--porcelain", "--ignored=no"); strings.Contains(out, "settings") {
 		t.Fatalf("the settings link shows in git status: %q", out)
 	}
-	a, perr := svc.Agent("stack/fix")
+	a, perr := svc.Agent("stack/fix/agent")
 	if perr != nil || a.ThreadID != tv.ID || a.Dir != filepath.Join(tv.Dir, "alpha") || a.Lifecycle != model.LifecycleLive {
 		t.Fatalf("thread agent: %v %+v", perr, a)
 	}
 	// A hook report names the session; the thread remembers it.
-	if perr := svc.Report(ctx, proto.ReportParams{Workspace: "stack", Window: "fix", Event: "Stop", SessionID: "sess-42", At: time.Now()}); perr != nil {
+	turnAt := time.Now()
+	if perr := svc.Report(ctx, proto.ReportParams{Workspace: "stack", Window: "fix/agent", Event: "Stop", SessionID: "sess-42", At: turnAt}); perr != nil {
 		t.Fatal(perr)
+	}
+	// Later turns in the same session move the thread with its agent, and
+	// each announces the thread: a card grouped by state reads it there.
+	for _, turn := range []struct {
+		event string
+		want  model.Activity
+		att   model.Attention
+	}{{"UserPromptSubmit", model.ActivityWorking, model.AttentionNone}, {"Stop", model.ActivityIdle, model.AttentionCompleted}} {
+		events(sub)
+		turnAt = turnAt.Add(time.Second) // reports are deduplicated to the second
+		if perr := svc.Report(ctx, proto.ReportParams{Workspace: "stack", Window: "fix/agent", Event: turn.event, SessionID: "sess-42", At: turnAt}); perr != nil {
+			t.Fatal(perr)
+		}
+		var announced *proto.ThreadView
+		for drained := false; !drained; {
+			select {
+			case ev := <-sub.C:
+				if ev.Type == "thread.changed" && ev.Thread != nil && ev.Thread.ID == tv.ID {
+					announced = ev.Thread
+				}
+			default:
+				drained = true
+			}
+		}
+		if announced == nil || announced.Activity != turn.want || announced.Attention != turn.att {
+			t.Fatalf("%s announces its thread %s/%q: %+v", turn.event, turn.want, turn.att, announced)
+		}
 	}
 	if got := threadNamed(t, svc, "fix"); got.Session != "sess-42" {
 		t.Fatalf("thread session: %+v", got)
@@ -429,7 +465,7 @@ func TestWorkspaceLifecycle(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(folder, "alpha", "README")); err != nil {
 		t.Fatal("stop touched the folder")
 	}
-	if a, _ := svc.Agent("stack/fix"); a.Lifecycle != model.LifecycleGone {
+	if a, _ := svc.Agent("stack/fix/agent"); a.Lifecycle != model.LifecycleGone {
 		t.Fatalf("thread agent after stop: %+v", a)
 	}
 	if got := threadNamed(t, svc, "fix"); !got.Open() || got.Agents != 0 {
@@ -465,7 +501,7 @@ func TestWorkspaceLifecycle(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	svc.Reconcile(ctx)
-	a, _ = svc.Agent("stack/fix")
+	a, _ = svc.Agent("stack/fix/agent")
 	if a.Lifecycle != model.LifecycleLive || a.ThreadID != tv.ID || a.Dir != filepath.Join(tv.Dir, "alpha") || a.Profile != "agent" {
 		t.Fatalf("resumed agent: %+v", a)
 	}

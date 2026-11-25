@@ -32,8 +32,9 @@ func hostWorkspaceID(mainSession, name string) string {
 
 // NewWorkspace makes a host workspace: the folder (p.Dir, default
 // <[paths] work>/<name>), each repository cloned or linked into it, and a
-// detached tmux session named p.Name at the folder with one shell window.
-// No agent starts; a thread does that. A folder or repository that is
+// detached tmux session named p.Name at the folder whose one window is its
+// hold (@eg_hold), which the list never shows: no shell, no agent. A thread
+// or c opens what is wanted. A folder or repository that is
 // already there is adopted as it stands. With p.Adopt every repository is
 // a checkout on this host, a bare name one under [paths] projects, and a
 // missing one is refused before the folder is made.
@@ -92,7 +93,7 @@ func (s *Service) NewWorkspace(ctx context.Context, p proto.WorkspaceNewParams) 
 	if err := writeSkeleton(ctx, p.Name, dir); err != nil {
 		s.log.Printf("workspace %s: %s not written: %v", p.Name, RecipeFile, err)
 	}
-	if _, err := runner.Run(ctx, s.local.Argv("new-session", "-d", "-s", p.Name, "-c", dir)); err != nil {
+	if err := s.openWorkspaceSession(ctx, p.Name, dir); err != nil {
 		return model.Workspace{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 	}
 	w := &model.Workspace{ID: hostWorkspaceID(s.cfg.Tmux.MainSession, p.Name), Name: p.Name, Kind: "host", Session: p.Name, Location: dir, Running: true}
@@ -194,7 +195,7 @@ func (s *Service) StartWorkspace(ctx context.Context, p proto.WorkspaceRef) (mod
 		return model.Workspace{}, &proto.Error{Code: proto.ErrUnavailable, Message: fmt.Sprintf("the folder of %s, %s, is gone", w.Name, w.Location)}
 	}
 	if !s.local.HasSession(ctx, w.Session) {
-		if _, err := runner.Run(ctx, s.local.Argv("new-session", "-d", "-s", w.Session, "-c", w.Location)); err != nil {
+		if err := s.openWorkspaceSession(ctx, w.Session, w.Location); err != nil {
 			return model.Workspace{}, &proto.Error{Code: proto.ErrTmux, Message: err.Error()}
 		}
 	}

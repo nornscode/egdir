@@ -7,7 +7,6 @@ package tui
 import (
 	"context"
 	"fmt"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -48,29 +47,21 @@ func forwardSSH(box *remote.Target, port int) (*liveTunnel, error) {
 // tunnelPort is the port on the host a row's service listens on, or 0 with
 // why it cannot be carried from here.
 func tunnelPort(it *item) (int, string) {
-	if it == nil || (it.kind != "service" && it.kind != "server") {
-		return 0, "no service selected"
-	}
 	switch {
-	case it.kind == "server" && it.service.HostPort > 0:
-		return it.service.HostPort, "" // a container's port as docker publishes it on the host
+	case it == nil || it.kind != "service":
+		return 0, "no service selected"
 	case it.managed:
 		return 0, fmt.Sprintf("%s is a managed workspace: bin/egdir-remote tunnel %s carries its ports", it.wsName, it.wsName)
-	case it.kind == "server":
-		return it.service.Port, ""
 	}
 	return it.own.Port, ""
 }
 
 // itemLabel names a service row the way eg tunnel does.
 func itemLabel(it *item) string {
-	switch {
-	case it.kind == "service" && it.thread != "":
+	if it.thread != "" {
 		return it.thread + "/" + it.own.Component
-	case it.kind == "service":
-		return it.wsName + "/" + it.own.Component
 	}
-	return fmt.Sprintf("%s/%d", it.wsName, it.service.Port)
+	return it.wsName + "/" + it.own.Component
 }
 
 func tunnelKey(it *item, port int) string {
@@ -119,7 +110,7 @@ func (m *Model) toggleTunnel() tea.Cmd {
 	}
 	m.tunnels[key] = &tunnelState{}
 	forward, box := m.forward, e.Box
-	m.flash, m.flashAt = label+": opening a tunnel to "+box.Host, time.Now()
+	m.setFlash(label + ": opening a tunnel to " + box.Host)
 	return func() tea.Msg {
 		t, err := forward(box, port)
 		return tunnelMsg{key: key, label: label, t: t, err: err}
@@ -138,7 +129,7 @@ func (m *Model) tunnelOpened(msg tunnelMsg) tea.Cmd {
 		return nil
 	}
 	ts.open = msg.t
-	m.flash, m.flashAt = fmt.Sprintf("%s on localhost:%d (%s closes it)", msg.label, msg.t.local, m.cfg.KeyFor("service.tunnel")), time.Now()
+	m.setFlash(fmt.Sprintf("%s on localhost:%d (%s closes it)", msg.label, msg.t.local, m.cfg.KeyFor("service.tunnel")))
 	return nil
 }
 
@@ -158,7 +149,7 @@ func (m *Model) reapTunnels() {
 		if err == nil {
 			err = fmt.Errorf("tunnel on localhost:%d ended", ts.open.local)
 		}
-		m.flash, m.flashAt = "error: "+err.Error(), time.Now()
+		m.fail(err.Error())
 	}
 }
 

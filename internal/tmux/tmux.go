@@ -106,6 +106,17 @@ type Pane struct {
 	Service string
 	// Diff is the thread id of a diff pane eg opened on a desk (@eg_diff).
 	Diff string
+	// Remote marks a pane on a desk that runs the ssh attach to an agent
+	// on a box (@eg_remote): "HOST AGENT-ID VIEWER-SESSION".
+	Remote string
+	// Stage marks the blank placeholder beside eg on a desk (@eg_stage), and
+	// Staged every pane of a window eg keeps a stage in (@eg_staged, a
+	// window option). See stage.go.
+	Stage  bool
+	Staged bool
+	// Panel marks the pane at the right of a desk that shows the selected
+	// thread (@eg_panel): eg's, never an agent's, and never a desk pane.
+	Panel bool
 }
 
 // sep separates fields in list formats. Tabs and control characters come out
@@ -114,7 +125,8 @@ const sep = "|||"
 
 const paneFormat = "#{session_name}" + sep + "#{window_id}" + sep + "#{window_name}" + sep + "#{pane_id}" + sep +
 	"#{pane_index}" + sep + "#{pane_current_command}" + sep + "#{pane_current_path}" + sep + "#{pane_pid}" + sep + "#{window_activity}" + sep + "#{window_index}" + sep + "#{pane_dead}" + sep + "#{pid}" + sep + "#{pane_tty}" +
-	sep + "#{@eg_home}" + sep + "#{@eg_name}" + sep + "#{@eg_hold}" + sep + "#{@eg_desk}" + sep + "#{@eg_service}" + sep + "#{@eg_diff}"
+	sep + "#{@eg_home}" + sep + "#{@eg_name}" + sep + "#{@eg_hold}" + sep + "#{@eg_desk}" + sep + "#{@eg_service}" + sep + "#{@eg_diff}" + sep + "#{@eg_remote}" +
+	sep + "#{@eg_stage}" + sep + "#{@eg_staged}" + sep + "#{@eg_panel}"
 
 // Panes lists every pane of one session. A missing session is not an error:
 // it returns no panes and ok=false.
@@ -137,7 +149,7 @@ func ParsePanes(out string) []Pane {
 	var panes []Pane
 	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		f := strings.Split(line, sep)
-		if len(f) != 13 && len(f) != 17 && len(f) != 18 && len(f) != 19 { // 13: output recorded before the desk marks, 17 before the service mark, 18 before diff panes
+		if len(f) != 13 && len(f) != 17 && len(f) != 18 && len(f) != 19 && len(f) != 20 && len(f) != 22 && len(f) != 23 { // 13: output recorded before the desk marks, 17 before the service mark, 18 before diff panes, 19 before remote panes, 20 before the stage, 22 before the panel
 			continue
 		}
 		idx, _ := strconv.Atoi(f[4])
@@ -151,8 +163,17 @@ func ParsePanes(out string) []Pane {
 		if len(f) >= 18 {
 			p.Service = f[17]
 		}
-		if len(f) == 19 {
+		if len(f) >= 19 {
 			p.Diff = f[18]
+		}
+		if len(f) >= 20 {
+			p.Remote = f[19]
+		}
+		if len(f) >= 22 {
+			p.Stage, p.Staged = f[20] != "", f[21] != ""
+		}
+		if len(f) >= 23 {
+			p.Panel = f[22] != ""
 		}
 		if act > 0 {
 			p.Activity = time.Unix(act, 0)
@@ -192,11 +213,15 @@ func (s Server) Sessions(ctx context.Context) ([]string, error) {
 	return strings.Fields(out), nil
 }
 
+// deskFilter keeps the panes eg put on a desk: an agent's (@eg_home), a
+// diff (@eg_diff), or an ssh attach to a box (@eg_remote).
+const deskFilter = "#{||:#{!=:#{@eg_home},},#{||:#{!=:#{@eg_diff},},#{!=:#{@eg_remote},}}}"
+
 // DeskPanes lists every pane on the server that is on a desk: one with
-// @eg_home set, or a diff pane with @eg_diff, whatever session holds it.
+// @eg_home set, a diff pane, or a box's attach, whatever session holds it.
 // See docs/desk.md.
 func (s Server) DeskPanes(ctx context.Context) ([]Pane, error) {
-	out, err := s.run(ctx, "list-panes", "-a", "-f", "#{||:#{!=:#{@eg_home},},#{!=:#{@eg_diff},}}", "-F", paneFormat)
+	out, err := s.run(ctx, "list-panes", "-a", "-f", deskFilter, "-F", paneFormat)
 	if err != nil {
 		if strings.Contains(err.Error(), "no server running") || strings.Contains(err.Error(), "No such file") {
 			return nil, nil
@@ -206,13 +231,48 @@ func (s Server) DeskPanes(ctx context.Context) ([]Pane, error) {
 	return ParsePanes(out), nil
 }
 
-// WindowPanes lists the panes of one window.
+// WindowPanes lists the panes of one window, the panel aside: the desk
+// is eg, the stage or what is pulled, and nothing else.
 func (s Server) WindowPanes(ctx context.Context, window string) ([]Pane, error) {
 	out, err := s.run(ctx, "list-panes", "-t", window, "-F", paneFormat)
 	if err != nil {
 		return nil, err
 	}
-	return ParsePanes(out), nil
+	var panes []Pane
+	for _, p := range ParsePanes(out) {
+		if !p.Panel {
+			panes = append(panes, p)
+		}
+	}
+	return panes, nil
+}
+
+// OpenPanel opens the panel at the right edge of window, the full height,
+// width cells wide, running shellCommand, and marks it; the keys stay where
+// they were. It returns the pane's id.
+func (s Server) OpenPanel(ctx context.Context, window, shellCommand string, width int) (string, error) {
+	out, err := s.run(ctx, "split-window", "-d", "-h", "-f", "-l", strconv.Itoa(width), "-P", "-F", "#{pane_id}", "-t", window, shellCommand)
+	if err != nil {
+		return "", err
+	}
+	pane := strings.TrimSpace(out)
+	_, err = s.run(ctx, "set-option", "-p", "-t", pane, "@eg_panel", "1")
+	return pane, err
+}
+
+// OpenDrawer opens a pane height rows high under stage, running
+// shellCommand, and marks it eg's as the panel is (@eg_panel), so the desk
+// never counts it. Panes pulled beside the stage later split the stage's
+// row, so the drawer stays under all of them.
+func (s Server) OpenDrawer(ctx context.Context, stage, shellCommand string, height int) (string, error) {
+	out, err := s.run(ctx, "split-window", "-d", "-v", "-l", strconv.Itoa(height), "-P", "-F", "#{pane_id}", "-t", stage, shellCommand)
+	if err != nil {
+		return "", err
+	}
+	pane := strings.TrimSpace(out)
+	_, _ = s.run(ctx, "set-option", "-p", "-t", pane, OptHeight, strconv.Itoa(height))
+	_, err = s.run(ctx, "set-option", "-p", "-t", pane, "@eg_panel", "1")
+	return pane, err
 }
 
 // JoinPane moves src into dst's window beside dst: to its right when
@@ -256,7 +316,10 @@ func (s Server) SplitPane(ctx context.Context, dst, dir, shellCommand string, ho
 // BreakPane makes src the only pane of a new window named name at the end
 // of session, and returns the window's id.
 func (s Server) BreakPane(ctx context.Context, src, session, name string) (string, error) {
-	if _, err := s.run(ctx, "break-pane", "-d", "-s", src, "-t", session+":", "-n", name); err != nil {
+	if err := s.keepDrawer(ctx, src, false, func() error {
+		_, err := s.run(ctx, "break-pane", "-d", "-s", src, "-t", session+":", "-n", name)
+		return err
+	}); err != nil {
 		return "", err
 	}
 	return s.Display(ctx, src, "#{window_id}")
@@ -265,7 +328,7 @@ func (s Server) BreakPane(ctx context.Context, src, session, name string) (strin
 // LowestPane is the pane of window with the greatest top edge among those
 // on a desk (with @eg_home, or a diff pane), or "" when none is.
 func (s Server) LowestPane(ctx context.Context, window string) string {
-	out, err := s.run(ctx, "list-panes", "-t", window, "-f", "#{||:#{!=:#{@eg_home},},#{!=:#{@eg_diff},}}", "-F", "#{pane_top}"+sep+"#{pane_id}")
+	out, err := s.run(ctx, "list-panes", "-t", window, "-f", deskFilter, "-F", "#{pane_top}"+sep+"#{pane_id}")
 	if err != nil {
 		return ""
 	}
@@ -282,10 +345,159 @@ func (s Server) LowestPane(ctx context.Context, window string) string {
 	return best
 }
 
-// SpreadPanes spreads pane and the panes beside it evenly (select-layout -E).
+// SpreadPanes spreads pane and the panes beside it evenly (select-layout -E),
+// all but eg's own under them: the drawer keeps its height (keepDrawer),
+// and the panes over it share the rest evenly.
 func (s Server) SpreadPanes(ctx context.Context, pane string) error {
-	_, err := s.run(ctx, "select-layout", "-E", "-t", pane)
-	return err
+	return s.keepDrawer(ctx, pane, true, func() error {
+		_, err := s.run(ctx, "select-layout", "-E", "-t", pane)
+		return err
+	})
+}
+
+// keepDrawer runs f, a change to the panes of pane's window, and gives the
+// drawer under the stage (and what it holds) back the heights it had: a
+// spread evens it out with the stage's panes, and a pane leaving the
+// column gives its rows to the one under it. The pane over the drawer takes
+// the difference; with even, the panes of its column then share it. A
+// change to the drawer itself is left as it is.
+func (s Server) keepDrawer(ctx context.Context, pane string, even bool, f func() error) error {
+	before := s.drawerStack(ctx, pane)
+	for _, b := range before {
+		if b.id == pane {
+			before = nil
+		}
+	}
+	if err := f(); err != nil || len(before) == 0 {
+		return err
+	}
+	want := map[string]int{}
+	for _, b := range before {
+		want[b.id] = b.height
+	}
+	s.fitDrawer(ctx, before[0].id, want, even)
+	return nil
+}
+
+// FitDrawer sets the heights of the drawer under the stage and what it
+// holds, by pane, from the pane over them: what a resize of the window
+// spread among every pane goes back to the stage.
+func (s Server) FitDrawer(ctx context.Context, want map[string]int) {
+	for pane := range want {
+		s.fitDrawer(ctx, pane, want, false)
+		return
+	}
+}
+
+func (s Server) fitDrawer(ctx context.Context, pane string, want map[string]int, even bool) {
+	for id, h := range want {
+		_, _ = s.run(ctx, "set-option", "-p", "-t", id, OptHeight, strconv.Itoa(h))
+	}
+	after := s.drawerStack(ctx, pane)
+	if len(after) != len(want) {
+		return
+	}
+	extra := 0
+	for _, a := range after {
+		h, ok := want[a.id]
+		if !ok {
+			return
+		}
+		extra += a.height - h
+	}
+	if extra == 0 {
+		return
+	}
+	// The pane over the stack grows into what it was given (or gives back
+	// what it lacks), taking from the first under it before the next; then
+	// each but the last is set, against the one below, which ends at its
+	// height too.
+	column := s.columnOver(ctx, after[0])
+	if len(column) == 0 {
+		return
+	}
+	over := column[len(column)-1]
+	_, _ = s.run(ctx, "resize-pane", "-t", over.id, "-y", strconv.Itoa(over.height+extra))
+	for _, a := range after[:len(after)-1] {
+		_, _ = s.run(ctx, "resize-pane", "-t", a.id, "-y", strconv.Itoa(want[a.id]))
+	}
+	if even && len(column) > 1 {
+		// Each but the last moves only the border under it.
+		rows := extra
+		for _, c := range column {
+			rows += c.height
+		}
+		each := rows / len(column)
+		for _, c := range column[:len(column)-1] {
+			_, _ = s.run(ctx, "resize-pane", "-t", c.id, "-y", strconv.Itoa(each))
+		}
+	}
+}
+
+// box is a pane's place in its window.
+type box struct {
+	id                       string
+	top, left, width, height int
+	panel, drawer            bool // eg's; and of those, under the stage (@eg_height)
+}
+
+func (s Server) boxes(ctx context.Context, pane string) []box {
+	out, err := s.run(ctx, "list-panes", "-t", pane, "-F",
+		"#{pane_id}"+sep+"#{pane_top}"+sep+"#{pane_left}"+sep+"#{pane_width}"+sep+"#{pane_height}"+sep+"#{@eg_panel}"+sep+"#{"+OptHeight+"}")
+	if err != nil {
+		return nil
+	}
+	var all []box
+	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		f := strings.Split(line, sep)
+		if len(f) != 7 {
+			continue
+		}
+		n := func(i int) int { v, _ := strconv.Atoi(f[i]); return v }
+		all = append(all, box{id: f[0], top: n(1), left: n(2), width: n(3), height: n(4), panel: f[5] != "", drawer: f[6] != ""})
+	}
+	return all
+}
+
+// drawerStack is eg's panes under the stage, top first: the drawer and
+// what it holds. They are marked with the height eg gave them, or lie
+// below the window's top, where eg, the stage and the panel start.
+func (s Server) drawerStack(ctx context.Context, pane string) []box {
+	all := s.boxes(ctx, pane)
+	top := -1
+	for _, b := range all {
+		if top < 0 || b.top < top {
+			top = b.top
+		}
+	}
+	var out []box
+	for _, b := range all {
+		if b.panel && (b.drawer || b.top > top) {
+			out = append(out, b)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].top < out[j].top })
+	return out
+}
+
+// columnOver is the panes stacked over b, top first, each just over the
+// next with only a border between: the stage's column over the drawer.
+func (s Server) columnOver(ctx context.Context, b box) []box {
+	all := s.boxes(ctx, b.id)
+	var column []box
+	for at := b; ; {
+		found := false
+		for _, o := range all {
+			if !o.panel && o.top+o.height+1 == at.top && o.left == b.left && o.width == b.width {
+				column = append([]box{o}, column...)
+				at, found = o, true
+				break
+			}
+		}
+		if !found {
+			return column
+		}
+	}
 }
 
 // SelectPane makes pane the active one of its window.
@@ -295,9 +507,12 @@ func (s Server) SelectPane(ctx context.Context, pane string) error {
 }
 
 // KillPane closes one pane; its window closes with it when it was the last.
+// A desk's drawer keeps its height (keepDrawer).
 func (s Server) KillPane(ctx context.Context, pane string) error {
-	_, err := s.run(ctx, "kill-pane", "-t", pane)
-	return err
+	return s.keepDrawer(ctx, pane, false, func() error {
+		_, err := s.run(ctx, "kill-pane", "-t", pane)
+		return err
+	})
 }
 
 // Zoom makes pane fill its window; Unzoom restores the window's layout.
@@ -330,6 +545,30 @@ func (s Server) UnsetPaneOption(ctx context.Context, pane, name string) error {
 	return err
 }
 
+// TintDesk draws the desk without border lines: the borders and eg's own
+// panes (eg, the panel, the drawer) take the colour bg, so an agent's pane
+// stands out from them with a column of it around it. panes are eg's;
+// the window is theirs.
+func (s Server) TintDesk(ctx context.Context, bg string, panes ...string) error {
+	if len(panes) == 0 {
+		return nil
+	}
+	style := "bg=" + bg + ",fg=" + bg
+	for _, o := range [][2]string{{"pane-border-lines", "spaces"}, {"pane-border-style", style}, {"pane-active-border-style", style}} {
+		if _, err := s.run(ctx, "set-option", "-w", "-t", panes[0], o[0], o[1]); err != nil {
+			return err
+		}
+	}
+	for _, p := range panes {
+		for _, o := range []string{"window-style", "window-active-style"} {
+			if _, err := s.run(ctx, "set-option", "-p", "-t", p, o, "bg="+bg); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // SetWindowOption sets an option on one window.
 func (s Server) SetWindowOption(ctx context.Context, window, name, value string) error {
 	_, err := s.run(ctx, "set-option", "-w", "-t", window, name, value)
@@ -337,6 +576,28 @@ func (s Server) SetWindowOption(ctx context.Context, window, name, value string)
 }
 
 // HasSession reports whether the session exists.
+// UnsetWindowOption removes an option from one window.
+func (s Server) UnsetWindowOption(ctx context.Context, window, name string) error {
+	_, err := s.run(ctx, "set-option", "-w", "-u", "-t", window, name)
+	return err
+}
+
+// HasWindow says whether session has a window of exactly this name. A
+// display-message against a name tmux does not find answers with the
+// session's current window, so the names are listed and compared.
+func (s Server) HasWindow(ctx context.Context, session, name string) bool {
+	out, err := s.run(ctx, "list-windows", "-t", "="+session+":", "-F", "#{window_name}")
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if line == name {
+			return true
+		}
+	}
+	return false
+}
+
 func (s Server) HasSession(ctx context.Context, session string) bool {
 	_, err := s.run(ctx, "has-session", "-t", "="+session)
 	return err == nil
@@ -375,6 +636,12 @@ func (s Server) RenameWindow(ctx context.Context, window, name string) error {
 // SwapWindows exchanges two windows' places.
 func (s Server) SwapWindows(ctx context.Context, a, b string) error {
 	_, err := s.run(ctx, "swap-window", "-d", "-s", a, "-t", b)
+	return err
+}
+
+// MoveWindowBefore puts window src just before dst, in dst's session.
+func (s Server) MoveWindowBefore(ctx context.Context, src, dst string) error {
+	_, err := s.run(ctx, "move-window", "-d", "-b", "-s", src, "-t", dst) // -d: the client stays where it is
 	return err
 }
 
@@ -432,6 +699,16 @@ func (s Server) NewGroupedSession(ctx context.Context, name, target string) erro
 	return err
 }
 
+// The theme's colours, shared with the TUI: eg's borders and popups are
+// tmux's to draw.
+const (
+	ThemeAccent = "#7dcfff"
+	ThemeViolet = "#bb9af7"
+	ThemeAmber  = "#e0af68"
+	ThemeMuted  = "#737aa2" // 3.4:1 on a grey terminal background
+	ThemeBorder = "#3b4261"
+)
+
 // StyleServer sets up a server that is eg's own: no status line (eg draws
 // its own header and footer), the mouse on, and prefix+returnKey running
 // `exe back` for the client that pressed it. Options set here override
@@ -439,6 +716,19 @@ func (s Server) NewGroupedSession(ctx context.Context, name, target string) erro
 func (s Server) StyleServer(ctx context.Context, exe, returnKey string) error {
 	cmds := [][]string{
 		{"set-option", "-g", "status", "off"},
+		// Pane borders are one quiet dark line everywhere, and nothing marks
+		// the active pane: tmux 3.8 colours only part of a border as the
+		// active one's, which read as a line that stopped half way. eg's
+		// cursor says where the keys are.
+		{"set-option", "-g", "pane-border-lines", "single"},
+		{"set-option", "-g", "pane-border-indicators", "off"},
+		{"set-option", "-g", "pane-border-style", "fg=" + ThemeBorder + ",bg=default"},
+		{"set-option", "-g", "pane-active-border-style", "fg=" + ThemeBorder + ",bg=default"},
+		// Popups sit on the terminal's own background, not tmux 3.8's grey,
+		// in a rounded cyan frame.
+		{"set-option", "-g", "popup-style", "bg=default,fg=default"},
+		{"set-option", "-g", "popup-border-style", "fg=" + ThemeAccent + ",bg=default"},
+		{"set-option", "-g", "popup-border-lines", "rounded"},
 		{"set-option", "-g", "mouse", "on"},
 		{"set-option", "-g", "focus-events", "on"},
 		{"set-option", "-g", "renumber-windows", "on"},
@@ -457,6 +747,14 @@ func (s Server) StyleServer(ctx context.Context, exe, returnKey string) error {
 
 // StyleViewer gives a handoff session the one status line eg's server
 // shows: the window you are in, and the way back.
+// BareViewer makes a viewer session show nothing but its window: no status
+// line. A desk pane names itself on its border, so the bar would only add
+// a second tmux's chrome inside the first.
+func (s Server) BareViewer(ctx context.Context, session string) error {
+	_, err := s.run(ctx, "set-option", "-t", "="+session+":", "status", "off")
+	return err
+}
+
 func (s Server) StyleViewer(ctx context.Context, session, returnKey string) error {
 	back := "prefix " + returnKey + " back to eg"
 	if returnKey == "" {

@@ -15,6 +15,7 @@ log        = "~/.local/state/egdir/eg.log"
 poll        = "2s"   # how often the local tmux is read
 containers  = "6s"   # how often managed containers are read (docker exec is slower)
 stale_after = "10m"  # a "working" report older than this shows as working? (stale)
+stuck_after = "20m"  # working with no hook event this long is failed, "no event for 20m"; "0s" never
 forget_gone_after = "168h"  # a window gone this long is dropped from the list; "0s" keeps it forever
 idle_exit = "15m"    # an on-demand daemon (not the box's service) exits after this long with nobody connected
 
@@ -65,45 +66,47 @@ base = 4000
 "nav.bottom"           = ["G", "end"]
 "nav.page_down"        = ["ctrl+d", "pgdown"]
 "nav.page_up"          = ["ctrl+u", "pgup"]
-"agent.enter"          = ["enter"]       # attach to a shell or to a question; type to an agent; fold a heading
+"agent.enter"          = ["enter"]       # pull the agent's real pane onto the desk with the keys; fold a heading
 "agent.focus"          = ["f"]           # attach your whole terminal to the agent's pane
 "agent.last"           = ["'"]
 "agent.next_attention" = ["n"]           # threads that need you first, then windows outside threads
-"agent.interrupt"      = ["x"]           # on a thread's row: close the thread, after a y
+"agent.interrupt"      = ["x"]           # on a thread's row: settle the thread, after a y
 "agent.ack"            = ["a"]
-"agent.launch"         = ["c"]
+"shell.new"            = ["c"]           # a shell named shell in the thread or workspace, asking nothing
 "agent.resume"         = ["R"]
-"workspace.create"     = ["C"]
+"workspace.create"     = ["C"]           # a name, then its repositories (git URLs or paths)
+"thread.new"           = ["t"]           # a thread from a name: worktrees and its shell, no agent
+"thread.launch"        = ["A"]           # an agent in the thread, in the launcher: profile, model, first message
+"service.tunnel"       = ["t"]           # on a service row t is the tunnel: its port here with ssh -L
 "window.close"         = ["D"]
-"window.shell"         = ["s"]
+"thread.shell"         = ["s"]           # the thread's shell, <thread>-sh, onto the desk
 "window.rename"        = ["e"]
 "window.move_up"       = ["["]
 "window.move_down"     = ["]"]
-"prompt.focus"         = ["i", "m"]      # type at the prompt; esc comes back to the list
-"panel.focus"          = ["l", "right"]  # scroll the conversation with the nav keys
-"list.focus"           = ["h", "left"]
 "env.toggle"           = ["tab", "z"]
 "view.filter"          = ["/"]
-"view.attention"       = ["A"]
-"view.gone"            = ["."]           # show windows that are gone (hidden by default, counted per workspace)
+"view.column"          = ["w"]           # on the desk, fold eg's pane to a column as wide as its names, and back
+"view.attention"       = []              # only what needs you; in the palette
+"view.messages"        = ["m"]           # the last twenty errors and flashes; the footer counts new errors
 "view.refresh"         = ["r"]
-"view.list_narrower"   = ["shift+left", "<", "H"]   # or drag the divider with the mouse; the width is remembered
-"view.list_wider"      = ["shift+right", ">", "L"]
 "open.dir"             = ["o"]            # open the directory in Finder, or on a box in VS Code over ssh
 "palette.open"         = ["ctrl+p", ":"]
 "help.toggle"          = ["?"]
 "app.quit"             = ["q", "ctrl+c"]
-# "thread.close" has no key of its own; x or D on a thread's row closes it, and the palette lists it.
+# "thread.settle" and "thread.archive" have no key here; x or D on a thread's row settles it, again archives it, and the palette lists both.
 
 # Launch profiles. command is argv: no shell interpretation, so arguments with
 # spaces are safe. resume continues the directory's last session; resume_session
 # resumes a known session id ({session} is replaced). interrupt is the tmux key
-# sent by agent.interrupt, to that pane only.
+# sent by agent.interrupt, to that pane only. models are what the launcher
+# (A) offers after the profile, passed to the agent as --model, the first the
+# default; a profile without models asks nothing and passes nothing.
 [profiles.claude]
 command        = ["claude"]
 resume         = ["claude", "--continue"]
 resume_session = ["claude", "--resume", "{session}"]
 interrupt      = ["Escape"]
+models         = ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"]
 
 [profiles.codex]
 command   = ["codex"]

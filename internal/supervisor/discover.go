@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"time"
 
@@ -189,7 +190,9 @@ func (s *Service) reconcileWorkspace(ctx context.Context, w *model.Workspace, se
 		byName[a.Name] = a
 	}
 	seen := map[string]bool{}
-	for _, c := range s.agentPanes(ctx, w, server, panes) {
+	candidates := s.agentPanes(ctx, w, server, panes)
+	places := homePlaces(candidates, byPane)
+	for _, c := range candidates {
 		p := c.Pane
 		// Ids name a pane or window only within one server's lifetime; after a
 		// restart "%0" and "@0" are whatever came first. Then only the name can
@@ -226,8 +229,9 @@ func (s *Service) reconcileWorkspace(ctx context.Context, w *model.Workspace, se
 		case model.Shells[p.Command] || p.Command == "":
 			lifecycle = model.LifecycleShell
 		}
-		if a.Index != p.WindowIdx {
-			a.Index = p.WindowIdx
+		// An agent on a desk keeps the place it left; see homePlaces.
+		if place, home := places[p.PaneID]; home && a.Index != place {
+			a.Index = place
 			s.hub.Publish(proto.Event{Type: "agent.changed", At: now, Agent: ptr(s.view(a))})
 		}
 		changed := created || a.WindowID != p.WindowID || a.PaneID != p.PaneID || a.Name != c.Name || a.Dir != p.Path || a.Desk != c.Desk ||
@@ -293,14 +297,49 @@ type candidate struct {
 // pane 0 of each window, less the TUI's own, the hold window, and panes that
 // are another session's agents visiting a desk here; plus this session's
 // agents away on any desk on the local server.
+// homePlaces is each home pane's place in the list: its position among the
+// session's windows, stepping over the places of agents away on a desk,
+// which keep theirs. It is a position and not tmux's index, which has holes
+// or renumbers depending on the server, so a window back from the desk
+// lands where it left and nothing moves under the cursor.
+func homePlaces(candidates []candidate, byPane map[string]*model.Agent) map[string]int {
+	taken := map[int]bool{}
+	var home []tmux.Pane
+	for _, c := range candidates {
+		if c.Desk == "" {
+			home = append(home, c.Pane)
+		} else if a := byPane[c.Pane.PaneID]; a != nil {
+			taken[a.Index] = true
+		}
+	}
+	sort.SliceStable(home, func(i, j int) bool { return home[i].WindowIdx < home[j].WindowIdx })
+	places := map[string]int{}
+	next := 0
+	for _, p := range home {
+		for taken[next] {
+			next++
+		}
+		places[p.PaneID] = next
+		next++
+	}
+	return places
+}
+
 func (s *Service) agentPanes(ctx context.Context, w *model.Workspace, server tmux.Server, panes []tmux.Pane) []candidate {
 	var own []tmux.Pane
 	var out []candidate
 	for _, p := range panes {
 		switch {
-		case p.Hold || p.IsDesk || p.Service != "" || p.Diff != "" || p.Command == s.skipCmd:
+		case p.Hold || p.IsDesk || p.Stage || p.Panel || p.Service != "" || p.Diff != "" || p.Remote != "" || p.Command == s.skipCmd:
 		case p.Home == w.Session:
-			out = append(out, candidate{Pane: p, Name: p.Name, Desk: p.WindowID})
+			// Marked and still in its own window is a pull or a release
+			// between its steps: home, not on a desk, or the next pull would
+			// take it for one already away and leave it unmarked there.
+			desk := p.WindowID
+			if p.Session == p.Home && p.WindowName == p.Name {
+				desk = ""
+			}
+			out = append(out, candidate{Pane: p, Name: p.Name, Desk: desk})
 		case p.Home != "":
 		default:
 			own = append(own, p)
@@ -406,14 +445,15 @@ func (h hookFile) params(workspace string) (proto.ReportParams, bool) {
 // event is harmless: the dedupe key drops it. This is the fallback path when
 // the hook's socket push did not reach us (we were down, or it is a box that
 // predates the push). The file names its session as the workspace; a file
-// without one is main's, as every file was before the hook wrote it.
+// without one is main's, as every file was before the hook wrote it. A
+// heartbeat has only this path: <window>.beat, which sets a time and no more.
 func (s *Service) pollHookFiles(ctx context.Context) {
 	entries, err := os.ReadDir(s.cfg.Paths.Events)
 	if err != nil {
 		return
 	}
 	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".json") {
+		if !strings.HasSuffix(e.Name(), ".json") && !strings.HasSuffix(e.Name(), ".beat") {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(s.cfg.Paths.Events, e.Name()))
@@ -424,16 +464,76 @@ func (s *Service) pollHookFiles(ctx context.Context) {
 		if json.Unmarshal(data, &h) != nil {
 			continue
 		}
-		if p, ok := h.params(h.Workspace); ok {
-			_ = s.Report(ctx, p)
+		p, ok := h.params(h.Workspace)
+		if !ok {
+			continue
 		}
+		if !s.hookFileLive(ctx, p) {
+			// The window is gone and no agent stands for it: the file would
+			// only make a gone agent again on every poll. Drop it.
+			_ = os.Remove(filepath.Join(s.cfg.Paths.Events, e.Name()))
+			continue
+		}
+		_ = s.Report(ctx, p)
+	}
+}
+
+// hookFileLive says whether a hook file still speaks for something: an agent
+// of that name in its workspace that is not gone, or a tmux window of that
+// name in the workspace's session that discovery has not caught up with.
+// A managed workspace's files are read inside its container and left alone.
+func (s *Service) hookFileLive(ctx context.Context, p proto.ReportParams) bool {
+	s.mu.Lock()
+	w, perr := s.workspace(p.Workspace)
+	live, session, kind := false, "", ""
+	if perr == nil {
+		session, kind = w.Session, w.Kind
+		for _, a := range s.agents {
+			if a.WorkspaceID == w.ID && a.Name == p.Window && a.Lifecycle != model.LifecycleGone {
+				live = true
+				break
+			}
+		}
+	}
+	s.mu.Unlock()
+	if perr != nil {
+		return false
+	}
+	if live || kind != "host" || session == "" {
+		return true
+	}
+	return s.local.HasWindow(ctx, session, p.Window)
+}
+
+// hookFileName is a window's name as egdir-notify names its files: '%' is
+// %25 and '/' is %2F, so a thread's window, THREAD/claude, is one file in
+// the events directory and not a path into it. Any other name is itself.
+func hookFileName(window string) string {
+	return strings.NewReplacer("%", "%25", "/", "%2F").Replace(window)
+}
+
+// removeHookFiles drops the hook files of an agent that is being forgotten,
+// when they are its own: the file names only the window, so one written
+// for a window of that name in another session is left alone.
+func (s *Service) removeHookFiles(a *model.Agent, session string) {
+	for _, ext := range []string{".json", ".beat"} {
+		path := filepath.Join(s.cfg.Paths.Events, hookFileName(a.Name)+ext)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var h hookFile
+		if ext == ".json" && json.Unmarshal(data, &h) == nil && h.Workspace != "" && h.Workspace != session {
+			continue
+		}
+		_ = os.Remove(path)
 	}
 }
 
 // pollContainerHookFiles reads the same files inside a managed workspace.
 func (s *Service) pollContainerHookFiles(ctx context.Context, w *model.Workspace) {
 	out, err := tmux.ExecRunner{}.Run(ctx, []string{"docker", "exec", "-u", "workspace", w.Container, "sh", "-c",
-		"cat /home/workspace/.local/state/egdir/events/*.json 2>/dev/null"})
+		"cat /home/workspace/.local/state/egdir/events/*.json /home/workspace/.local/state/egdir/events/*.beat 2>/dev/null; true"})
 	if err != nil {
 		return
 	}

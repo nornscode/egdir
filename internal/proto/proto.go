@@ -207,22 +207,71 @@ type ClientInfo struct {
 
 // DeskParams pulls an agent's pane onto the caller's desk, or releases it.
 // Select puts the keys in the pane once it is there. See docs/desk.md.
+//
+// With Remote, the agent lives on a box: this machine's supervisor opens
+// a pane on the desk running Remote.Argv (the ssh attach f uses), and
+// release closes it again, answering with the box's viewer Session for
+// the caller to release there.
 type DeskParams struct {
 	AgentRef
-	Client ClientInfo `json:"client"`
-	Select bool       `json:"select,omitempty"`
+	Client ClientInfo  `json:"client"`
+	Select bool        `json:"select,omitempty"`
+	Remote *DeskRemote `json:"remote,omitempty"`
+	// Follow says the selection moved this pane, not a person's key on it:
+	// a pull acknowledges nothing, and a release spreads what stays.
+	Follow bool `json:"follow,omitempty"`
+	// Replace names the following pane this pull takes the place of: it goes
+	// back as the new one arrives, so the stage's column keeps its shape.
+	// Gone already, it is ignored.
+	Replace *DeskReplace `json:"replace,omitempty"`
+}
+
+// DeskReplace is a pane on the desk: a local agent by Agent, or a box's by
+// Remote's host and agent.
+type DeskReplace struct {
+	Agent  string      `json:"agent,omitempty"`
+	Remote *DeskRemote `json:"remote,omitempty"`
+}
+
+// DeskRemote is a box agent on this machine's desk: the host, the agent's
+// id there, its name, the viewer session the box handed out, and, to pull
+// it, the command that attaches. Pane is where it sits, in desk.list.
+type DeskRemote struct {
+	Host    string   `json:"host"`
+	Agent   string   `json:"agent"`
+	Name    string   `json:"name,omitempty"`
+	Session string   `json:"session,omitempty"`
+	Argv    []string `json:"argv,omitempty"`
+	Pane    string   `json:"pane,omitempty"`
+}
+
+// DeskListResult is what a desk holds from boxes.
+type DeskListResult struct {
+	Remote []DeskRemote `json:"remote"`
 }
 
 // DeskResult says what happened: Pulled when the pane moved this time,
 // and the agent's target either way.
 type DeskResult struct {
-	Pulled bool   `json:"pulled"`
-	Target string `json:"target"`
+	Pulled  bool   `json:"pulled"`
+	Target  string `json:"target"`
+	Session string `json:"session,omitempty"` // a released box agent's viewer session
 }
 
-// DeskClearParams releases every pane on the caller's desk.
+// DeskClearParams releases every pane on the caller's desk. The last one
+// leaves the stage in its place, unless Quit says eg is leaving: then the
+// stage goes too.
 type DeskClearParams struct {
 	Client ClientInfo `json:"client"`
+	Quit   bool       `json:"quit,omitempty"`
+}
+
+// DeskStageParams asks for the stage beside eg's pane when that pane is alone
+// in its window, leaving eg Width columns (0: [tmux] desk_width). The
+// answer's Target is the stage's pane, "" when the window is shared.
+type DeskStageParams struct {
+	Client ClientInfo `json:"client"`
+	Width  int        `json:"width,omitempty"`
 }
 
 // FocusParams hands the client to an agent's pane, or, with Agent empty, to
@@ -232,6 +281,8 @@ type FocusParams struct {
 	Workspace string     `json:"workspace,omitempty"`
 	Window    string     `json:"window,omitempty"`
 	Client    ClientInfo `json:"client"`
+	Follow    bool       `json:"follow,omitempty"` // for a desk that follows the selection: acknowledges nothing
+	Bare      bool       `json:"bare,omitempty"`   // the attach is for a desk pane: no status line on the viewer
 }
 
 // FocusResult is the handoff plan. Either the supervisor already switched the
@@ -265,6 +316,13 @@ type LaunchParams struct {
 	Session   string            `json:"session,omitempty"` // with Resume: the session id to resume, when the caller knows it better than the window's record
 	Extra     []string          `json:"extra,omitempty"`   // appended to the profile's argv
 	Env       map[string]string `json:"env,omitempty"`
+	// Model is passed to the agent as --model, before Extra: one of the
+	// profile's models, or any the agent takes. "" passes none.
+	Model string `json:"model,omitempty"`
+	// Thread launches in that thread (id, workspace/name, or name): its
+	// workspace, its first worktree, and a name of its own unless one is
+	// given. An agent outside a thread is only for the box's main.
+	Thread string `json:"thread,omitempty"`
 }
 
 // Window operations: kill, rename, and move (swap with the window Delta
@@ -379,6 +437,7 @@ type ThreadNewParams struct {
 	Projects   []string `json:"projects,omitempty"`   // host: repository names, the folder's children; required on main, where the default would be all of [paths] projects
 	Components []string `json:"components,omitempty"` // managed: recipe components; host: the same as Projects. Default: every repository in the workspace
 	Profile    string   `json:"profile,omitempty"`
+	Model      string   `json:"model,omitempty"` // the agent's --model, when one opens now
 	Message    string   `json:"message,omitempty"`
 	// Later records the thread as planned instead of opening it: the name,
 	// the message as its prompt, the repositories, and the profile, checked
@@ -386,7 +445,13 @@ type ThreadNewParams struct {
 	Later bool `json:"later,omitempty"`
 }
 
-type ThreadCloseParams struct {
+// ThreadSettleParams stops a thread's windows and services and keeps its
+// worktrees; ThreadArchiveParams removes the worktrees too.
+type ThreadSettleParams struct {
+	ThreadRef
+}
+
+type ThreadArchiveParams struct {
 	ThreadRef
 }
 
@@ -407,6 +472,12 @@ type ThreadServeParams struct {
 	Wait       int      `json:"wait,omitempty"` // seconds to wait for the ready checks; 0 is two minutes, negative not at all
 }
 
+// ThreadShellParams opens the thread's shell, <thread>/shell, in its first
+// worktree with the env of the services it owns, or finds the one open.
+type ThreadShellParams struct {
+	ThreadRef
+}
+
 // ThreadResumeParams resumes a thread's agent: the workspace is started if
 // it is stopped, and the profile's resume_session argv runs in the thread's
 // agent window with the session the thread remembers (its plain resume argv
@@ -420,6 +491,41 @@ type ThreadResumeParams struct {
 type ThreadDiffParams struct {
 	ThreadRef
 	Full bool `json:"full,omitempty"`
+}
+
+// ThreadStatResult is how far each repository of a thread has moved from
+// main: lines added and removed, the worktree's changes included. A
+// repository that has not moved is not listed.
+type ThreadStatResult struct {
+	Repos []RepoStat `json:"repos,omitempty"`
+}
+
+type RepoStat struct {
+	Name    string `json:"name"`
+	Added   int    `json:"added"`
+	Removed int    `json:"removed"`
+}
+
+// ThreadPRsResult is the pull request from the thread's branch in each of
+// its repositories that has one, as GitHub says now (thread.prs).
+type ThreadPRsResult struct {
+	PRs []PRStatus `json:"prs,omitempty"`
+}
+
+// PRStatus is one pull request: its state (open, merged, closed), its
+// review decision (approved, changes_requested, review_required, or ""),
+// and its checks counted by how they stand.
+type PRStatus struct {
+	Repo    string `json:"repo"`
+	Number  int    `json:"number"`
+	URL     string `json:"url"`
+	Title   string `json:"title,omitempty"`
+	State   string `json:"state"`
+	Draft   bool   `json:"draft,omitempty"`
+	Review  string `json:"review,omitempty"`
+	Passed  int    `json:"passed,omitempty"`
+	Failed  int    `json:"failed,omitempty"`
+	Pending int    `json:"pending,omitempty"`
 }
 
 // ThreadDiffResult is the diff as text, every repository's paths prefixed

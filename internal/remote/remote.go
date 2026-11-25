@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -170,4 +171,63 @@ func (t Target) SetLastFocus(session string) {
 		return
 	}
 	_ = os.WriteFile(filepath.Join(t.stateDir(), "last-focus"), []byte(session+"\n"), 0o600)
+}
+
+// An attach is the TUI's own `ssh -t BOX tmux attach …` child, recorded by
+// pid under the tmux client it runs for, so `eg back` can end it with no
+// supervisor to ask: the ssh exits, the terminal is the TUI's again, and
+// the TUI releases the box's viewer session itself.
+
+func attachDir() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local/state/egdir/attach")
+}
+
+// AttachKey names a client's record: its tty without /dev/, or "terminal"
+// for a TUI outside tmux.
+func AttachKey(tty string) string {
+	if tty == "" {
+		return "terminal"
+	}
+	return strings.NewReplacer("/dev/", "", "/", "").Replace(tty)
+}
+
+// RecordAttach notes that pid is the attach running for key.
+func RecordAttach(key string, pid int) {
+	_ = os.MkdirAll(attachDir(), 0o700)
+	_ = os.WriteFile(filepath.Join(attachDir(), key), []byte(fmt.Sprintf("%d\n", pid)), 0o600)
+}
+
+// ClearAttach drops key's record once its attach has ended.
+func ClearAttach(key string) { _ = os.Remove(filepath.Join(attachDir(), key)) }
+
+// EndAttach ends the attach recorded for key, or with key "" the only one
+// recorded, and says whether there was one. A record whose process is gone
+// is dropped.
+func EndAttach(key string) bool {
+	keys := []string{key}
+	if key == "" {
+		entries, _ := os.ReadDir(attachDir())
+		keys = nil
+		for _, e := range entries {
+			keys = append(keys, e.Name())
+		}
+		if len(keys) != 1 {
+			return false
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(attachDir(), keys[0]))
+	if err != nil {
+		return false
+	}
+	ClearAttach(keys[0])
+	var pid int
+	if _, err := fmt.Sscanf(strings.TrimSpace(string(b)), "%d", &pid); err != nil || pid <= 0 {
+		return false
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	return p.Signal(syscall.SIGTERM) == nil
 }

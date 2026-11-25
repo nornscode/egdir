@@ -73,7 +73,11 @@ type Thread struct {
 	Session     string    `json:"session,omitempty"` // the agent's last Claude session id, so the thread can be resumed after its windows are gone
 	PRs         []PR      `json:"prs,omitempty"`     // pull requests thread.pr opened from the branch, one per repository; the row shows ↗
 	CreatedAt   time.Time `json:"created_at"`
-	ClosedAt    time.Time `json:"closed_at,omitempty"`
+	// Settling says the work is done: the thread's windows and services
+	// stop, its worktrees and branch stay to read, review, and push.
+	// Archiving puts it away: the worktrees go too, and it leaves the lists.
+	SettledAt  time.Time `json:"settled_at,omitempty"`
+	ArchivedAt time.Time `json:"archived_at,omitempty"`
 
 	// The review mark (docs/desk.md): per repository, the tree a person last
 	// reviewed, worktree changes included; and a hold, which keeps the thread
@@ -91,8 +95,11 @@ type Thread struct {
 	Profile string `json:"profile,omitempty"`
 }
 
-// Open says whether the thread still has its worktrees and windows.
-func (t Thread) Open() bool { return t.ClosedAt.IsZero() }
+// Open says whether the thread still has its worktrees: it is not archived.
+func (t Thread) Open() bool { return t.ArchivedAt.IsZero() }
+
+// Settled says whether the thread was settled and nothing has run in it since.
+func (t Thread) Settled() bool { return t.Open() && !t.SettledAt.IsZero() }
 
 // PR is one pull request a thread opened: its branch in one repository
 // against that repository's default branch. See docs/services.md.
@@ -187,6 +194,7 @@ type Agent struct {
 	Lifecycle       Lifecycle   `json:"lifecycle"`
 	LastActivityAt  time.Time   `json:"last_activity_at"` // tmux window activity, for idle time
 	Observation     Observation `json:"observation"`
+	HeartbeatAt     time.Time   `json:"-"` // the agent's last heartbeat; the stuck rule reads it and nothing else, and it is reread from the hook's file after a restart, never stored
 	AckAt           time.Time   `json:"ack_at"`
 	CreatedAt       time.Time   `json:"created_at"`
 	UpdatedAt       time.Time   `json:"updated_at"`
@@ -230,25 +238,32 @@ func Describe(a Agent, now time.Time, staleAfter time.Duration) Status {
 		s.Inferred = true
 		return s
 	case LifecycleExited, LifecycleShell:
-		if a.Lifecycle == LifecycleShell && a.Observation.At.IsZero() {
-			// A shell window that never ran an agent: a terminal, not news.
-			s.Activity = ActivityUnknown
-			s.Inferred = true
-			return s
-		}
 		// The process is gone. A turn that was running did not finish on its own terms.
 		if a.Observation.Activity == ActivityWorking || a.Observation.Activity == ActivityWaiting {
 			s.Activity = ActivityFailed
 			s.Inferred = true
-		}
-		if s.Activity == ActivityFailed {
 			s.Attention = needs(a, AttentionFailed)
-		} else if !a.Observation.At.IsZero() {
+			return s
+		}
+		if a.Lifecycle == LifecycleShell {
+			// A shell is a terminal. An agent that ended cleanly in it is
+			// not news; a row that kept saying so was noise.
+			s.Activity = ActivityUnknown
+			s.Inferred = true
+			return s
+		}
+		if !a.Observation.At.IsZero() {
 			s.Attention = needs(a, AttentionExited)
 		}
 		return s
 	}
-	if s.Activity == ActivityWorking && staleAfter > 0 && s.Age > staleAfter {
+	// A heartbeat says the turn is still going, so it holds off "working?"
+	// the way an event would; the age column keeps counting from the event.
+	since := s.Age
+	if a.HeartbeatAt.After(a.Observation.At) {
+		since = now.Sub(a.HeartbeatAt)
+	}
+	if s.Activity == ActivityWorking && staleAfter > 0 && since > staleAfter {
 		s.Stale = true
 	}
 	switch s.Activity {
@@ -313,6 +328,9 @@ func (a *Agent) Apply(o Observation) bool {
 	a.Observation = o
 	return true
 }
+
+// HeartbeatEvent is the hook event that says only that the agent is alive.
+const HeartbeatEvent = "PostToolUse"
 
 // HookActivity maps a Claude Code hook event to the activity it means. The
 // egdir-notify hook already carries the result in its "state" field; this is

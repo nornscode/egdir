@@ -53,7 +53,21 @@ func NewDaemon(svc *Service, socket string) *Daemon {
 }
 
 // Serve takes the lock, listens, starts the service, and blocks until ctx ends.
-func (d *Daemon) Serve(ctx context.Context) error {
+// Every way out leaves a line in the log saying why: an on-demand daemon
+// that vanished with nothing in its log once cost an afternoon.
+func (d *Daemon) Serve(ctx context.Context) (err error) {
+	defer func() {
+		switch {
+		case err == ErrAlreadyRunning:
+			d.svc.log.Print("another daemon holds the lock; exiting")
+		case err != nil:
+			d.svc.log.Printf("exiting: %v", err)
+		case ctx.Err() != nil:
+			d.svc.log.Printf("exiting: %v", context.Cause(ctx))
+		default:
+			d.svc.log.Printf("exiting: %s", d.svc.stopReason())
+		}
+	}()
 	if len(d.socket) > 100 {
 		return fmt.Errorf("socket path %q is longer than Unix sockets allow; set [paths] socket to a shorter path", d.socket)
 	}
@@ -85,12 +99,12 @@ func (d *Daemon) Serve(ctx context.Context) error {
 	ln, err := net.Listen("unix", d.socket)
 	syscall.Umask(old)
 	if err != nil {
-		return err
+		return fmt.Errorf("listen: %w", err)
 	}
 	_ = os.Chmod(d.socket, 0o600)
 	defer ln.Close()
 	if err := d.svc.Start(ctx); err != nil {
-		return err
+		return fmt.Errorf("start: %w", err)
 	}
 	d.svc.log.Printf("listening on %s", d.socket)
 	go func() {
@@ -110,7 +124,7 @@ func (d *Daemon) Serve(ctx context.Context) error {
 				time.Sleep(300 * time.Millisecond)
 				return nil
 			}
-			return err
+			return fmt.Errorf("accept: %w", err)
 		}
 		go d.serveConn(ctx, conn)
 	}
@@ -178,9 +192,26 @@ func (d *Daemon) serveConn(ctx context.Context, conn net.Conn) {
 			go pump(ctx, w, sub)
 			continue
 		}
-		result, perr := d.dispatch(ctx, req)
-		reply(w, req.ID, result, perr)
+		if concurrent[req.Method] {
+			go d.serve(ctx, w, req)
+			continue
+		}
+		d.serve(ctx, w, req)
 	}
+}
+
+// concurrent are the requests that only read and may be slow: they run
+// beside the connection's others, so a desk pull does not wait behind one.
+var concurrent = map[string]bool{"thread.stat": true, "thread.prs": true, "agent.peek": true}
+
+// serve answers one request, and logs one slow enough for a person to feel.
+func (d *Daemon) serve(ctx context.Context, w *connWriter, req proto.Request) {
+	t0 := time.Now()
+	result, perr := d.dispatch(ctx, req)
+	if took := time.Since(t0); took > 500*time.Millisecond {
+		d.svc.log.Printf("%s took %v", req.Method, took.Round(time.Millisecond))
+	}
+	reply(w, req.ID, result, perr)
 }
 
 func reply(w *connWriter, id string, result any, perr *proto.Error) {
@@ -239,7 +270,7 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 		if os.Getenv("INVOCATION_ID") != "" {
 			return nil, &proto.Error{Code: proto.ErrBadRequest, Message: "this supervisor is a systemd service; systemctl --user stop eg-daemon"}
 		}
-		s.Stop()
+		s.StopFor("a client asked (daemon.stop)")
 		return map[string]bool{"ok": true}, nil
 	case "ping":
 		return map[string]any{"pid": os.Getpid(), "host": s.host, "seq": s.hub.Seq(), "build": Build(), "service": os.Getenv("INVOCATION_ID") != ""}, nil
@@ -282,6 +313,18 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 			return nil, perr
 		}
 		return s.DeskRelease(ctx, p)
+	case "desk.list":
+		p, perr := decode[proto.DeskClearParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.DeskList(ctx, p.Client)
+	case "desk.stage":
+		p, perr := decode[proto.DeskStageParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.DeskStage(ctx, p)
 	case "desk.clear":
 		p, perr := decode[proto.DeskClearParams](req.Params)
 		if perr != nil {
@@ -366,6 +409,12 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 		if perr != nil {
 			return nil, perr
 		}
+		if p.Thread != "" {
+			return s.launchInThread(ctx, p)
+		}
+		if perr := s.launchOutsideThread(p); perr != nil {
+			return nil, perr
+		}
 		return s.Launch(ctx, p)
 	case "workspace.new":
 		p, perr := decode[proto.WorkspaceNewParams](req.Params)
@@ -421,18 +470,30 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 			return nil, perr
 		}
 		return s.ThreadNew(ctx, p)
-	case "thread.close":
-		p, perr := decode[proto.ThreadCloseParams](req.Params)
+	case "thread.settle":
+		p, perr := decode[proto.ThreadSettleParams](req.Params)
 		if perr != nil {
 			return nil, perr
 		}
-		return s.ThreadClose(ctx, p)
+		return s.ThreadSettle(ctx, p)
+	case "thread.archive", "thread.close": // thread.close: an eg from before settling
+		p, perr := decode[proto.ThreadArchiveParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.ThreadArchive(ctx, p)
 	case "thread.serve":
 		p, perr := decode[proto.ThreadServeParams](req.Params)
 		if perr != nil {
 			return nil, perr
 		}
 		return s.ThreadServe(ctx, p)
+	case "thread.shell":
+		p, perr := decode[proto.ThreadShellParams](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.ThreadShell(ctx, p)
 	case "thread.resume":
 		p, perr := decode[proto.ThreadResumeParams](req.Params)
 		if perr != nil {
@@ -453,6 +514,18 @@ func (d *Daemon) dispatch(ctx context.Context, req proto.Request) (any, *proto.E
 			return nil, perr
 		}
 		return s.ThreadStart(ctx, p)
+	case "thread.stat":
+		p, perr := decode[proto.ThreadRef](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.ThreadStat(ctx, p)
+	case "thread.prs":
+		p, perr := decode[proto.ThreadRef](req.Params)
+		if perr != nil {
+			return nil, perr
+		}
+		return s.ThreadPRs(ctx, p)
 	case "thread.diff":
 		p, perr := decode[proto.ThreadDiffParams](req.Params)
 		if perr != nil {

@@ -19,7 +19,7 @@ egdir status                       windows: name, state, thread, dir, idle time,
                                    a running service of a workspace (a component of its egdir.json with run,
                                    listening under one of its panes) follows the windows as WORKSPACE/COMPONENT:
                                    state running or ready, its checkout, and the port in the last column
-egdir threads                      threads: name, workspace, branch, open or closed, dir;
+egdir threads                      threads: name, workspace, branch, open, settled, or archived, dir;
                                    the supervisor's records plus each workspace folder's threads/,
                                    ~/work folders included whether or not their session is open
 egdir tail <window> [lines]        what a window shows now
@@ -48,29 +48,48 @@ Everything the CLI does is plain tmux underneath; `tmux list-windows -t main`, `
 `eg` is the Go harness over the same tmux: `eg ls` lists the host's
 workspaces, threads, and windows with their reported state, grouped with a
 heading only where a level has more than one member, `eg attention` the ones
-that need a person, `eg focus AGENT` hands the client to a pane, `eg launch`,
-`eg resume`, `eg interrupt`, `eg send`, `eg peek`, `eg event`, `eg log AGENT`
-(its conversation, from the transcript). `eg workspace new NAME [--dir DIR]
+that need a person, `eg focus AGENT` hands the client to a pane, `eg launch
+THREAD [-p PROFILE]` adds an agent to a thread (outside one only on the
+box's `main`, with `-w main`), `eg resume`, `eg interrupt`, `eg send`, `eg peek`, `eg event`, `eg log AGENT`
+(its conversation, from the transcript, a subagent's lines folded under its
+call; `-a` prints them). `eg workspace new NAME [--dir DIR]
 [URL|PATH...]` makes a workspace: a folder with each URL cloned and each path
-linked in, and a tmux session of its name with one shell (`eg new` is the
+linked in, and a tmux session of its name holding only a hidden hold window (`eg new` is the
 same); `eg workspace adopt NAME REPO...` makes one from checkouts already
 on the host (a bare REPO is one under `~/projects`) and leaves `main`'s
 windows alone, so new work on that stack is a thread in the new workspace.
 `eg workspace ls|start|stop|rm` list, reopen, kill, and forget them, and
 never delete the folder. `eg thread new NAME [-w WORKSPACE] [-r REPO]...`
-opens a thread (worktrees on one branch, an agent, a window group) over every
-repository in the folder unless `-r` names some; on `main` it is required.
+opens a thread (worktrees on one branch and its shell, `NAME/shell`, with
+no agent) over every repository in the folder unless `-r` names some; on
+`main` it is required. With `-m TEXT` it opens the agent with that brief
+instead; a thread may hold several agents, and its state is the worst of
+theirs. A window in a thread is named for what it is, `THREAD/PROFILE`:
+`desk-K/claude`, `desk-K/claude-2`, `desk-K/codex`, `desk-K/shell`; tmux,
+`eg ls`, and `egdir status` say that name, `egdir tail` and `send` take it,
+and an eg ref is `THREAD/claude` or `WORKSPACE/THREAD/claude`. Threads
+opened before keep `THREAD`, `THREAD-2`, `THREAD-sh` until reopened.
 `eg thread new NAME -m TEXT --later` plans a thread, a name and a prompt
 with no worktrees or agent yet, and `eg thread start THREAD` opens it.
-`eg thread resume THREAD` starts a stopped workspace and resumes the thread's
-agent; `ls|show|close|log` as before. A thread whose agent stopped with a
+`eg thread shell THREAD` opens the thread's shell, `THREAD/shell`, in its
+first worktree with the ports and database URLs of the services it owns,
+or names the one open. `eg thread resume THREAD` starts a stopped workspace and resumes the thread's
+agents; `ls|show|log` as before. `eg thread settle THREAD` says its work
+is done: its windows close and its services stop, and its worktrees,
+branch, and clones stay to review and push; a resume or an agent run in
+it again wakes it. `eg thread archive THREAD` puts it away, settled or
+not: its worktrees and clones go too, the branch stays, and the lists
+leave it out. A thread whose agent stopped with a
 diff that moved since it was last reviewed is in review: `eg attention`
 lists it apart, `eg thread diff THREAD` prints the diff, and `eg thread
 comment THREAD [FILE:LINE] TEXT` and `eg thread hold THREAD [NOTE]` answer
 it. `eg` alone is the TUI; `prefix g`
-returns from an agent to it. Inside tmux the TUI's window is a desk: `n`
-pulls the next agent that needs a person onto it as a real pane beside
-`eg`, `p` and `P` pull and release by hand, and `eg desk pull|release AGENT`
+returns from an agent to it, with no supervisor needed. The TUI is the
+list and the footer; there is no prompt line and no conversation panel. Inside
+tmux its window is a desk: Enter on an agent or shell pulls its real pane
+beside `eg` with the keys (a box's, from a laptop, as a pane running the
+ssh attach), `n` pulls the next agent that needs a person, `x` settles the
+selected thread after a y (on a settled one, archives it), `s` opens the thread's shell (a second one is `shell.new` in the palette), and `eg desk pull|release AGENT`
 and `eg desk clear` do the same from a shell; `r` pulls the next thread in
 review with its diff in a pane beside it, and `eg desk diff THREAD` opens
 one. A pulled pane keeps its id and
@@ -88,7 +107,7 @@ stops the services and the workspace's Postgres, each on a port from one
 counter per host; `eg workspace snapshot NAME` refreshes the
 `<db>_template` threads clone from; `eg thread serve THREAD` gives a thread
 its own copy in its worktree, in a window `<thread>-<component>`, on its own
-port and a `<db>_<thread>` clone, which `eg thread close` stops and drops;
+port and a `<db>_<thread>` clone, which `eg thread settle` stops and `eg thread archive` drops;
 `eg thread pr THREAD` pushes the branch and opens a draft PR per repository
 it changed; `eg tunnel WORKSPACE/COMPONENT` carries a service's port to a
 laptop. A service window is a log, not an agent: do not type into it. The
@@ -118,7 +137,7 @@ before running it.
 
 ## Talking to another agent on the box
 
-Look at the state first. `waiting` means the agent asked something, and `egdir tail` shows the question. `working` means a turn is running, and a send queues behind it. `idle` means it is ready for a prompt. A `working` window that has been idle for many minutes may have hit an API error, which ends the turn without a Stop hook. Read before you write: `egdir tail <window>` first, then `egdir send`. A Claude Code session accepts one line at a time; multi-line input goes in as separate sends or a file. Answering a permission or question prompt is a send with the answer text, or just `y`. If the window shows a shell prompt instead of Claude, the session ended; `egdir resume <name>`.
+Look at the state first. `waiting` means the agent asked something, and `egdir tail` shows the question. `working` means a turn is running, and a send queues behind it. `idle` means it is ready for a prompt. An API error ends a turn without a Stop hook, so the window keeps saying `working`; after `[supervisor] stuck_after` (20 minutes) with no hook event or tool call (`PostToolUse` is reported as a heartbeat, which moves only that clock) `eg` marks it `failed`, "no event for 20m", and it raises attention like any failure until the agent's next event. `egdir tail` shows whether it died or is only slow. Read before you write: `egdir tail <window>` first, then `egdir send`. A Claude Code session accepts one line at a time; multi-line input goes in as separate sends or a file. Answering a permission or question prompt is a send with the answer text, or just `y`. If the window shows a shell prompt instead of Claude, the session ended; `egdir resume <name>`.
 
 ## Changing egdir itself
 

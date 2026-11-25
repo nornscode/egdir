@@ -45,8 +45,8 @@ interrupt = ["C-c"]
 	if strings.Join(cfg.Keys["agent.focus"], ",") != "enter" || strings.Join(cfg.Keys["nav.down"], ",") != "j,down" {
 		t.Fatalf("keys: %v", cfg.Keys)
 	}
-	if strings.Join(cfg.Keys["agent.enter"], ",") != "" || strings.Join(cfg.Keys["prompt.focus"], ",") != "i,m" {
-		t.Fatalf("enter should have moved off agent.enter and left other defaults: %v %v", cfg.Keys["agent.enter"], cfg.Keys["prompt.focus"])
+	if strings.Join(cfg.Keys["agent.enter"], ",") != "" || strings.Join(cfg.Keys["thread.settle"], ",") != "x" {
+		t.Fatalf("enter should have moved off agent.enter and left other defaults: %v %v", cfg.Keys["agent.enter"], cfg.Keys["thread.settle"])
 	}
 	if cfg.Profiles["claude"].Command[2] != "opus" || cfg.Profiles["aider"].Interrupt[0] != "C-c" || cfg.Profiles["codex"].Command[0] != "codex" {
 		t.Fatalf("profiles: %v", cfg.Profiles)
@@ -131,6 +131,24 @@ host = "me@box"
 		t.Fatal("env.toggle should not survive as an action")
 	}
 
+	// agent.launch and window.shell are shell.new now, their keys merged.
+	cfg, err = LoadFile(write(t, "[keys]\n\"agent.launch\" = [\"c\"]\n\"window.shell\" = [\"S\"]\n"))
+	if err != nil || len(cfg.Warnings) != 2 || !strings.Contains(cfg.Warnings[0], "shell.new") {
+		t.Fatal(err, cfg.Warnings)
+	}
+	if k := cfg.Keys["shell.new"]; len(k) != 2 {
+		t.Fatalf("shell.new keys: %v", k)
+	}
+
+	// The panel's keys are gone with it; an old file still loads.
+	cfg, err = LoadFile(write(t, "[keys]\n\"panel.focus\" = [\"l\"]\n\"view.list_wider\" = [\">\"]\n"))
+	if err != nil || len(cfg.Warnings) != 2 || !strings.Contains(cfg.Warnings[0], "gone with the conversation panel") {
+		t.Fatal(err, cfg.Warnings)
+	}
+	if _, kept := cfg.Keys["panel.focus"]; kept {
+		t.Fatal("panel.focus survived")
+	}
+
 	cfg, err = LoadFile(write(t, "[remote]\nhost = \"me@box\"\n"))
 	if err != nil || len(cfg.Warnings) != 1 || !strings.Contains(cfg.Warnings[0], "[hosts.box]") {
 		t.Fatal(err, cfg.Warnings)
@@ -164,5 +182,130 @@ func TestPortsAndPostgres(t *testing.T) {
 		if _, err := LoadFile(write(t, body)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("%q: %v, want %q", body, err, want)
 		}
+	}
+}
+
+// t is the thread on a workspace and the tunnel on a service: a key two
+// actions may share because they are for different rows.
+func TestSharedKeysValidate(t *testing.T) {
+	cfg := Default()
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Keys["service.tunnel"] = []string{"t"}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("t for the thread and the tunnel: %v", err)
+	}
+	cfg.Keys["thread.launch"] = []string{"t"}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("a key shared by actions for the same row should be refused")
+	}
+}
+
+func TestStuckAfter(t *testing.T) {
+	if d := Default().Supervisor.StuckAfter.Duration; d != 20*time.Minute {
+		t.Fatalf("default stuck_after %v", d)
+	}
+	p := filepath.Join(t.TempDir(), "eg.toml")
+	if err := os.WriteFile(p, []byte("[supervisor]\nstuck_after = \"45m\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(p)
+	if err != nil || cfg.Supervisor.StuckAfter.Duration != 45*time.Minute {
+		t.Fatalf("stuck_after from the file: %v %v", cfg.Supervisor.StuckAfter, err)
+	}
+}
+
+// A profile names its models, the first the default; a profile from before
+// models loads with none, and asks for nothing.
+func TestProfilesNameTheirModels(t *testing.T) {
+	cfg, err := LoadFile(write(t, `
+[profiles.claude]
+command = ["claude"]
+models = ["claude-fable-5-2", "claude-opus-5-5"]
+[profiles.codex]
+command = ["codex"]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Profiles["claude"].DefaultModel(); got != "claude-fable-5-2" {
+		t.Fatalf("default model %q", got)
+	}
+	if got := cfg.Profiles["codex"].Models; len(got) != 0 {
+		t.Fatalf("codex models %v", got)
+	}
+	if got := Default().Profiles["claude"].DefaultModel(); got != "claude-opus-5-5" {
+		t.Fatalf("shipped default %q", got)
+	}
+	if _, err := LoadFile(write(t, "[profiles.watch]\ncommand = []\nmodels = [\"x\"]\n")); err == nil || !strings.Contains(err.Error(), "models") {
+		t.Fatalf("models without a command: %v", err)
+	}
+	if _, err := LoadFile(write(t, "[profiles.claude]\ncommand = [\"claude\"]\nmodels = [\"\"]\n")); err == nil {
+		t.Fatal("an empty model name loaded")
+	}
+}
+
+// The example config is a config.
+func TestExampleConfigLoads(t *testing.T) {
+	cfg, err := LoadFile(filepath.Join("..", "..", "examples", "eg.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Profiles["claude"].Models) != 4 {
+		t.Fatalf("example claude models %v", cfg.Profiles["claude"].Models)
+	}
+}
+
+// The default keys are few: Enter goes into a pane, Esc there interrupts,
+// and x settles a thread; the rest is in the palette.
+func TestDefaultKeysAreFew(t *testing.T) {
+	keys := Default().Keys
+	if got := keys["thread.settle"]; len(got) != 1 || got[0] != "x" {
+		t.Fatalf("thread.settle: %v", got)
+	}
+	for _, id := range []string{"agent.interrupt", "agent.ack", "agent.focus", "desk.pull", "window.close", "service.tunnel"} {
+		if len(keys[id]) != 0 {
+			t.Fatalf("%s has keys %v; it is in the palette only", id, keys[id])
+		}
+	}
+}
+
+// A config that binds an action eg no longer has still loads, and says so.
+func TestRetiredKeysWarn(t *testing.T) {
+	cfg, err := LoadFile(write(t, "[keys]\n\"prompt.focus\" = [\"i\"]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg.Keys["prompt.focus"]; ok {
+		t.Fatalf("prompt.focus kept: %v", cfg.Keys["prompt.focus"])
+	}
+	found := false
+	for _, w := range cfg.Warnings {
+		found = found || strings.Contains(w, "prompt.focus")
+	}
+	if !found {
+		t.Fatalf("no warning: %v", cfg.Warnings)
+	}
+}
+
+// A file from before settling binds thread.close: it works as thread.settle,
+// with a warning.
+func TestThreadCloseKeyIsThreadSettle(t *testing.T) {
+	cfg, err := LoadFile(write(t, `
+[keys]
+"thread.close" = ["X"]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(cfg.Keys["thread.settle"], ","); got != "X" {
+		t.Fatalf("thread.settle: %q", got)
+	}
+	if len(cfg.Warnings) == 0 || !strings.Contains(strings.Join(cfg.Warnings, " "), "thread.settle") {
+		t.Fatalf("warnings: %v", cfg.Warnings)
 	}
 }
