@@ -58,6 +58,7 @@ type statEntry struct {
 	at    time.Time
 	repos []proto.RepoStat
 	ok    bool // false: the supervisor could not say, so nothing is shown
+	stale bool // a Stop since: read again, showing this until then
 }
 
 type statMsg struct {
@@ -435,7 +436,8 @@ func (m *Model) layoutChanged() tea.Cmd { return tea.Batch(m.keepDeskWidth(), m.
 
 // maybeStat reads threads' distance from main for the list by state: the
 // panel's thread when its reading is older than five seconds, and every
-// card's once; a Stop of one of its agents drops the reading (applyEvent).
+// card's once; a Stop of one of its agents makes the reading stale
+// (applyEvent), and it shows until the next one lands.
 func (m *Model) maybeStat() tea.Cmd {
 	var cmds []tea.Cmd
 	if m.panelShown() {
@@ -446,7 +448,7 @@ func (m *Model) maybeStat() tea.Cmd {
 		}
 	}
 	// Each card shows its diff once read; a card never read is read, a few
-	// at a time, and kept until a Stop drops it.
+	// at a time, and again after a Stop.
 	for _, r := range m.rows {
 		if len(m.statPending) >= 3 {
 			break
@@ -454,7 +456,7 @@ func (m *Model) maybeStat() tea.Cmd {
 		if r.thread == nil || r.thread.Planned {
 			continue
 		}
-		if _, ok := m.stats[statKey(r.env, r.thread)]; !ok {
+		if st, ok := m.stats[statKey(r.env, r.thread)]; !ok || st.stale {
 			cmds = append(cmds, m.readStat(r.env, r.thread))
 		}
 	}
@@ -493,9 +495,32 @@ func (m *Model) gotStat(msg statMsg) {
 	}
 	if msg.ok {
 		m.stats[msg.key] = statEntry{at: time.Now(), repos: msg.repos, ok: true}
-	} else if _, ok := m.stats[msg.key]; !ok {
+	} else if st, ok := m.stats[msg.key]; !ok {
 		m.stats[msg.key] = statEntry{at: time.Now()} // not again for five seconds
+	} else {
+		st.at, st.stale = time.Now(), false // keep what was read; not again for five seconds
+		m.stats[msg.key] = st
 	}
+}
+
+// staleStat has a thread's distance from main read again, keeping the last
+// reading on screen until the new one lands.
+func (m *Model) staleStat(key string) {
+	if st, ok := m.stats[key]; ok {
+		st.at, st.stale = time.Time{}, true
+		m.stats[key] = st
+	}
+}
+
+// sameObservation says whether the agent already holds this observation,
+// so a repeat of it is not news.
+func sameObservation(agents []proto.AgentView, id string, ob model.Observation) bool {
+	for i := range agents {
+		if agents[i].ID == id {
+			return agents[i].Observation.Event == ob.Event && agents[i].Observation.At.Equal(ob.At)
+		}
+	}
+	return false
 }
 
 // openPanelTmux and killPaneTmux are the panel's tmux on eg's server.

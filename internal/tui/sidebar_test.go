@@ -240,3 +240,36 @@ func TestPanelPullRequests(t *testing.T) {
 		t.Fatalf("strip has no failing ↗:\n%s", strip)
 	}
 }
+
+// A Stop has the thread's diff read again without blanking it, and the
+// same Stop sent again (an idle pane's output moving its activity) leaves
+// the reading alone.
+func TestStopKeepsDiffWhileReread(t *testing.T) {
+	m := mixedModel()
+	e := m.envs[0]
+	m.stats = map[string]statEntry{"box/th1": {at: time.Now(), repos: []proto.RepoStat{{Name: "egdir", Added: 12, Removed: 3}}, ok: true}}
+	var ag proto.AgentView
+	for _, a := range e.state.Agents {
+		if a.ThreadID == "th1" {
+			ag = a
+		}
+	}
+	if ag.ID == "" {
+		t.Fatal("no agent in th1")
+	}
+	ag.Observation.Event, ag.Observation.At = "Stop", time.Now()
+	m.applyEvent(e, proto.Event{Type: "agent.changed", Agent: &ag})
+	st := m.stats["box/th1"]
+	if !st.ok || !st.stale || len(st.repos) != 1 {
+		t.Fatalf("a new Stop: %+v", st)
+	}
+	m.stats["box/th1"] = statEntry{at: time.Now(), repos: st.repos, ok: true}
+	ag.LastActivityAt = time.Now()
+	m.applyEvent(e, proto.Event{Type: "agent.changed", Agent: &ag})
+	if st := m.stats["box/th1"]; st.stale {
+		t.Fatal("the same Stop again made the reading stale")
+	}
+	if d := m.cardDiff(e, &e.state.Threads[0]); !strings.Contains(d, "+12") {
+		t.Fatalf("card diff %q", d)
+	}
+}
