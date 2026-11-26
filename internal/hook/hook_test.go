@@ -68,3 +68,36 @@ func TestInstallAddsTheHeartbeatToAnOldSet(t *testing.T) {
 		t.Fatalf("second install changed %v (%v)", changed, err)
 	}
 }
+
+// rude gets the extension and an init.ts that loads it only where rude is
+// used, and an init.ts of the user's own is never rewritten.
+func TestInstallRude(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if changed, err := InstallRude(); err != nil || len(changed) != 0 {
+		t.Fatalf("without ~/.rude: %v %v", changed, err)
+	}
+	dir := filepath.Join(home, ".rude")
+	_ = os.MkdirAll(dir, 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "init.ts"), []byte("export default (rude: any) => {};\n"), 0o644)
+	if changed, err := InstallRude(); err != nil || len(changed) != 2 {
+		t.Fatalf("first install: %v %v", changed, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "egdir.ts")); string(b) != string(Rude) {
+		t.Fatal("extension not written")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "init.ts")); string(b) != rudeInit {
+		t.Fatalf("init.ts: %s", b)
+	}
+	if changed, err := InstallRude(); err != nil || len(changed) != 0 {
+		t.Fatalf("second install: %v %v", changed, err)
+	}
+	own := "export default (rude) => { rude.def(\"x\", () => 1); };\n"
+	_ = os.WriteFile(filepath.Join(dir, "init.ts"), []byte(own), 0o644)
+	if _, err := InstallRude(); err == nil {
+		t.Fatal("an init.ts that does not load the extension should say so")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "init.ts")); string(b) != own {
+		t.Fatal("the user's init.ts was changed")
+	}
+}
