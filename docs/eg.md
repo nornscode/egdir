@@ -559,6 +559,14 @@ the supervisor reads it on the same poll, and it counts as a hook event for
 the stuck rule below and nowhere else. It leaves no event row, state,
 attention, line in `eg log`, or notification to Fulla.
 
+rude reports through the same hook. `eg hooks`, on a machine with
+`~/.rude`, installs `~/.rude/egdir.ts`, an extension that hands
+`egdir-notify` a Claude-shaped event when a session starts, a prompt goes
+in, a turn ends, a tool runs (the heartbeat), and rude exits; it writes an
+`init.ts` that loads it where there is none or only the empty one, and
+otherwise names the line to add. rude never asks before a tool runs, so it
+is never `waiting`. Its profile is not shipped; `examples/eg.toml` has it.
+
 A hook inside a container has no route to Fulla, so the supervisor forwards
 those workspaces' `waiting` reports to `EGDIR_NOTIFY_URL` itself, with the
 hook's own body shape and the window named `workspace:window`, once per

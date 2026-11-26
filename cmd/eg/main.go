@@ -28,7 +28,7 @@
 //	eg event WINDOW EVENT [--state S] [--message M] [--workspace W]
 //	                        report a lifecycle event (what egdir-notify does)
 //	eg config               print the effective configuration
-//	eg hooks                install the Claude Code hook here (what egdir apply does on a box)
+//	eg hooks                install the Claude Code hook and the rude extension here (what egdir apply does on a box)
 //	eg stop                 stop the on-demand supervisor on this machine
 //	eg thread new NAME [-w WORKSPACE] [-r REPO]... [-c COMPONENT]... [-m MESSAGE] [--profile P] [--later]
 //	eg thread start THREAD  open a planned thread with its prompt
@@ -135,10 +135,10 @@ func run(args []string) error {
 			return err
 		}
 		if len(changed) == 0 {
-			fmt.Println("hooks already installed; Claude Code sessions on this machine report their state to eg")
+			fmt.Println("hooks already installed; Claude Code and rude sessions on this machine report their state to eg")
 			return nil
 		}
-		fmt.Println("installed: " + strings.Join(changed, ", ") + "\nnew Claude Code sessions on this machine now report their state to eg")
+		fmt.Println("installed: " + strings.Join(changed, ", ") + "\nnew Claude Code and rude sessions on this machine now report their state to eg")
 		return nil
 	case "help", "-h", "--help":
 		fmt.Print(usage)
@@ -2226,7 +2226,7 @@ const usage = `eg: egdir's agent harness
   eg reset AGENT          discard its recorded state (shows unknown until it reports)
   eg event WINDOW EVENT [--state S] [--message M] [--workspace W]
   eg config               the effective configuration
-  eg hooks                install the Claude Code hook on this machine, so local sessions report state
+  eg hooks                install the Claude Code hook (and rude's, with ~/.rude) here, so local sessions report state
   eg stop                 stop this machine's on-demand supervisor (it also leaves by itself after idle_exit)
   eg thread new NAME [-w WORKSPACE] [-r REPO]... [-c COMPONENT]... [-m MESSAGE] [--profile P] [--later]
                           worktrees on branch NAME and its shell, NAME/shell; with -m or --profile, its agent, NAME/PROFILE
