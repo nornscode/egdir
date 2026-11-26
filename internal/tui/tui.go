@@ -2010,8 +2010,10 @@ func (m *Model) applyEvent(e *env, ev proto.Event) {
 		if ev.Agent == nil {
 			return
 		}
-		if ev.Agent.ThreadID != "" && ev.Agent.Observation.Event == "Stop" {
-			delete(m.stats, e.Name+"/"+ev.Agent.ThreadID) // the panel reads its distance from main again
+		// A new Stop, not every change after one: an idle pane's output moves
+		// its activity and sends the agent again with the same observation.
+		if ob := ev.Agent.Observation; ev.Agent.ThreadID != "" && ob.Event == "Stop" && !sameObservation(st.Agents, ev.Agent.ID, ob) {
+			m.staleStat(e.Name + "/" + ev.Agent.ThreadID) // the panel reads its distance from main again
 			m.stalePRs(e.Name + "/" + ev.Agent.ThreadID)  // and its pull requests, which a push may have moved
 		}
 		replaced := false
