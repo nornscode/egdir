@@ -144,7 +144,7 @@ var Actions = []string{
 	"thread.review", "thread.diff", "thread.comment", "thread.hold",
 	"window.close", "window.rename", "window.move_up", "window.move_down",
 	"view.filter", "view.column", "view.panel", "view.drawer", "panel.enter", "panel.leave", "view.attention", "view.messages", "view.refresh",
-	"palette.open", "help.toggle", "app.quit", "host.toggle", "open.dir",
+	"palette.open", "help.toggle", "app.quit", "host.toggle", "host.power", "open.dir",
 }
 
 func DefaultKeys() map[string][]string {
@@ -159,7 +159,7 @@ func DefaultKeys() map[string][]string {
 		"shell.new": {}, "agent.resume": {}, "workspace.new": {}, "thread.new": {"t"}, "thread.launch": {},
 		"window.close": {}, "thread.shell": {"s"}, "window.rename": {}, "window.move_up": {}, "window.move_down": {},
 		"view.filter": {"/"}, "view.column": {}, "view.panel": {"|"}, "view.drawer": {"_"}, "panel.enter": {"l", "right"}, "panel.leave": {"h", "left"}, "view.attention": {}, "view.messages": {"!", "m"}, "view.refresh": {},
-		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "host.toggle": {"tab", "z"}, "open.dir": {},
+		"palette.open": {"ctrl+p", ":"}, "help.toggle": {"?"}, "app.quit": {"q", "ctrl+c"}, "host.toggle": {"tab", "z"}, "host.power": {}, "open.dir": {},
 		"service.tunnel": {},
 	}
 }

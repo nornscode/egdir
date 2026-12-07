@@ -403,6 +403,12 @@ func (m *Model) actions() []Action {
 			}
 			return true, ""
 		}, (*Model).leavePanel},
+		{"host.power", "Turn a host off or on: an off one is not dialed, shown, or warned about; remembered", func(m *Model) (bool, string) {
+			if len(m.envs) < 2 {
+				return false, "there is one host"
+			}
+			return true, ""
+		}, (*Model).hostPower},
 		{"view.refresh", "Refresh from tmux now", always, func(m *Model) tea.Cmd { return m.reload(true) }},
 		{"view.messages", "Messages: the last twenty errors and flashes, with their times", always, (*Model).showMessages},
 		{"view.column", "Fold eg's pane on the desk to a column as wide as its names, or back to the width it had; remembered", func(m *Model) (bool, string) {

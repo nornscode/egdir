@@ -161,6 +161,8 @@ func run(args []string) error {
 		return tui.RunPopup(args[0])
 	case "stop":
 		return cmdStop(cfg)
+	case "host":
+		return cmdHost(cfg, args)
 	case "thread":
 		if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 			fmt.Print(threadUsage)
@@ -249,6 +251,39 @@ func run(args []string) error {
 	return fmt.Errorf("unknown command %q; eg help", cmd)
 }
 
+// cmdHost lists the hosts, on or off, or turns one off or on. An off host
+// is not dialed: the TUI neither shows it nor warns that it is unreachable.
+func cmdHost(cfg config.Config, args []string) error {
+	switch {
+	case len(args) == 0 || args[0] == "ls":
+		off := cfg.HostsOff()
+		tw := tabwriter.NewWriter(stdout, 2, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "NAME\tSTATE\tSSH")
+		for _, h := range cfg.HostList() {
+			state, ssh := "on", h.SSH
+			if off[h.Name] {
+				state = "off"
+			}
+			if ssh == "" {
+				ssh = "(this machine)"
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", h.Name, state, ssh)
+		}
+		return tw.Flush()
+	case len(args) == 2 && (args[0] == "off" || args[0] == "on"):
+		if err := cfg.SetHostOff(args[1], args[0] == "off"); err != nil {
+			return err
+		}
+		if args[0] == "off" {
+			fmt.Fprintf(stdout, "%s is off: eg stops dialing it; eg host on %s brings it back\n", args[1], args[1])
+		} else {
+			fmt.Fprintf(stdout, "%s is on\n", args[1])
+		}
+		return nil
+	}
+	return fmt.Errorf("usage: eg host [ls] | eg host off|on NAME")
+}
+
 // cmdStop stops the on-demand supervisor on this machine, whatever $EG_HOST
 // says: a box's daemon is a service, and its service manager stops it.
 func cmdStop(cfg config.Config) error {
@@ -285,7 +320,11 @@ func cliHost(cfg config.Config) (config.NamedHost, error) {
 		want = cfg.Defaults.Host
 	}
 	if want != "" {
-		return cfg.FindHost(want)
+		h, err := cfg.FindHost(want)
+		if err == nil && cfg.HostsOff()[h.Name] {
+			return h, fmt.Errorf("%s is off; eg host on %s", h.Name, h.Name)
+		}
+		return h, err
 	}
 	if h, ok := cfg.LocalHost(); ok {
 		return h, nil
@@ -511,9 +550,15 @@ func runTUI(cfg config.Config) error {
 	// or fail, and the screen must not wait for it.
 	var hosts []tui.Host
 	var errs []string
+	off := cfg.HostsOff()
 	for _, h := range cfg.HostList() {
 		h := h
 		redial := func() (*client.Client, error) { return connectHost(cfg, h) }
+		if off[h.Name] {
+			hosts = append(hosts, tui.Host{Name: h.Name, Box: boxOf(h), Off: true, Redial: redial})
+			errs = append(errs, h.Name+" is off (eg host on "+h.Name+")")
+			continue
+		}
 		if box := boxOf(h); box != nil {
 			hosts = append(hosts, tui.Host{Name: h.Name, Box: box, Err: "connecting", Redial: redial})
 			continue
@@ -567,8 +612,14 @@ func cmdLs(ctx context.Context, c *client.Client, args []string) error {
 // them. A host that does not answer is one line saying so.
 func cmdLsAll(ctx context.Context, cfg config.Config, args []string) error {
 	var hosts []hostState
+	off := cfg.HostsOff()
 	for _, h := range cfg.HostList() {
 		hs := hostState{name: h.Name}
+		if off[h.Name] {
+			hs.off = true
+			hosts = append(hosts, hs)
+			continue
+		}
 		c, err := connectHost(cfg, h)
 		if err == nil {
 			hs.state, err = c.State(ctx)
@@ -580,6 +631,9 @@ func cmdLsAll(ctx context.Context, cfg config.Config, args []string) error {
 	if slices.Contains(args, "--json") {
 		states := []proto.State{}
 		for _, h := range hosts {
+			if h.off {
+				continue
+			}
 			if h.err != nil {
 				fmt.Fprintf(os.Stderr, "eg: %s: %v\n", h.name, h.err)
 				continue
@@ -597,6 +651,7 @@ type hostState struct {
 	name  string
 	state proto.State
 	err   error
+	off   bool // turned off: not dialed (eg host on NAME)
 }
 
 // printHosts writes the listing and its footer, which counts windows.
@@ -656,7 +711,7 @@ func groupRows(hosts []hostState) []lsRow {
 			rows = append(rows, lsRow{host: h})
 			depth = 1
 		}
-		if h.err != nil {
+		if h.err != nil || h.off {
 			continue
 		}
 		rows = append(rows, workspaceRows(h.state, depth)...)
@@ -762,7 +817,10 @@ func printRows(w io.Writer, rows []lsRow) (windows, running int) {
 		switch {
 		case r.host != nil:
 			state, dir := "", ""
-			if r.host.err != nil {
+			switch {
+			case r.host.off:
+				state = "off"
+			case r.host.err != nil:
 				state, dir = "unreachable", r.host.err.Error()
 			}
 			fmt.Fprintf(tw, "%s\t%s\t\t\thost\t%s\n", r.name(), state, dir)
@@ -2232,6 +2290,8 @@ const usage = `eg: egdir's agent harness
   eg config               the effective configuration
   eg hooks                install the Claude Code hook (and rude's, with ~/.rude) here, so local sessions report state
   eg stop                 stop this machine's on-demand supervisor (it also leaves by itself after idle_exit)
+  eg host [ls]            the configured hosts, on or off
+  eg host off|on NAME     stop or start dialing a host; an off one is not shown or warned about (remembered)
   eg thread new NAME [-w WORKSPACE] [-r REPO]... [-c COMPONENT]... [-m MESSAGE] [--profile P] [--later]
                           worktrees on branch NAME and its shell, NAME/shell; with -m or --profile, its agent, NAME/PROFILE
   eg thread start THREAD  open a planned thread (--later) with its prompt
