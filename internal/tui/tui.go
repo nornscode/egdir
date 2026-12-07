@@ -928,7 +928,7 @@ func (m *Model) guessProject(e *env, wsID string) string {
 }
 
 // threadName derives a thread's name from its first prompt: the first three
-// words, lowercased, letters and digits only, dashed; a number is added
+// meaningful words, lowercased, letters and digits only, dashed; a number is added
 // when the host already has a thread of that name.
 func (m *Model) threadName(e *env, text string) string {
 	base := deriveName(text)
@@ -956,9 +956,17 @@ func deriveName(text string) string {
 				b.WriteRune(r)
 			}
 		}
-		if b.Len() > 0 {
-			words = append(words, b.String())
+		word := b.String()
+		switch word {
+		case "", "a", "an", "the", "i", "we", "you", "please", "can", "could", "would", "want", "to", "lets", "help", "me", "with", "and", "of", "for", "it", "this", "that", "should":
+			continue
 		}
+		// Bound the branch and window name even when the prompt starts with a URL.
+		runes := []rune(word)
+		if len(runes) > 20 {
+			word = string(runes[:20])
+		}
+		words = append(words, word)
 		if len(words) == 3 {
 			break
 		}

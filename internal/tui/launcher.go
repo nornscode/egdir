@@ -243,9 +243,9 @@ func (m *Model) newWorkspaceLauncher() tea.Cmd {
 	})
 }
 
-// pickWorkspace is t: which workspace the new thread goes in, the selected
+// pickWorkspace is t: a prompt, then which workspace it goes in, the selected
 // thread's first so Enter keeps it, then every running one on every host;
-// the name and the rest follow in the launcher for that workspace.
+// the model and repository steps follow in the launcher for that workspace.
 func (m *Model) pickWorkspace() tea.Cmd {
 	cur, curID := m.promptWorkspace()
 	var first, rest []popupItem
@@ -286,46 +286,63 @@ func (m *Model) pickWorkspace() tea.Cmd {
 	}
 	return m.openLauncher(&launcher{
 		title: "new thread",
-		steps: []launchStep{{Key: "workspace", Prompt: "in workspace:", Choices: items}},
+		steps: []launchStep{threadMessageStep(), {Key: "workspace", Prompt: "in workspace:", Choices: items}},
 		done: func(m *Model, a map[string]string) tea.Cmd {
 			w, ok := where[a["workspace"]]
 			if !ok {
 				return nil
 			}
-			return m.newThreadIn(w.e, w.id)
+			return m.newThreadIn(w.e, w.id, a[stepMessage])
 		},
 	})
 }
 
-// newThreadIn is the launcher for a thread in workspace wsID on e: its
-// name and, on main, its projects, then its agent's profile, model, and
-// first message, so a new thread opens working rather than settled.
-func (m *Model) newThreadIn(e *env, wsID string) tea.Cmd {
+// threadMessageStep starts a thread with the work to do, rather than a name.
+func threadMessageStep() launchStep {
+	return launchStep{Key: stepMessage, Prompt: "prompt:", Hint: "what should the agent work on?"}
+}
+
+// threadModelStep combines profiles and their models into a single picker.
+func (m *Model) threadModelStep() launchStep {
+	st := launchStep{Key: stepModel, Prompt: "model:", Choices: []popupItem{}}
+	for _, profile := range m.agentProfiles() {
+		models := m.cfg.Profiles[profile].Models
+		if len(models) == 0 {
+			models = []string{""}
+		}
+		for i, name := range models {
+			title := profile
+			if name != "" {
+				title += " · " + name
+			}
+			if profile == m.cfg.Defaults.Profile && i == 0 {
+				title += "  (the default)"
+			}
+			st.Choices = append(st.Choices, popupItem{ID: profile + "/" + name, Title: title})
+		}
+	}
+	return st
+}
+
+// newThreadIn finishes a prompt-first thread with its repository and model.
+func (m *Model) newThreadIn(e *env, wsID, message string) tea.Cmd {
 	ws := m.workspace(e, wsID)
 	if ws == nil {
 		return nil
 	}
-	steps := []launchStep{{Key: stepName, Prompt: "its name:",
-		Hint: "the branch, e.g. fix-login; worktrees of every repository"}}
+	var steps []launchStep
 	if wsID == "main" {
 		steps = append(steps, launchStep{Key: stepProjects, Prompt: "its projects:", Text: m.guessProject(e, wsID),
 			Hint: m.projectsHint(e, ws)})
 	}
-	// A new thread's first message is required: an agent with nothing to
-	// do sits idle, and the thread would open settled.
-	msg := messageStep()
-	msg.Optional, msg.Hint = false, "what the agent starts on"
-	steps = append(steps, m.profileStep(), m.modelStep(), msg)
+	steps = append(steps, m.threadModelStep())
 	return m.openLauncher(&launcher{
 		title: "new thread in " + ws.Name,
 		steps: steps,
 		done: func(m *Model, a map[string]string) tea.Cmd {
-			f := strings.Fields(a[stepName])
-			if len(f) != 1 {
-				return func() tea.Msg { return errMsg{fmt.Errorf("a thread's name is one word, its branch")} }
-			}
-			p := proto.ThreadNewParams{Workspace: wsID, Name: f[0], Projects: strings.Fields(a[stepProjects]),
-				Profile: m.profileOrDefault(a[stepProfile]), Model: a[stepModel], Message: strings.TrimSpace(a[stepMessage])}
+			profile, modelName, _ := strings.Cut(a[stepModel], "/")
+			p := proto.ThreadNewParams{Workspace: wsID, Name: m.threadName(e, message), Projects: strings.Fields(a[stepProjects]),
+				Profile: m.profileOrDefault(profile), Model: modelName, Message: message}
 			m.pendingThread = p.Name
 			m.arriving = &arrival{thread: p.Name}
 			return m.call(e, "thread.new", p, nil, "opened "+p.Name+" with "+p.Profile)

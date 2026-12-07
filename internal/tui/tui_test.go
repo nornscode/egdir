@@ -1489,68 +1489,50 @@ func rowKeys(m *Model) []string {
 	return out
 }
 
-// t makes a thread from a name; A makes an agent in it, from a list of
-// profiles when there are several; a line on a thread with no agent
-// launches one with it.
+// New threads start with their prompt and choose a model before creating anything.
 func TestMakingThingsInOrder(t *testing.T) {
 	m, f := testModel(makingState())
 	press(m, "esc")
-	// t asks which workspace first, the selected card's offered first.
 	selectRow(t, m, "thread:box/th2")
 	press(m, "t")
-	if m.mode != modePalette || len(m.palette) == 0 || m.palette[0].ID != "box/host:norns" {
-		t.Fatalf("t picks the workspace: mode %v %+v", m.mode, m.palette)
+	if m.mode != modePrompt || m.launch.steps[m.launch.idx].Key != stepMessage {
+		t.Fatalf("t should start with the prompt: %v", m.mode)
 	}
-	press(m, "enter")
-	if m.mode != modePrompt || m.prompt != promptLaunch || !strings.Contains(m.input.Prompt, "new thread in norns") {
-		t.Fatalf("t: mode %v prompt %q", m.mode, m.input.Prompt)
-	}
-	typeText(m, "fix-api")
-	press(m, "enter")
-	// Then the agent: its profile, model, and first message.
-	if _, opened := f.last("thread.new"); opened || m.launch == nil {
-		t.Fatalf("t opens the thread before its agent's steps: %v", f.methods())
-	}
-	press(m, "enter") // the default profile
-	press(m, "enter") // its default model
 	typeText(m, "fix the api")
+	press(m, "enter")
+	if m.mode != modePalette || len(m.palette) == 0 || m.palette[0].ID != "box/host:norns" {
+		t.Fatalf("workspace defaults to selected card: %+v", m.palette)
+	}
+	press(m, "enter")
+	if _, opened := f.last("thread.new"); opened || m.launch == nil || m.launch.steps[m.launch.idx].Key != stepModel {
+		t.Fatalf("model must be chosen before creation: %v", f.methods())
+	}
 	press(m, "enter")
 	c, ok := f.last("thread.new")
 	if p, _ := c.params.(proto.ThreadNewParams); !ok || p.Workspace != "host:norns" || p.Name != "fix-api" || p.Message != "fix the api" || p.Profile != "claude" || p.Model != "claude-opus-5-5" {
 		t.Fatalf("t's thread: %+v (%v)", c, f.methods())
 	}
 
-	// On main the thread asks which checkout first.
+	// An empty prompt creates nothing.
 	selectRow(t, m, "thread:box/th1")
 	press(m, "t")
-	press(m, "enter") // main, the card's
-	typeText(m, "chore")
-	press(m, "enter")
-	if m.prompt != promptLaunch || !strings.Contains(m.input.Prompt, "projects") {
-		t.Fatalf("t on main asks for the project: %q", m.input.Prompt)
-	}
-	m.input.SetValue("egdir")
-	press(m, "enter")
-	press(m, "enter") // the default profile
-	press(m, "enter") // its default model
-	// An empty first message makes no thread.
 	n := len(f.calls)
 	press(m, "enter")
 	if len(f.calls) != n || m.launch != nil {
-		t.Fatalf("an empty first message makes no thread: %v", f.methods())
+		t.Fatalf("an empty prompt makes no thread: %v", f.methods())
 	}
 	press(m, "t")
-	press(m, "enter")
-	typeText(m, "chore")
-	press(m, "enter")
-	m.input.SetValue("egdir")
-	press(m, "enter")
-	press(m, "enter")
-	press(m, "enter")
 	typeText(m, "tidy up")
 	press(m, "enter")
+	press(m, "enter") // main, the card's workspace
+	if m.prompt != promptLaunch || !strings.Contains(m.input.Prompt, "projects") {
+		t.Fatalf("main asks for the project: %q", m.input.Prompt)
+	}
+	m.input.SetValue("egdir")
+	press(m, "enter")
+	press(m, "enter") // the default model
 	c, _ = f.last("thread.new")
-	if p := c.params.(proto.ThreadNewParams); p.Workspace != "main" || p.Name != "chore" || len(p.Projects) != 1 || p.Projects[0] != "egdir" || p.Message != "tidy up" || p.Profile != "claude" {
+	if p := c.params.(proto.ThreadNewParams); p.Workspace != "main" || p.Name != "tidy-up" || len(p.Projects) != 1 || p.Projects[0] != "egdir" || p.Message != "tidy up" || p.Profile != "claude" {
 		t.Fatalf("t on main: %+v", p)
 	}
 

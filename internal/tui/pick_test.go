@@ -7,8 +7,7 @@ import (
 	"github.com/nornscode/egdir/internal/proto"
 )
 
-// t asks which workspace the thread goes in, the selected thread's first,
-// then its name; a managed workspace is not offered.
+// After the prompt, workspace selection offers the selected thread's first.
 func TestTAsksWhichWorkspace(t *testing.T) {
 	popups := 0
 	var offered []string
@@ -16,20 +15,16 @@ func TestTAsksWhichWorkspace(t *testing.T) {
 		popups++
 		switch popups {
 		case 1:
+			popupType(p, "sign in")
+			popupPress(p, "enter")
 			for _, it := range p.shown {
 				offered = append(offered, it.ID)
 			}
 			popupType(p, "web")
 			popupPress(p, "enter")
 		case 2:
-			popupType(p, "login")
-			popupPress(p, "enter")
-			// the agent's steps follow the name: the defaults, a first message
-			for p.ls != nil && p.ls.idx < len(p.req.Steps) && p.req.Steps[p.ls.idx].Key != stepMessage {
-				popupPress(p, "enter")
-			}
-			popupType(p, "sign in")
-			popupPress(p, "enter")
+			popupPress(p, "enter") // model
+
 		}
 	})
 	st := &m.envs[0].state
@@ -45,7 +40,7 @@ func TestTAsksWhichWorkspace(t *testing.T) {
 	if !ok {
 		t.Fatalf("no thread.new: %v", f.methods())
 	}
-	if p := c.params.(proto.ThreadNewParams); p.Workspace != "web" || p.Name != "login" || p.Message != "sign in" || p.Profile == "" {
+	if p := c.params.(proto.ThreadNewParams); p.Workspace != "web" || p.Name != "sign-in" || p.Message != "sign in" || p.Profile == "" {
 		t.Fatalf("thread.new %+v", p)
 	}
 }
