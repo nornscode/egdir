@@ -100,7 +100,11 @@ def state_of(event, hook, previous):
 def one_line(tool_input, limit=200):
     """A permission ask's argument as one short line: the command, the file, else the input itself."""
     if isinstance(tool_input, dict):
-        for key in ("command", "file_path", "path", "pattern", "url", "query", "prompt", "description"):
+        questions = tool_input.get("questions")
+        if isinstance(questions, list) and questions and isinstance(questions[0], dict):
+            # AskUserQuestion: the first question, which is what the pane asks.
+            tool_input = {"question": questions[0].get("question")}
+        for key in ("command", "file_path", "path", "pattern", "url", "query", "prompt", "description", "question", "plan"):
             if isinstance(tool_input.get(key), str) and tool_input[key].strip():
                 tool_input = tool_input[key]
                 break
