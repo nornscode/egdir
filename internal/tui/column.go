@@ -72,8 +72,6 @@ func (m *Model) columnWidth() int {
 			if r.indent {
 				name = "  " + name
 			}
-		case r.note != "":
-			name = r.note
 		}
 		w = max(w, ansi.StringWidth(name))
 	}
