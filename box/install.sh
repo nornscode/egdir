@@ -42,8 +42,11 @@ install -m 755 "$ROOT/box/egdir-notify" ~/.local/bin/egdir-notify
 # eg, the agent harness (supervisor, CLI, TUI). Built from this checkout when Go is here.
 if command -v go >/dev/null 2>&1; then
   (cd "$ROOT" && go build -o ~/.local/bin/eg ./cmd/eg) || echo "warning: eg did not build" >&2
-  # rude, where it is used, reports its state through an extension eg installs.
-  [ -d ~/.rude ] && { ~/.local/bin/eg hooks >/dev/null || echo "warning: rude's egdir extension is not loaded" >&2; }
+  # Codex and rude, where they are used, report their state through hooks eg installs
+  # (Codex's pre-trusted, so a Codex launched with a brief does not stop to ask).
+  if [ -d "${CODEX_HOME:-$HOME/.codex}" ] || [ -d ~/.rude ]; then
+    ~/.local/bin/eg hooks >/dev/null || echo "warning: eg hooks failed; Codex or rude windows may not report state" >&2
+  fi
   # Its supervisor runs as a service so container agents' questions reach Fulla
   # without anyone opening eg. A daemon started on demand earlier gives way to it.
   cp "$ROOT/box/eg-daemon.service" ~/.config/systemd/user/

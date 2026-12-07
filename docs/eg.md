@@ -570,6 +570,19 @@ in, a turn ends, a tool runs (the heartbeat), and rude exits; it writes an
 otherwise names the line to add. rude never asks before a tool runs, so it
 is never `waiting`. Its profile is not shipped; `examples/eg.toml` has it.
 
+Codex reports through the same hook too: it sends Claude Code's events in
+Claude Code's shape, without Notification, so a Codex window is `waiting`
+only at a PermissionRequest. `eg hooks`, on a machine with `~/.codex` (or
+`$CODEX_HOME`), adds `egdir-notify` to its `hooks.json` and records each
+entry as trusted in `config.toml` (`[hooks.state."<file>:<event>:<i>:<j>"]
+trusted_hash`, Codex's hash of the entry), so Codex runs it without the
+startup review that would hold an agent launched with a brief. Only eg's
+entries are trusted; a state the user set is kept, and if Codex changes
+its hash it asks once, as it would have. Launching Codex in a thread also
+appends `[projects."<worktree>"] trust_level = "trusted"` to `config.toml`
+unless the folder has a table already, for the same reason Claude Code's
+trust is written. `egdir apply` runs `eg hooks` where Codex or rude is used.
+
 A hook inside a container has no route to Fulla, so the supervisor forwards
 those workspaces' `waiting` reports to `EGDIR_NOTIFY_URL` itself, with the
 hook's own body shape and the window named `workspace:window`, once per
