@@ -73,15 +73,11 @@ type Host struct {
 	Redial func() (*client.Client, error)
 }
 
-// unreachable marks a host as such. Its row says only that; the reason is
-// an error like any other, above the footer and in the messages, said once
-// however often the redial fails the same way.
+// unreachable marks a host as such. It is a warning, pinned atop the
+// messages with its reason and counted in the footer for as long as it
+// lasts (warnings), not an error filed once per failed redial.
 func (m *Model) unreachable(e *env, why string) {
-	e.Err = "unreachable"
-	if why != e.why {
-		e.why = why
-		m.fail(e.Name + " is unreachable: " + why)
-	}
+	e.Err, e.why = "unreachable", why
 }
 
 // env is a Host plus what the TUI knows about it.
@@ -94,7 +90,7 @@ type env struct {
 }
 
 // row is one line of the list: a group's heading, a thread's card, a
-// window outside any thread, or a note such as an unreachable host.
+// window outside any thread, or a service.
 // workspaceRows also lays a thread's windows beneath it, for the order n
 // and r visit.
 type row struct {
@@ -103,7 +99,6 @@ type row struct {
 	agent  *proto.AgentView
 	indent bool // a thread's window, drawn beneath its thread
 	item   *item
-	note   string
 	spacer bool              // a blank line between groups; never selected
 	dim    bool              // a thread of a stopped workspace
 	group  string            // by state: a group's heading, "needs you", "working", or "settled"
@@ -2170,8 +2165,6 @@ func rowKey(r row) string {
 		return "group:" + r.group
 	case r.item != nil:
 		return fmt.Sprintf("service:%s/%s/%s/%s", name, r.item.ws, r.item.own.ThreadID, r.item.own.Component)
-	case r.note != "":
-		return "note:" + name + "/" + r.note
 	}
 	return ""
 }
