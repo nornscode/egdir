@@ -517,6 +517,15 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 			env["EGDIR_THREAD"] = t.ID
 		}
 	}
+	// An agent in a thread must not stop at Claude Code's folder-trust
+	// dialog. Opening the thread recorded trust, but every running Claude
+	// Code rewrites ~/.claude.json from its own copy and can drop it, so it
+	// is checked again here, the moment before the agent starts; the threads
+	// folder is trusted too, which covers every worktree under it.
+	var trust []string
+	if w.Kind == "host" && len(argv) > 0 && env["EGDIR_THREAD"] != "" {
+		trust = []string{s.threadsRoot(w), dir}
+	}
 	command := ""
 	switch {
 	case profile.Shell && len(argv) > 0:
@@ -527,6 +536,18 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 	server := s.server(w)
 	session := w.Session
 	s.mu.Unlock()
+
+	if len(trust) > 0 {
+		if home, err := userHome(); err != nil {
+			s.log.Printf("trust for %s: %v", p.Name, err)
+		} else {
+			for _, d := range trust {
+				if err := trustClaudeFolder(claudeConfigPath(home), d); err != nil {
+					s.log.Printf("trust for %s: %v", p.Name, err)
+				}
+			}
+		}
+	}
 
 	var windowID, newPane, newServer string
 	freshPane := false

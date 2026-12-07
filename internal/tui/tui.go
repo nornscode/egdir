@@ -193,6 +193,7 @@ type Model struct {
 	modal              func(client proto.ClientInfo, kind, dir string) error // the palette and long-line popup; nil draws in eg's pane
 	popupDir           string                                                // set while one opens or is open
 	pendingThread      string                                                // a thread just asked for; its row is selected when it appears
+	arriving           *arrival                                              // a thread just opened or resumed whose agent the desk waits for (follow.go)
 	launch             *launcher                                             // the act of making the launcher is asking for (launcher.go)
 
 	input      textinput.Model // the footer line for the filter, the palette, and named prompts
@@ -898,6 +899,7 @@ func (m *Model) resumeThread() tea.Cmd {
 		return nil
 	}
 	m.pendingThread = th.Name
+	m.arriving = &arrival{thread: th.Name, keys: true} // Enter asked to go in: the keys go with it once it is up
 	if th.Planned {
 		return m.call(m.env(), "thread.start", proto.ThreadStartParams{ThreadRef: proto.ThreadRef{Thread: th.ID}}, nil, "started "+th.Name)
 	}
@@ -1482,7 +1484,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.envs[msg.env].Err = ""
 		}
 		m.rebuild()
-		return m, tea.Batch(m.askStage(), m.bootFollow(), m.refollow())
+		return m, tea.Batch(m.askStage(), m.bootFollow(), m.refollow(), m.arrive())
 	case stagedMsg:
 		cmd := m.staged(msg)
 		return m, tea.Batch(cmd, m.ensureSides(), m.bootFollow())
@@ -1506,7 +1508,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if ev.Type == "resync" {
 			return m, tea.Batch(m.reloadEnv(e, false), m.listenEnv(e))
 		}
-		return m, tea.Batch(m.listenEnv(e), m.deskChanged(before), m.refollow())
+		return m, tea.Batch(m.listenEnv(e), m.deskChanged(before), m.refollow(), m.arrive())
 	case disconnect:
 		if msg.env >= len(m.envs) {
 			return m, nil

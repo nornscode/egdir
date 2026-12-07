@@ -38,6 +38,7 @@ type Service struct {
 	workspaces  map[string]*model.Workspace
 	agents      map[string]*model.Agent
 	threads     map[string]*model.Thread
+	opening     map[string]bool // threads whose worktrees and first window are still being made
 	unreachable map[string]bool // workspace id -> its tmux server could not be read
 	now         func() time.Time
 	skipCmd     string // pane command that is this program (the TUI's own window)
@@ -123,7 +124,7 @@ func New(cfg config.Config, st *store.Store, logger *log.Logger) *Service {
 	s := &Service{
 		cfg: cfg, store: st, host: host, exe: exe, hub: NewHub(), log: logger,
 		local:      tmux.Server{SocketName: cfg.Tmux.SocketName},
-		workspaces: map[string]*model.Workspace{}, agents: map[string]*model.Agent{}, threads: map[string]*model.Thread{}, unreachable: map[string]bool{},
+		workspaces: map[string]*model.Workspace{}, agents: map[string]*model.Agent{}, threads: map[string]*model.Thread{}, opening: map[string]bool{}, unreachable: map[string]bool{},
 		panePIDs: map[string]int{}, git: map[string]*proto.GitStats{}, hooked: map[string]bool{}, deskState: map[string]string{}, wasReady: map[string]bool{},
 		now: time.Now, skipCmd: filepath.Base(exe), stopCh: make(chan struct{}),
 	}

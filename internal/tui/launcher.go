@@ -327,6 +327,7 @@ func (m *Model) newThreadIn(e *env, wsID string) tea.Cmd {
 			p := proto.ThreadNewParams{Workspace: wsID, Name: f[0], Projects: strings.Fields(a[stepProjects]),
 				Profile: m.profileOrDefault(a[stepProfile]), Model: a[stepModel], Message: strings.TrimSpace(a[stepMessage])}
 			m.pendingThread = p.Name
+			m.arriving = &arrival{thread: p.Name}
 			return m.call(e, "thread.new", p, nil, "opened "+p.Name+" with "+p.Profile)
 		},
 	})

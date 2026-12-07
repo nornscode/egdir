@@ -176,9 +176,17 @@ func (s *Service) openThread(ctx context.Context, p proto.ThreadNewParams, start
 		s.threads[t.ID] = t
 	}
 	t.Branch, t.Dir, t.Components, t.ArchivedAt, t.SettledAt, t.Planned = p.Name, dir, names, time.Time{}, time.Time{}, false
-	s.putThread(ctx, t)
 	id := t.ID
+	s.opening[id] = true
+	s.putThread(ctx, t)
 	s.mu.Unlock()
+	// However it ends, the thread is no longer opening; the paths below
+	// publish it (or its removal) after this.
+	defer func() {
+		s.mu.Lock()
+		delete(s.opening, id)
+		s.mu.Unlock()
+	}()
 
 	var made []component
 	for _, c := range comps {
@@ -228,8 +236,10 @@ func (s *Service) openThread(ctx context.Context, p proto.ThreadNewParams, start
 	if t == nil {
 		return proto.ThreadView{}, &proto.Error{Code: proto.ErrInternal, Message: "thread vanished while opening"}
 	}
+	delete(s.opening, id)
 	if perr != nil {
 		// The thread is open: its worktrees and row exist. Only the window is missing.
+		s.hub.Publish(proto.Event{Type: "thread.changed", At: s.now(), Thread: ptr(s.threadView(t))})
 		return s.threadView(t), &proto.Error{Code: perr.Code, Message: fmt.Sprintf("thread %s is open at %s but its %s did not start: %s", p.Name, dir, what, perr.Message)}
 	}
 	s.hub.Publish(proto.Event{Type: "thread.changed", At: s.now(), Thread: ptr(s.threadView(t))})
@@ -248,6 +258,7 @@ func (s *Service) undoThread(ctx context.Context, w *model.Workspace, id string,
 	s.rmdir(ctx, w, dir)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	delete(s.opening, id)
 	t := s.threads[id]
 	if t == nil {
 		return
@@ -631,7 +642,7 @@ func (s *Service) threadViews() []proto.ThreadView {
 // state and attention, how many windows it has, and what the waiting one
 // waits on. A settled or archived thread is done. Call with s.mu held.
 func (s *Service) threadView(t *model.Thread) proto.ThreadView {
-	v := proto.ThreadView{Thread: *t}
+	v := proto.ThreadView{Thread: *t, Opening: s.opening[t.ID]}
 	if w := s.workspaces[t.WorkspaceID]; w != nil {
 		v.Workspace = w.Name
 	}

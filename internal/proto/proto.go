@@ -112,6 +112,9 @@ type ThreadView struct {
 	// against main is not empty, and it moved since the review mark, or the
 	// thread is held.
 	Review bool `json:"review,omitempty"`
+	// Opening is a thread still being made: its row is there, its worktrees
+	// and first window are not yet.
+	Opening bool `json:"opening,omitempty"`
 }
 
 // Entry is one line of an agent's conversation, normalized from its
