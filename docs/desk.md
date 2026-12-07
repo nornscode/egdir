@@ -296,6 +296,11 @@ shows what the cursor is on without a keypress:
   thread brings the next one's pane rather than leaving the stage
   blank. A list that only rearranges keeps the cursor's row and moves
   nothing.
+- A thread opened from eg, or resumed with Enter, has its row before its
+  agent. The cursor goes to the row, the card says `… opening` while the
+  worktrees are made, and the desk waits for the agent: it follows when
+  the agent is up (with the keys, for an Enter), unless the cursor has
+  moved on.
 - `p` pins: a pinned pane stays through selection changes and Enter, and
   only `P` or `desk.clear` releases it. The bar at the row's left shows
   pinned and following panes differently.

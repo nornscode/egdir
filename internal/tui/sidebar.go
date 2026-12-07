@@ -129,6 +129,8 @@ func threadGroup(th *proto.ThreadView) string {
 	switch {
 	case th.Settled():
 		return groupSettled
+	case th.Opening:
+		return groupWorking
 	case th.Attention != model.AttentionNone || th.Review:
 		return groupNeeds
 	case th.Activity == model.ActivityWorking:
@@ -160,7 +162,7 @@ const (
 	partNote = "note" // what it waits on, for one that needs you
 )
 
-const markReview, markPlanned = "»", "◌"
+const markReview, markPlanned, markOpening = "»", "◌", "…"
 
 // cardState is a card's state in a mark and a word, and its colour: a
 // state that needs you in its own colour, working in cyan, the rest dim.
@@ -168,6 +170,10 @@ func cardState(th *proto.ThreadView) (string, lipgloss.Style) {
 	switch {
 	case th.Planned:
 		return markPlanned + " planned", dim
+	case th.Opening:
+		// Its worktrees and first window are still being made: say so, or
+		// the row looks like a thread whose agent never came.
+		return markOpening + " opening", colors[model.ActivityWorking]
 	case th.Settled():
 		return glyphs[model.ActivityDone] + " settled", dim
 	case th.Review && th.Held:

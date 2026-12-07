@@ -168,6 +168,7 @@ func (m *Model) settling(input func() (tea.Model, tea.Cmd)) (tea.Model, tea.Cmd)
 		return mm, cmd
 	}
 	m.settleSeq++
+	m.arriving = nil // the cursor went elsewhere: what was coming no longer goes to the desk
 	keep := ""
 	a := m.target()
 	if a != nil {
@@ -393,4 +394,44 @@ func (m *Model) deskLead(a *proto.AgentView) string {
 		return "▌"
 	}
 	return "▏"
+}
+
+// arrival is a thread just opened or resumed from here. Its row is there
+// before its agent is (the worktrees take a while; a resume relaunches),
+// so the desk cannot follow the selection when it lands: it waits for the
+// agent instead. keys says the keys go with it, as Enter would.
+type arrival struct {
+	thread string
+	keys   bool
+}
+
+// arrive brings the arriving thread's agent onto the desk once it is up,
+// if the cursor still rests on that thread. It runs after every state
+// change; until the agent appears it waits, and a move drops it.
+func (m *Model) arrive() tea.Cmd {
+	w := m.arriving
+	if w == nil || m.pendingThread == w.thread {
+		return nil // its row is not there yet
+	}
+	th := m.selectedThread()
+	if th == nil || th.Name != w.thread {
+		m.arriving = nil // the cursor is elsewhere
+		return nil
+	}
+	a := m.target()
+	if a == nil || a.Lifecycle != model.LifecycleLive {
+		return nil // not up yet
+	}
+	m.arriving = nil
+	if m.deskEnv() == nil {
+		return nil
+	}
+	if ok, _ := m.deskable(a); !ok {
+		return nil
+	}
+	m.holdSettle()
+	if w.keys {
+		return m.bring(a, pullHow{keys: true, replace: !m.atDesk(a)})
+	}
+	return m.bring(a, pullHow{replace: true, follow: true})
 }

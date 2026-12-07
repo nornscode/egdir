@@ -596,3 +596,105 @@ func TestTheDeskFollowsWhenTheSelectedThreadCloses(t *testing.T) {
 		t.Fatalf("pull %+v, cursor on %v", c.params, a)
 	}
 }
+
+// withThreadAgents is st with th1's agents in lc, copied so the model's own
+// state is not changed under it.
+func withThreadAgents(st proto.State, lc model.Lifecycle) proto.State {
+	st.Agents = append([]proto.AgentView{}, st.Agents...)
+	for i := range st.Agents {
+		if st.Agents[i].ThreadID == "th1" {
+			st.Agents[i].Lifecycle = lc
+		}
+	}
+	return st
+}
+
+// Enter on a thread whose agents are gone resumes it; when the agent comes
+// back up, it comes onto the desk with the keys, with no second Enter.
+func TestEnterOnASleepingThreadBringsItsAgentWhenItIsUp(t *testing.T) {
+	m, f := deskModel()
+	m.envs[0].state = withThreadAgents(m.envs[0].state, model.LifecycleGone)
+	m.rebuild()
+	for i, r := range m.rows {
+		if r.thread != nil && r.thread.Name == "fix-login" {
+			m.cursor = i
+		}
+	}
+	m.afterMove()
+	run(m, m.enter())
+	if got := strings.Join(f.methods(), " "); got != "thread.resume" {
+		t.Fatalf("enter: %v", got)
+	}
+	_, cmd := m.Update(stateMsg{0, m.envs[0].state}) // the row is already there; its agent is not
+	run(m, cmd)
+	if _, ok := f.last("desk.pull"); ok {
+		t.Fatalf("pulled before the agent was up: %v", f.methods())
+	}
+	_, cmd = m.Update(stateMsg{0, withThreadAgents(m.envs[0].state, model.LifecycleLive)})
+	run(m, cmd)
+	c, ok := f.last("desk.pull")
+	if !ok {
+		t.Fatalf("no pull once the agent was up: %v", f.methods())
+	}
+	if p := c.params.(proto.DeskParams); p.Agent != "a1" || !p.Select {
+		t.Fatalf("pull: %+v", p)
+	}
+	if m.arriving != nil {
+		t.Fatal("still waiting after the pull")
+	}
+}
+
+// A new thread's row comes before its agent: the cursor lands on it, and
+// the desk follows when the agent is up, not before and not never.
+func TestANewThreadsAgentFollowsOntoTheDesk(t *testing.T) {
+	m, f := deskModel()
+	m.pendingThread, m.arriving = "fix-login", &arrival{thread: "fix-login"}
+	_, cmd := m.Update(stateMsg{0, withThreadAgents(m.envs[0].state, model.LifecycleGone)})
+	run(m, cmd)
+	if th := m.selectedThread(); th == nil || th.Name != "fix-login" {
+		t.Fatalf("cursor not on the new thread: %v", th)
+	}
+	if _, ok := f.last("desk.pull"); ok {
+		t.Fatalf("pulled before the agent was up: %v", f.methods())
+	}
+	_, cmd = m.Update(stateMsg{0, withThreadAgents(m.envs[0].state, model.LifecycleLive)})
+	run(m, cmd)
+	c, ok := f.last("desk.pull")
+	if !ok {
+		t.Fatalf("no pull once the agent was up: %v", f.methods())
+	}
+	if p := c.params.(proto.DeskParams); p.Agent != "a1" || p.Select || !p.Follow {
+		t.Fatalf("pull: %+v", p)
+	}
+}
+
+// Moving off a thread that is still coming up drops the wait: its agent
+// arriving later does not pull the desk away from where the cursor went.
+func TestMovingAwayDropsTheArrival(t *testing.T) {
+	m, f := deskModel()
+	m.pendingThread, m.arriving = "fix-login", &arrival{thread: "fix-login"}
+	_, cmd := m.Update(stateMsg{0, withThreadAgents(m.envs[0].state, model.LifecycleGone)})
+	run(m, cmd)
+	rowBefore(t, m, "egdir")
+	moveDown(m) // onto egdir, by a key
+	if m.arriving != nil {
+		t.Fatal("a move kept the arrival")
+	}
+	f.calls = nil
+	_, cmd = m.Update(stateMsg{0, withThreadAgents(m.envs[0].state, model.LifecycleLive)})
+	run(m, cmd)
+	if c, ok := f.last("desk.pull"); ok && c.params.(proto.DeskParams).Agent == "a1" {
+		t.Fatalf("the thread's agent took the desk after the cursor left: %+v", c.params)
+	}
+}
+
+// A thread still being made says so on its card, among the working.
+func TestAnOpeningThreadSaysSo(t *testing.T) {
+	th := &proto.ThreadView{Opening: true, Activity: model.ActivityIdle}
+	if s, _ := cardState(th); s != markOpening+" opening" {
+		t.Fatalf("card state %q", s)
+	}
+	if g := threadGroup(th); g != groupWorking {
+		t.Fatalf("group %q", g)
+	}
+}
