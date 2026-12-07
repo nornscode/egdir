@@ -66,7 +66,7 @@ func (m *Model) bring(a *proto.AgentView, how pullHow) tea.Cmd {
 	case how.follow:
 		flash = ""
 	case how.keys:
-		flash = "keys in " + a.Name + "; prefix+" + m.cfg.Tmux.ReturnKey + " comes back"
+		flash = "" // the pane's border names the return key while it has them
 	case how.pin:
 		flash = a.Name + " is pinned"
 	}

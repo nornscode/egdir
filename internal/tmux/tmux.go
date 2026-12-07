@@ -729,6 +729,8 @@ func (s Server) StyleServer(ctx context.Context, exe, returnKey string) error {
 		{"set-option", "-g", "popup-style", "bg=default,fg=default"},
 		{"set-option", "-g", "popup-border-style", "fg=" + ThemeAccent + ",bg=default"},
 		{"set-option", "-g", "popup-border-lines", "rounded"},
+		// The desk border names the return key on the pane that has the keys.
+		{"set-option", "-g", "@eg_return", returnKey},
 		{"set-option", "-g", "mouse", "on"},
 		{"set-option", "-g", "focus-events", "on"},
 		{"set-option", "-g", "renumber-windows", "on"},
