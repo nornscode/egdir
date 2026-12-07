@@ -175,7 +175,6 @@ type Model struct {
 	filter             string
 	flash              string
 	flashAt            time.Time
-	errText            string                   // the error above the footer, until the next key
 	messages           []message                // the last errors and flashes, oldest first
 	unread             int                      // errors since view.messages was last opened
 	paged              func(width int) []string // what the pane shows in modeHelp when no popup can
@@ -1632,7 +1631,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyPressMsg:
-		m.errText = "" // held until a key, which still does what it does
 		if m.popupDir != "" {
 			appendAhead(m.popupDir, msg.Text)
 			return m, nil
@@ -1775,7 +1773,7 @@ func (m *Model) keyAction(ids []string) string {
 	return ids[len(ids)-1]
 }
 
-// runAction runs an action, or says in the error block why it does not apply.
+// runAction runs an action, or files an error saying why it does not apply.
 func (m *Model) runAction(a Action) tea.Cmd {
 	if ok, why := a.Enabled(m); !ok {
 		m.fail(shortTitle(a.Title) + ": " + why)

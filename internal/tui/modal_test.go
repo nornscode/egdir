@@ -84,15 +84,15 @@ func TestPaletteFiltersAndRunsThroughThePopup(t *testing.T) {
 }
 
 // Esc closes and nothing runs; typing finds what does not apply, and Enter
-// on it says why in the error block.
+// on it files an error saying why.
 func TestPaletteEscAndRefusal(t *testing.T) {
 	keys := func(p *modal) { popupPress(p, "esc") }
 	m, f := popupModel(t, func(p *modal) { keys(p) })
 	m.selectID("a3")
 	press(m, "esc")
 	press(m, ":")
-	if len(f.calls) != 0 || m.errText != "" || m.mode != modeNav {
-		t.Fatalf("esc: %v %q %v", f.methods(), m.errText, m.mode)
+	if len(f.calls) != 0 || m.lastError() != "" || m.mode != modeNav {
+		t.Fatalf("esc: %v %q %v", f.methods(), m.lastError(), m.mode)
 	}
 	keys = func(p *modal) {
 		popupType(p, "thread.shell")
@@ -102,8 +102,8 @@ func TestPaletteEscAndRefusal(t *testing.T) {
 		popupPress(p, "enter")
 	}
 	press(m, ":")
-	if len(f.calls) != 0 || !strings.Contains(m.errText, "no thread selected") {
-		t.Fatalf("refused: %v %q", f.methods(), m.errText)
+	if len(f.calls) != 0 || !strings.Contains(m.lastError(), "no thread selected") {
+		t.Fatalf("refused: %v %q", f.methods(), m.lastError())
 	}
 }
 

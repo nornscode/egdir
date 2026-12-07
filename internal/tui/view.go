@@ -15,10 +15,10 @@ import (
 )
 
 // Geometry. The footer is the line that is always there: it names ? and q,
-// how many errors view.messages holds unread, and the keys that matter for
-// the selected row. A fresh flash is a toast over the foot of the list. The header is what needs you, and is not there when nothing does;
-// an ask card sits above the footer while the selected agent has one open,
-// and under it the error block, until the next key.
+// a red ! and how many errors view.messages holds unread, and the keys that
+// matter for the selected row. A fresh flash is a toast over the foot of the
+// list. The header is what needs you, and is not there when nothing does;
+// an ask card sits above the footer while the selected agent has one open.
 
 func (m *Model) flashing() bool { return m.flash != "" && time.Since(m.flashAt) < 6*time.Second }
 
@@ -35,7 +35,7 @@ func (m *Model) bodyTop() int {
 
 // bodyHeight is what the list and panel get once the lines that exist are taken.
 func (m *Model) bodyHeight() int {
-	h := m.height - m.bodyTop() - len(m.askLines(m.width)) - len(m.errLines(m.width)) - len(m.questionLines(m.width))
+	h := m.height - m.bodyTop() - len(m.askLines(m.width)) - len(m.questionLines(m.width))
 	if m.showFooter() {
 		h -= 2 // the footer and a blank line above it
 	}
@@ -69,7 +69,6 @@ func (m *Model) View() tea.View {
 		parts = append(parts, "")
 	}
 	parts = append(parts, m.askLines(m.width)...)
-	parts = append(parts, m.errLines(m.width)...)
 	parts = append(parts, m.questionLines(m.width)...)
 	if m.showFooter() {
 		parts = append(parts, m.viewFooter())
@@ -527,11 +526,11 @@ func (m *Model) viewFooter() string {
 		return ansi.Truncate(m.viewPending(), m.width, "…")
 	}
 	if m.unread > 0 {
-		key := m.cfg.KeyFor("view.messages")
-		if key == "" {
-			key = ":messages"
+		label := "errors"
+		if m.unread == 1 {
+			label = "error"
 		}
-		keys += "  " + keySt.Render(key) + " " + errSt.Render(fmt.Sprintf("%d new", m.unread))
+		keys += "  " + errSt.Bold(true).Render("!") + " " + errSt.Render(fmt.Sprintf("%d %s", m.unread, label))
 	}
 	for _, h := range m.footerHints() {
 		more := "  " + hint(m.cfg.KeyFor(h.id), h.label)

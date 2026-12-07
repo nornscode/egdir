@@ -47,12 +47,54 @@ func (t Target) Run(ctx context.Context, args ...string) (string, error) {
 	out, err := cmd.Output()
 	if err != nil {
 		var ee *exec.ExitError
-		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-			return "", fmt.Errorf("%s: %s", t.Host, strings.TrimSpace(string(ee.Stderr)))
+		if errors.As(err, &ee) {
+			return "", &RunError{Code: ee.ExitCode(), Stderr: strings.TrimSpace(string(ee.Stderr))}
 		}
-		return "", fmt.Errorf("%s: %w", t.Host, err)
+		return "", err
 	}
 	return string(out), nil
+}
+
+// RunError is a failed Run: ssh's own failure (exit 255, the box was not
+// reached) or the command's on the box.
+type RunError struct {
+	Code   int
+	Stderr string
+}
+
+// SSH reports whether ssh itself failed, so the command never ran.
+func (e *RunError) SSH() bool { return e.Code == 255 }
+
+func (e *RunError) Error() string {
+	if e.SSH() {
+		return sshReason(e.Stderr)
+	}
+	if e.Stderr == "" {
+		return fmt.Sprintf("exit status %d", e.Code)
+	}
+	return e.Stderr
+}
+
+// sshReason is ssh's complaint as a reason: its last line (warnings come
+// first), without the "ssh: " and "user@host: " ssh puts before it, since
+// whoever shows it already names the host.
+func sshReason(stderr string) string {
+	lines := strings.Split(strings.TrimSpace(stderr), "\n")
+	msg := strings.TrimSpace(lines[len(lines)-1])
+	for {
+		rest := strings.TrimPrefix(msg, "ssh: ")
+		if i := strings.Index(rest, ": "); i > 0 && !strings.Contains(rest[:i], " ") && strings.ContainsAny(rest[:i], "@.") {
+			rest = rest[i+2:]
+		}
+		if rest == msg {
+			break
+		}
+		msg = rest
+	}
+	if msg == "" {
+		return "ssh failed"
+	}
+	return msg
 }
 
 // Connect makes sure the box's supervisor is up and its socket is forwarded
@@ -75,11 +117,18 @@ func (t Target) Connect(ctx context.Context) error {
 	// Starting the daemon on demand is what any eg command does; readlink gives the absolute socket path.
 	out, err := t.Run(ctx, "sh", "-lc", "eg ls >/dev/null && readlink -f ~/.local/state/egdir/eg.sock")
 	if err != nil {
-		return fmt.Errorf("eg on %s: %w (is eg installed there? egdir apply builds it)", t.Host, err)
+		var re *RunError
+		switch {
+		case errors.As(err, &re) && re.SSH():
+			return err
+		case errors.As(err, &re) && re.Code == 127:
+			return errors.New("eg is not installed there; egdir apply builds it")
+		}
+		return fmt.Errorf("eg ls there: %w", err)
 	}
 	remoteSock := strings.TrimSpace(out)
 	if remoteSock == "" {
-		return fmt.Errorf("eg on %s did not report its socket", t.Host)
+		return errors.New("eg there did not report its socket")
 	}
 	_ = os.Remove(t.Socket())
 	// The forward rides the shared master connection. ssh and sshd send small
@@ -99,9 +148,9 @@ func (t Target) Connect(ctx context.Context) error {
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return fmt.Errorf("forward %s: %s", t.Host, msg)
+			return fmt.Errorf("forward its socket: %s", sshReason(msg))
 		}
-		return fmt.Errorf("forward %s: %w", t.Host, err)
+		return fmt.Errorf("forward its socket: %w", err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {

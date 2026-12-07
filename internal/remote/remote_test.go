@@ -58,3 +58,21 @@ func TestEndAttachEndsTheRecordedChild(t *testing.T) {
 		t.Fatal("the record outlived its attach")
 	}
 }
+
+// ssh's complaint arrives as the reason alone: the TUI already names the host.
+func TestSSHReasonDropsHostAndPrefix(t *testing.T) {
+	for in, want := range map[string]string{
+		"amackera@10.0.0.143: ssh: connect to host 10.0.0.143 port 22: Address already in use": "connect to host 10.0.0.143 port 22: Address already in use",
+		"ssh: connect to host box port 22: Connection refused":                                 "connect to host box port 22: Connection refused",
+		"Warning: Permanently added 'box'.\nme@box: Permission denied (publickey).":            "Permission denied (publickey).",
+		"ssh: Could not resolve hostname nobox: nodename nor servname provided, or not known":  "Could not resolve hostname nobox: nodename nor servname provided, or not known",
+		"": "ssh failed",
+	} {
+		if got := (&RunError{Code: 255, Stderr: in}).Error(); got != want {
+			t.Errorf("%q: got %q", in, got)
+		}
+	}
+	if got := (&RunError{Code: 1, Stderr: "me@box: oops"}).Error(); got != "me@box: oops" {
+		t.Errorf("a command's own stderr is left alone: %q", got)
+	}
+}

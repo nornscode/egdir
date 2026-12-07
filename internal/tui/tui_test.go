@@ -249,12 +249,12 @@ func TestFlashIsAToastAndErrorsAreCounted(t *testing.T) {
 	m.width = 80
 	m.Update(errMsg{errors.New("no such thread")})
 	press(m, "j")
-	if got := ansi.Strip(view(m)[m.height-1]); !strings.Contains(got, "m 1 new") {
+	if got := ansi.Strip(view(m)[m.height-1]); !strings.Contains(got, "! 1 error") {
 		t.Fatalf("footer with an unread error: %q", got)
 	}
 	press(m, "m")
 	press(m, "esc")
-	if got := ansi.Strip(view(m)[m.height-1]); strings.Contains(got, "new") {
+	if got := ansi.Strip(view(m)[m.height-1]); strings.Contains(got, "error") {
 		t.Fatalf("m read it: %q", got)
 	}
 }
@@ -674,8 +674,8 @@ func TestUnavailableActionExplains(t *testing.T) {
 	m.rebuild()
 	m.selectID("a3")
 	press(m, "X") // interrupt an exited agent
-	if !strings.Contains(m.errText, "exited") {
-		t.Fatalf("error %q", m.errText)
+	if !strings.Contains(m.lastError(), "exited") {
+		t.Fatalf("error %q", m.lastError())
 	}
 }
 
@@ -965,8 +965,8 @@ func TestTOpensATunnelShowsItsPortAndClosesIt(t *testing.T) {
 	ft.err = errors.New("tunnel to me@box:4001: Connection reset")
 	close(ft.done)
 	m.Update(tickMsg(time.Now()))
-	if len(m.tunnels) != 0 || !strings.Contains(m.errText, "Connection reset") {
-		t.Fatalf("a dead tunnel should go: %v %q", m.tunnels, m.errText)
+	if len(m.tunnels) != 0 || !strings.Contains(m.lastError(), "Connection reset") {
+		t.Fatalf("a dead tunnel should go: %v %q", m.tunnels, m.lastError())
 	}
 	// Quitting closes the rest.
 	press(m, "t")
@@ -982,8 +982,8 @@ func TestTOnThisMachineSaysThePortIsHere(t *testing.T) {
 	m.envs[0].Box = nil
 	selectItem(t, m, func(it *item) bool { return it.kind == "service" && it.thread == "fix-login" })
 	press(m, "t")
-	if len(opened) != 0 || !strings.Contains(m.errText, "on this machine already: localhost:4001") {
-		t.Fatalf("error %q, opened %v", m.errText, opened)
+	if len(opened) != 0 || !strings.Contains(m.lastError(), "on this machine already: localhost:4001") {
+		t.Fatalf("error %q, opened %v", m.lastError(), opened)
 	}
 }
 
@@ -1639,8 +1639,8 @@ func TestSOpensTheThreadsShellOnTheDesk(t *testing.T) {
 	m.selectID("a3")
 	f.calls = nil
 	press(m, "s")
-	if len(f.calls) != 0 || !strings.Contains(m.errText, "no thread selected") {
-		t.Fatalf("s off a thread: %v %q", f.methods(), m.errText)
+	if len(f.calls) != 0 || !strings.Contains(m.lastError(), "no thread selected") {
+		t.Fatalf("s off a thread: %v %q", f.methods(), m.lastError())
 	}
 	if m.keysFor("shell.new") != "" || m.keysFor("thread.shell") != "s" {
 		t.Fatalf("keys: shell.new %q thread.shell %q", m.keysFor("shell.new"), m.keysFor("thread.shell"))
@@ -1782,8 +1782,8 @@ func TestEnterWithoutDeskSupervisorDoesNotAttach(t *testing.T) {
 			t.Fatalf("enter reached the box: %v", f.methods())
 		}
 	}
-	if !strings.Contains(m.errText, "supervisor is unreachable") {
-		t.Fatalf("no word about the supervisor: %q", m.errText)
+	if !strings.Contains(m.lastError(), "supervisor is unreachable") {
+		t.Fatalf("no word about the supervisor: %q", m.lastError())
 	}
 }
 
