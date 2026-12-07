@@ -1,10 +1,9 @@
 package tui
 
 // What eg has said: a success is a toast over the foot of the list, wrapped
-// to the pane, and goes; an error is a red block above the footer until the
-// next key, since it can land while a person types and a modal would take
-// the keys. view.messages lists both, and the footer counts the errors it
-// has not shown yet.
+// to the pane, and goes; an error takes no room at all, only a red ! and a
+// count in the footer until view.messages (! or m) is opened. It can land
+// while a person types, so it must neither take the keys nor squeeze the list.
 
 import (
 	"strings"
@@ -41,27 +40,19 @@ func (m *Model) setFlash(text string) {
 	}
 }
 
-// fail holds an error above the footer.
+// fail files an error with the messages; the footer counts it.
 func (m *Model) fail(text string) {
-	text = strings.TrimSpace(text)
-	m.errText = text
-	m.remember(text, true)
+	m.remember(strings.TrimSpace(text), true)
 }
 
-// errLines is the error block wrapped to w: as many lines as it needs, short
-// of pushing the footer off the pane.
-func (m *Model) errLines(w int) []string {
-	if m.errText == "" {
-		return nil
+// lastError is the newest error eg has said, or "".
+func (m *Model) lastError() string {
+	for i := len(m.messages) - 1; i >= 0; i-- {
+		if m.messages[i].err {
+			return m.messages[i].text
+		}
 	}
-	lines := strings.Split(ansi.Wrap(m.errText, max(10, w-2), ""), "\n")
-	if room := max(1, m.height-m.bodyTop()-len(m.askLines(w))-3); len(lines) > room {
-		lines = append(lines[:room-1:room-1], "… the rest is in :messages")
-	}
-	for i, l := range lines {
-		lines[i] = " " + errSt.Render(strings.TrimRight(l, " "))
-	}
-	return lines
+	return ""
 }
 
 // messageLines lists the messages newest first, for a width, each with its

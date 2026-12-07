@@ -315,7 +315,11 @@ func connect(cfg config.Config) (*client.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return connectHost(cfg, h)
+	c, err := connectHost(cfg, h)
+	if err != nil && boxOf(h) != nil {
+		return nil, fmt.Errorf("%s is unreachable: %w", h.Name, err)
+	}
+	return c, err
 }
 
 func connectHost(cfg config.Config, h config.NamedHost) (*client.Client, error) {

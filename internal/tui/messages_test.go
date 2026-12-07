@@ -12,59 +12,38 @@ import (
 	"github.com/nornscode/egdir/internal/proto"
 )
 
-// An error is a block above the footer, wrapped to the pane and as tall as
-// it needs; ticks and flashes leave it, a key clears it and still acts.
-func TestErrorBlockWrapsAndHoldsUntilAKey(t *testing.T) {
+// An error takes no room: the list keeps its lines, and the footer says
+// only a red ! and how many; ! opens them and reads them.
+func TestErrorIsACountInTheFooter(t *testing.T) {
 	m := mixedModel()
 	m.width = 48
+	before := view(m)
 	text := strings.TrimSpace(strings.Repeat("the supervisor said no ", 8))
 	m.Update(errMsg{errors.New(text)})
-	want := len(m.errLines(48))
-	if want < 3 {
-		t.Fatalf("%d lines for %d characters at 48 columns", want, len(text))
-	}
+	m.Update(errMsg{errors.New("and again")})
 	lines := view(m)
 	if len(lines) != m.height {
 		t.Fatalf("the screen is %d lines, the pane %d", len(lines), m.height)
 	}
-	var got []string
-	for _, l := range lines[len(lines)-1-want : len(lines)-1] {
-		if ansi.StringWidth(strings.TrimRight(l, " ")) > 48 {
-			t.Fatalf("not wrapped: %q", l)
+	if strings.Contains(strings.Join(lines, "\n"), "supervisor") {
+		t.Fatalf("the error is on screen: %q", lines)
+	}
+	for i := range lines[:len(lines)-1] {
+		if lines[i] != before[i] {
+			t.Fatalf("line %d moved: %q, was %q", i, lines[i], before[i])
 		}
-		got = append(got, strings.TrimSpace(l))
 	}
-	if strings.Join(got, " ") != text {
-		t.Fatalf("the block reads %q", got)
+	foot := ansi.Strip(lines[len(lines)-1])
+	if !strings.Contains(foot, "! 2 errors") {
+		t.Fatalf("footer %q", foot)
 	}
-	if strings.Contains(lines[len(lines)-1], "supervisor") {
-		t.Fatalf("an error in the footer: %q", lines[len(lines)-1])
+	press(m, "!")
+	if m.mode != modeHelp || !strings.Contains(strings.Join(view(m), "\n"), "and again") || m.unread != 0 {
+		t.Fatalf("! opens the messages: mode %v, unread %d", m.mode, m.unread)
 	}
-	m.flashAt = time.Now().Add(-time.Hour)
-	m.Update(tickMsg(time.Now()))
-	m.Update(flashMsg("opened fix-login"))
-	if m.errText != text {
-		t.Fatal("only a key clears the error")
-	}
-	// The key that clears it still acts.
-	before := m.cursor
-	press(m, "j")
-	if m.errText != "" || len(m.errLines(48)) != 0 || m.cursor == before {
-		t.Fatalf("a key leaves the block and still moves: %q, cursor %d", m.errText, m.cursor)
-	}
-}
-
-// A block taller than the pane leaves the footer on it.
-func TestErrorBlockFitsThePane(t *testing.T) {
-	m := mixedModel()
-	m.width, m.height = 48, 8
-	m.Update(errMsg{errors.New(strings.Repeat("no\n", 40) + "end")})
-	lines := view(m)
-	if len(lines) != 8 || !strings.Contains(strings.Join(lines, "\n"), ":messages") {
-		t.Fatalf("%d lines: %q", len(lines), lines)
-	}
-	if !strings.Contains(lines[7], "? help") {
-		t.Fatalf("the footer went: %q", lines)
+	press(m, "esc")
+	if strings.Contains(ansi.Strip(view(m)[m.height-1]), "!") {
+		t.Fatal("read errors leave the footer")
 	}
 }
 
@@ -74,11 +53,11 @@ func TestRefusalIsAnError(t *testing.T) {
 	m.selectID("a3")
 	m.flash = ""
 	press(m, "s")
-	if m.flash != "" || !strings.HasPrefix(m.errText, "The thread's shell") || !strings.HasSuffix(m.errText, ": no thread selected") {
-		t.Fatalf("flash %q, error %q", m.flash, m.errText)
+	if m.flash != "" || !strings.HasPrefix(m.lastError(), "The thread's shell") || !strings.HasSuffix(m.lastError(), ": no thread selected") {
+		t.Fatalf("flash %q, error %q", m.flash, m.lastError())
 	}
-	if strings.Contains(m.errText, "ports and database") {
-		t.Fatalf("the title's whole sentence: %q", m.errText)
+	if strings.Contains(m.lastError(), "ports and database") {
+		t.Fatalf("the title's whole sentence: %q", m.lastError())
 	}
 }
 

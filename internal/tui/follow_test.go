@@ -441,8 +441,8 @@ func TestABoxPullThatFailsEndsTheComingMark(t *testing.T) {
 	if _, coming := m.coming["a3"]; coming {
 		t.Fatal("still coming after it failed")
 	}
-	if !strings.Contains(m.errText, "no attach") {
-		t.Fatalf("no error shown: %q", m.errText)
+	if !strings.Contains(m.lastError(), "no attach") {
+		t.Fatalf("no error shown: %q", m.lastError())
 	}
 }
 
