@@ -296,3 +296,20 @@ func TestInlineSidechainsFindTheirCall(t *testing.T) {
 		t.Fatalf("read twice: %s", got)
 	}
 }
+
+// A pull request counts as opened when gh pr create's result names it; a
+// URL another command prints does not.
+func TestOpenedPairsCallAndResult(t *testing.T) {
+	data := `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"git commit -m \"a long message\" && git push -u origin fix && gh pr create --fill"}}]},"uuid":"a1"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"remote: ok\nWarning: 1 uncommitted change\nhttps://github.com/o/r/pull/12"}]},"uuid":"a2"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"gh pr view 9 --json url"}}]},"uuid":"a3"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":"https://github.com/o/r/pull/9"}]},"uuid":"a4"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t3","name":"mcp__github__create_pull_request","input":{"title":"x"}}]},"uuid":"a5"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t3","content":[{"type":"text","text":"{\"html_url\":\"https://github.com/o/other/pull/3\"}"}]}]},"uuid":"a6"}
+`
+	entries, _ := Parse([]byte(data), 0)
+	got := Opened(entries)
+	if strings.Join(got, " ") != "https://github.com/o/r/pull/12 https://github.com/o/other/pull/3" {
+		t.Fatalf("opened: %q", got)
+	}
+}

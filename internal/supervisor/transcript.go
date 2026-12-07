@@ -161,15 +161,66 @@ func (s *Service) pollTranscripts(ctx context.Context) {
 		}
 		cur.offset = next
 		publish := cur.primed && len(entries) > 0
+		var opened []string
+		if namesPR(entries) {
+			// The call is usually in the ring already, its result just read.
+			opened = transcript.Opened(append(append([]proto.Entry{}, cur.ring...), entries...))
+		}
 		cur.append(entries)
 		cur.primed = true
 		t.mu.Unlock()
+		if len(opened) > 0 {
+			s.recordOpened(ctx, j.id, opened)
+		}
 		if publish {
 			s.hub.Publish(proto.Event{Type: "transcript", At: now,
 				Agent:   &proto.AgentView{Agent: model.Agent{ID: j.id, Name: j.name, WorkspaceID: j.workspaceID}},
 				Entries: entries})
 		}
 	}
+}
+
+// namesPR says whether any entry is a result naming a pull request.
+func namesPR(entries []proto.Entry) bool {
+	for _, e := range entries {
+		if len(e.PRLinks) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// recordOpened keeps on the agent's thread the pull requests it opened, so
+// the panel shows them whatever branch they came from and after the
+// session is gone.
+func (s *Service) recordOpened(ctx context.Context, agentID string, urls []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := s.agents[agentID]
+	if a == nil || a.ThreadID == "" {
+		return
+	}
+	t := s.threads[a.ThreadID]
+	if t == nil {
+		return
+	}
+	have := map[string]bool{}
+	for _, u := range t.Opened {
+		have[u] = true
+	}
+	added := false
+	for _, u := range urls {
+		if !have[u] {
+			have[u] = true
+			t.Opened = append(t.Opened, u)
+			added = true
+		}
+	}
+	if !added {
+		return
+	}
+	s.putThread(ctx, t)
+	forgetPRs(s, t.ID)
 }
 
 // append adds entries to the ring, keeping the last ringEntries. An ask the

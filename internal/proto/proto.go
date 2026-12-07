@@ -132,6 +132,11 @@ type Entry struct {
 	Subagent string `json:"subagent,omitempty"` // role tool: the subagent this call starts, by type
 	Side     string `json:"side,omitempty"`     // a subagent's entry: its agent id, or "-" when the line names none
 	Parent   string `json:"parent,omitempty"`   // a subagent's entry: the Call that started it, when known
+
+	// Read by the supervisor in process, never sent: a call that opens a
+	// pull request, and the pull request URLs a result names.
+	OpensPR bool     `json:"-"`
+	PRLinks []string `json:"-"`
 }
 
 // ProcStats is an agent's process tree.

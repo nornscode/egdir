@@ -101,6 +101,7 @@ func TestThreadRoundTripAndAgentThreadColumns(t *testing.T) {
 	th.ArchivedAt = now.Add(time.Hour)
 	th.Session = "sess-1"
 	th.PRs = []model.PR{{Component: "egdir", URL: "https://github.com/nornscode/egdir/pull/7"}}
+	th.Opened = []string{"https://github.com/nornscode/egdir/pull/8"}
 	if err := s.PutThread(ctx, th); err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +114,9 @@ func TestThreadRoundTripAndAgentThreadColumns(t *testing.T) {
 	}
 	if got[0].PRFor("egdir") != "https://github.com/nornscode/egdir/pull/7" || got[0].PRFor("norns") != "" {
 		t.Fatalf("pull requests not kept: %+v", got[0].PRs)
+	}
+	if len(got[0].Opened) != 1 || got[0].Opened[0] != "https://github.com/nornscode/egdir/pull/8" {
+		t.Fatalf("opened pull requests not kept: %+v", got[0].Opened)
 	}
 	if err := s.PutWorkspace(ctx, model.Workspace{ID: "main", Name: "main", Kind: "main", Session: "main"}, now); err != nil {
 		t.Fatal(err)

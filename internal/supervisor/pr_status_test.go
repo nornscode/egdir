@@ -71,3 +71,49 @@ echo '{"number":3,"url":"https://github.com/test/demo/pull/3","state":"MERGED","
 		t.Fatalf("gh calls: %q", lines)
 	}
 }
+
+// thread.prs follows the worktree to the branch the agent switched to, and
+// reads the pull requests its agents opened by URL.
+func TestThreadPRsFollowsBranchAndOpened(t *testing.T) {
+	_, svc, _, _ := threadFixture(t)
+	ctx := context.Background()
+	bin := t.TempDir()
+	log := filepath.Join(bin, "gh.log")
+	script := `#!/bin/sh
+printf '%s\n' "$*" >> '` + log + `'
+case "$3" in
+other) echo '{"number":5,"url":"https://github.com/test/demo/pull/5","state":"OPEN"}' ;;
+https://github.com/test/demo/pull/2) echo '{"number":2,"url":"https://github.com/test/demo/pull/2","state":"MERGED"}' ;;
+*) echo "no pull requests found" >&2; exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	th, perr := svc.ThreadNew(ctx, proto.ThreadNewParams{Name: "fix-login", Projects: []string{"demo"}, Profile: "agent"})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	gitIn(t, filepath.Join(th.Dir, "demo"), "switch", "-q", "-c", "other")
+	svc.mu.Lock()
+	svc.threads[th.ID].Opened = []string{"https://github.com/test/demo/pull/2"}
+	svc.mu.Unlock()
+
+	res, perr := svc.ThreadPRs(ctx, proto.ThreadRef{Thread: "fix-login"})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if len(res.PRs) != 2 || res.PRs[0].Number != 5 || res.PRs[1].Number != 2 || res.PRs[1].Repo != "demo" {
+		t.Fatalf("prs: %+v", res.PRs)
+	}
+	// A merged one is not asked for again.
+	forgetPRs(svc, th.ID)
+	if _, perr := svc.ThreadPRs(ctx, proto.ThreadRef{Thread: "fix-login"}); perr != nil {
+		t.Fatal(perr)
+	}
+	calls, _ := os.ReadFile(log)
+	if n := strings.Count(string(calls), "pull/2"); n != 1 {
+		t.Fatalf("merged pull request read %d times: %s", n, calls)
+	}
+}

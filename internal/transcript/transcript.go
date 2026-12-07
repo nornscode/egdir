@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -331,13 +332,14 @@ func lineEntries(raw []byte) ([]proto.Entry, spawn) {
 				add(proto.Entry{Role: role, Text: t})
 			}
 		case "tool_use":
-			e := proto.Entry{Role: RoleTool, Tool: b.Name, Arg: shortenInput(b.Name, b.Input), Call: b.ID}
+			e := proto.Entry{Role: RoleTool, Tool: b.Name, Arg: shortenInput(b.Name, b.Input), Call: b.ID, OpensPR: opensPR(b.Name, b.Input)}
 			if subagentTools[b.Name] {
 				e.Subagent = subagentType(b.Input)
 			}
 			add(e)
 		case "tool_result":
-			add(proto.Entry{Role: RoleResult, Text: firstLines(resultText(b.Content), 2, resultMax), Call: b.ToolUseID})
+			full := resultText(b.Content)
+			add(proto.Entry{Role: RoleResult, Text: firstLines(full, 2, resultMax), Call: b.ToolUseID, PRLinks: prLinkRE.FindAllString(full, -1)})
 			if side == "" && b.ToolUseID != "" {
 				var r struct {
 					AgentID string `json:"agentId"`
@@ -350,6 +352,49 @@ func lineEntries(raw []byte) ([]proto.Entry, spawn) {
 		// thinking, and block types we do not know, are dropped.
 	}
 	return out, sp
+}
+
+// prLinkRE is a GitHub pull request URL.
+var prLinkRE = regexp.MustCompile(`https://github\.com/[\w.-]+/[\w.-]+/pull/\d+`)
+
+// opensPR says whether a tool call opens a pull request: gh pr create in a
+// shell command, or a GitHub tool that creates one.
+func opensPR(tool string, input json.RawMessage) bool {
+	if strings.Contains(strings.ToLower(tool), "create_pull_request") {
+		return true
+	}
+	if tool != "Bash" {
+		return false
+	}
+	var in struct {
+		Command string `json:"command"`
+	}
+	return json.Unmarshal(input, &in) == nil && strings.Contains(in.Command, "gh pr create")
+}
+
+// Opened is the pull request URLs the entries show being opened: those a
+// result names whose call opens a pull request, in order, each once.
+func Opened(entries []proto.Entry) []string {
+	opens := map[string]bool{}
+	for _, e := range entries {
+		if e.Role == RoleTool && e.OpensPR && e.Call != "" {
+			opens[e.Call] = true
+		}
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, e := range entries {
+		if e.Role != RoleResult || !opens[e.Call] {
+			continue
+		}
+		for _, u := range e.PRLinks {
+			if !seen[u] {
+				seen[u] = true
+				out = append(out, u)
+			}
+		}
+	}
+	return out
 }
 
 // subagentType is the name a subagent call gives the subagent it starts.
