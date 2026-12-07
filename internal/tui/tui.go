@@ -1260,6 +1260,30 @@ func (m *Model) settleThread() tea.Cmd {
 	return m.openPrompt(promptSettleThread)
 }
 
+// selectNextThread moves the cursor off a thread being settled to the next
+// open thread below it, else the one above, so the settled thread does not
+// carry the cursor down into the settled group.
+func (m *Model) selectNextThread(th *proto.ThreadView) {
+	open := func(i int) bool {
+		t := m.rows[i].thread
+		return t != nil && t != th && !t.Settled()
+	}
+	for i := m.cursor + 1; i < len(m.rows); i++ {
+		if open(i) {
+			m.cursor = i
+			m.afterMove()
+			return
+		}
+	}
+	for i := m.cursor - 1; i >= 0; i-- {
+		if open(i) {
+			m.cursor = i
+			m.afterMove()
+			return
+		}
+	}
+}
+
 // archiveThread asks before archiving the selected thread.
 func (m *Model) archiveThread() tea.Cmd {
 	if m.selectedThread() == nil {
@@ -1919,6 +1943,7 @@ func (m *Model) submitPrompt(text string) tea.Cmd {
 		if !yes || th == nil {
 			return nil
 		}
+		m.selectNextThread(th)
 		return m.call(e, "thread.settle", proto.ThreadSettleParams{ThreadRef: proto.ThreadRef{Thread: th.ID}}, nil, th.Name+" settled")
 	case promptArchiveThread:
 		th := m.selectedThread()

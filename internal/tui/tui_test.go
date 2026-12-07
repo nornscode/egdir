@@ -579,6 +579,7 @@ func TestSettleThreadAsksFirst(t *testing.T) {
 	if _, ok := f.last("thread.archive"); ok {
 		t.Fatal("x on an open thread archived it")
 	}
+	selectRow(t, m, "thread:box/th1")
 	m.selectedThread().SettledAt = time.Now()
 	press(m, "x")
 	if !strings.Contains(m.input.Prompt, "archive") {
@@ -593,6 +594,40 @@ func TestSettleThreadAsksFirst(t *testing.T) {
 	press(m, "f")
 	if c, ok := f.last("agent.focus"); !ok || c.params.(proto.FocusParams).Agent != "a1" {
 		t.Fatalf("f on a thread attaches to its agent: %+v", c)
+	}
+}
+
+// Settling a thread selects the next open one, not the settled thread.
+func TestSettleSelectsNextThread(t *testing.T) {
+	m, _ := testModel(makingState())
+	press(m, "esc")
+	keys := rowKeys(m)
+	first, next := "", ""
+	for _, k := range keys {
+		if strings.HasPrefix(k, "thread:") {
+			if first == "" {
+				first = k
+			} else if next == "" {
+				next = k
+			}
+		}
+	}
+	selectRow(t, m, first)
+	press(m, "x")
+	press(m, "y")
+	press(m, "enter")
+	if got := rowKey(m.rows[m.cursor]); got != next {
+		t.Fatalf("after settling %s the cursor is on %s, want %s", first, got, next)
+	}
+	// The settled thread moving to the settled group does not take it back.
+	for i := range m.envs[0].state.Threads {
+		if "thread:box/"+m.envs[0].state.Threads[i].ID == first {
+			m.envs[0].state.Threads[i].SettledAt = time.Now()
+		}
+	}
+	m.rebuild()
+	if got := rowKey(m.rows[m.cursor]); got != next {
+		t.Fatalf("after the rebuild the cursor is on %s, want %s", got, next)
 	}
 }
 
