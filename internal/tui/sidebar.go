@@ -73,10 +73,6 @@ func (m *Model) stateRows(q string) []row {
 	put := func(g string, at time.Time, rows ...row) { groups[g] = append(groups[g], unit{at, rows}) }
 	many := len(m.envs) >= 2
 	for _, e := range m.envs {
-		if e.Err != "" && len(e.state.Workspaces) == 0 {
-			put(groupIdle, time.Time{}, row{env: e, note: e.Name + ": " + e.Err})
-			continue
-		}
 		for _, w := range e.state.Workspaces {
 			body, _, _ := m.workspaceRows(e, w, q)
 			// workspaceRows lays a thread out with its windows beneath it;

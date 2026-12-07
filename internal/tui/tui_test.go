@@ -209,11 +209,20 @@ func TestEmptyStateIsTwoKeys(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("q quits")
 	}
-	// A box that is unreachable is news, so it gets a row that names it.
-	m.envs[0].Err = "unreachable: no route"
+	// A box that is unreachable is a warning, counted in the footer; the
+	// list keeps only threads.
+	m.envs[0].Err = "unreachable"
 	m.rebuild()
-	if len(m.rows) != 2 || m.rows[0].group != groupIdle || !strings.Contains(m.rows[1].note, "box: unreachable") {
-		t.Fatalf("an unreachable host should show as such: %v", rowKeys(m))
+	if len(m.rows) != 0 {
+		t.Fatalf("an unreachable host should add no rows: %v", rowKeys(m))
+	}
+	if got := ansi.Strip(m.viewFooter()); !strings.Contains(got, "! 1 warning") {
+		t.Fatalf("the footer should count the warning: %q", got)
+	}
+	// An unread error joins it in the one notice.
+	m.fail("boom")
+	if got := ansi.Strip(m.viewFooter()); !strings.Contains(got, "! 2 notices") || strings.Contains(got, "warning") {
+		t.Fatalf("errors and warnings should share one notice: %q", got)
 	}
 }
 
@@ -839,14 +848,17 @@ func TestBoxDialsAfterOpen(t *testing.T) {
 	if retry == nil {
 		t.Fatal("a failed dial scheduled no retry")
 	}
-	// The reason is an error like any other, said once however often the
-	// dial fails the same way.
+	// It is a warning with its reason, pinned atop the messages while it
+	// lasts, not an error filed for every failed redial.
 	m.Update(res)
-	if n := len(m.messages); n != 1 || !m.messages[0].err || !strings.Contains(m.messages[0].text, "ssh: no route to host") {
-		t.Fatalf("messages = %+v", m.messages)
+	if n := len(m.messages); n != 0 || m.unread != 0 {
+		t.Fatalf("an unreachable host filed messages: %+v", m.messages)
 	}
-	if !strings.Contains(ansi.Strip(m.View().Content), "box: unreachable") {
-		t.Fatal("the failed dial did not reach the box's row")
+	if !strings.Contains(ansi.Strip(m.View().Content), "! 1 warning") {
+		t.Fatal("the failed dial did not reach the footer")
+	}
+	if got := ansi.Strip(strings.Join(m.messageLines(80), "\n")); !strings.Contains(got, "box is unreachable: ssh: no route to host") {
+		t.Fatalf("the warning is not pinned atop the messages: %q", got)
 	}
 	if m.flash != "" {
 		t.Fatalf("a failed first dial flashed %q", m.flash)

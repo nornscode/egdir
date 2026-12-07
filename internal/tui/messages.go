@@ -1,9 +1,12 @@
 package tui
 
 // What eg has said: a success is a toast over the foot of the list, wrapped
-// to the pane, and goes; an error takes no room at all, only a red ! and a
-// count in the footer until view.messages (! or m) is opened. It can land
-// while a person types, so it must neither take the keys nor squeeze the list.
+// to the pane, and goes; an error takes no room at all, only a count in the
+// footer's ! until view.messages (! or m) is opened. A warning is a state
+// that lasts, such as a host that is unreachable: counted in the same !
+// (amber while it is alone) and pinned atop the messages until the state
+// ends, however often they are read. Either can land while a person types,
+// so it must neither take the keys nor squeeze the list.
 
 import (
 	"strings"
@@ -55,14 +58,53 @@ func (m *Model) lastError() string {
 	return ""
 }
 
-// messageLines lists the messages newest first, for a width, each with its
+// warnings are the states that last and want a person to know: each host
+// that is not connected, and why, as last said. They are not kept; they are
+// read off the hosts each time.
+func (m *Model) warnings() []string {
+	var out []string
+	for _, e := range m.envs {
+		switch e.Err {
+		case "", "connecting":
+		case "unreachable":
+			w := e.Name + " is unreachable"
+			if e.why != "" {
+				w += ": " + e.why
+			}
+			out = append(out, w+"; retrying")
+		default:
+			out = append(out, e.Name+": "+e.Err)
+		}
+	}
+	return out
+}
+
+// messageLines lists the warnings pinned first, then the messages newest first, for a width, each with its
 // time and later lines indented under its text.
 func (m *Model) messageLines(width int) []string {
 	out := []string{bold.Render(" messages"), ""}
+	const stamp = "15:04:05"
+	warns := m.warnings()
+	for _, w := range warns {
+		for j, l := range strings.Split(ansi.Wrap(w, max(10, width-len(stamp)-4), ""), "\n") {
+			lead := strings.Repeat(" ", len(stamp))
+			if j == 0 {
+				lead = attnSt.Render(padRight("! now", len(stamp)))
+			} else {
+				lead = dim.Render(lead)
+			}
+			out = append(out, " "+lead+"  "+attnSt.Render(l))
+		}
+	}
+	if len(warns) > 0 {
+		out = append(out, "")
+	}
 	if len(m.messages) == 0 {
+		if len(warns) > 0 {
+			return out
+		}
 		return append(out, dim.Render(" no errors or flashes yet"))
 	}
-	const stamp = "15:04:05"
 	for i := len(m.messages) - 1; i >= 0; i-- {
 		msg := m.messages[i]
 		for j, l := range strings.Split(ansi.Wrap(msg.text, max(10, width-len(stamp)-4), ""), "\n") {
@@ -84,6 +126,8 @@ func (m *Model) showMessages() tea.Cmd {
 	m.unread = 0
 	return m.openPager(m.messageLines)
 }
+
+func padRight(s string, n int) string { return s + strings.Repeat(" ", max(0, n-ansi.StringWidth(s))) }
 
 // toastLines is a fresh flash as a card for a pane w wide: an accent bar
 // down its left and the text wrapped beside it, nothing cut off.

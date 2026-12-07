@@ -15,7 +15,9 @@ import (
 )
 
 // Geometry. The footer is the line that is always there: it names ? and q,
-// a red ! and how many errors view.messages holds unread, and the keys that
+// one ! and how many notices view.messages holds: errors unread and warnings
+// that last (a host unreachable), red while there is an error, amber while
+// only warnings; and the keys that
 // matter for the selected row. A fresh flash is a toast over the foot of the
 // list. The header is what needs you, and is not there when nothing does;
 // an ask card sits above the footer while the selected agent has one open.
@@ -149,8 +151,6 @@ func (m *Model) viewList(w, h int) string {
 			lines = append(lines, m.renderItem(r.item, cw, i == m.cursor))
 		case r.spacer:
 			lines = append(lines, "")
-		case r.note != "":
-			lines = append(lines, dim.Render(ansi.Truncate("     · "+r.note, cw, "…")))
 		}
 	}
 	for len(lines) < h {
@@ -525,12 +525,20 @@ func (m *Model) viewFooter() string {
 	if m.pendingKey != "" {
 		return ansi.Truncate(m.viewPending(), m.width, "…")
 	}
-	if m.unread > 0 {
-		label := "errors"
-		if m.unread == 1 {
-			label = "error"
+	if n := m.unread + len(m.warnings()); n > 0 {
+		// One notice for both: red while an error is unread, amber while
+		// only warnings last, named for what it holds.
+		st, word := errSt, "error"
+		switch {
+		case m.unread == 0:
+			st, word = attnSt, "warning"
+		case m.unread < n:
+			word = "notice"
 		}
-		keys += "  " + errSt.Bold(true).Render("!") + " " + errSt.Render(fmt.Sprintf("%d %s", m.unread, label))
+		if n > 1 {
+			word += "s"
+		}
+		keys += "  " + st.Bold(true).Render("!") + " " + st.Render(fmt.Sprintf("%d %s", n, word))
 	}
 	for _, h := range m.footerHints() {
 		more := "  " + hint(m.cfg.KeyFor(h.id), h.label)
