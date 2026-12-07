@@ -194,7 +194,10 @@ func Default() Config {
 		Profiles: map[string]Profile{
 			"claude": {Command: []string{"claude"}, Resume: []string{"claude", "--continue"}, ResumeSession: []string{"claude", "--resume", "{session}"}, Interrupt: []string{"Escape"},
 				Models: []string{"claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"}},
-			"codex": {Command: []string{"codex"}, Resume: []string{"codex", "resume", "--last"}, Interrupt: []string{"Escape"}},
+			// --no-daemon: Codex otherwise runs turns, and its hooks, in a shared
+			// background server with the environment of whichever pane started it,
+			// so egdir-notify could not tell which window a hook is for.
+			"codex": {Command: []string{"codex", "--no-daemon"}, Resume: []string{"codex", "resume", "--last", "--no-daemon"}, Interrupt: []string{"Escape"}},
 			"shell": {Command: []string{}, Interrupt: []string{"C-c"}},
 		},
 		Defaults: Defaults{Profile: "claude"},

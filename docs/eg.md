@@ -572,7 +572,10 @@ is never `waiting`. Its profile is not shipped; `examples/eg.toml` has it.
 
 Codex reports through the same hook too: it sends Claude Code's events in
 Claude Code's shape, without Notification, so a Codex window is `waiting`
-only at a PermissionRequest. `eg hooks`, on a machine with `~/.codex` (or
+only at a PermissionRequest. The profile runs `codex --no-daemon`: Codex
+otherwise runs its turns and hooks in a shared background server that has
+the environment of whichever pane started it, so the hook could not name
+its window. `eg hooks`, on a machine with `~/.codex` (or
 `$CODEX_HOME`), adds `egdir-notify` to its `hooks.json` and records each
 entry as trusted in `config.toml` (`[hooks.state."<file>:<event>:<i>:<j>"]
 trusted_hash`, Codex's hash of the entry), so Codex runs it without the
