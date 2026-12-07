@@ -108,9 +108,11 @@ resume_session = ["claude", "--resume", "{session}"]
 interrupt      = ["Escape"]
 models         = ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"]
 
+# --no-daemon keeps Codex's hooks in its own pane, where egdir-notify can see
+# which window it is; the shared background server has some other pane's env.
 [profiles.codex]
-command   = ["codex"]
-resume    = ["codex", "resume", "--last"]
+command   = ["codex", "--no-daemon"]
+resume    = ["codex", "resume", "--last", "--no-daemon"]
 interrupt = ["Escape"]
 
 # rude reports its state through ~/.rude/egdir.ts, which `eg hooks` installs.
