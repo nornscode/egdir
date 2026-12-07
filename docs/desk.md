@@ -645,8 +645,11 @@ list by place is gone, and `[tmux] sidebar` is read and ignored.
   columns, running `eg panel`; eg writes what it shows to a file. For the
   selected thread it shows its repositories with lines added and removed
   against main (`thread.stat`, read on selection, again after five
-  seconds or an agent's Stop), the pull request from its branch in each
-  repository, whoever opened it (`thread.prs`, gh on the host: open,
+  seconds or an agent's Stop), its pull requests, open ones first: the one
+  from the branch each worktree has out, and the thread's own branch,
+  whoever opened them, and every one its agents opened with `gh pr create`
+  from any branch, read from their transcripts and kept on the thread
+  (`thread.prs`, gh on the host: open,
   draft, merged, or closed, checks passed ✓, failed ✗, and running ●, and
   the review; read on selection, again after a minute or a Stop, kept by
   the supervisor for 30 seconds), its agents, its shells, its services,

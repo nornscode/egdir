@@ -113,6 +113,7 @@ func (s *Service) ThreadPR(ctx context.Context, p proto.ThreadPRParams) (proto.T
 	if len(opened) > 0 {
 		t.PRs = mergePRs(t.PRs, opened)
 		s.putThread(ctx, t)
+		forgetPRs(s, t.ID)
 	}
 	switch {
 	case len(failed) > 0:

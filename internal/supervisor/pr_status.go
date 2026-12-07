@@ -1,15 +1,20 @@
 package supervisor
 
 // Pull request status for the panel: `thread.prs`. For each repository of
-// the thread, gh is asked for the pull request whose head is the thread's
-// branch, whoever opened it, and its state, review, and checks are
-// summed up. A repository without one, or a host without gh, says nothing.
-// Readings are kept for prTTL, so every desk polling one thread costs
-// GitHub one call per repository at most that often.
+// the thread, gh is asked for the pull request whose head is the branch its
+// worktree has out now, and the thread's own branch when that differs; then
+// for each pull request the thread's agents opened (read from their
+// transcripts, model.Thread.Opened) or thread.pr opened, whatever branch it
+// came from. Its state, review, and checks are summed up. A repository
+// without one, or a host without gh, says nothing. Readings are kept for
+// prTTL, so every desk polling one thread costs GitHub one call per pull
+// request at most that often; a merged or closed one is read once.
 
 import (
 	"context"
 	"encoding/json"
+	pathpkg "path"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -27,10 +32,17 @@ type prReading struct {
 var (
 	prCacheMu sync.Mutex
 	prCache   = map[*Service]map[string]prReading{}
+	prDone    = map[*Service]map[string]proto.PRStatus{} // merged or closed, by URL: they do not change
 )
 
-// ThreadPRs reads the pull requests open, merged, or closed from the
-// thread's branch, one per repository at most.
+// forgetPRs makes the thread's next reading ask gh again.
+func forgetPRs(s *Service, threadID string) {
+	prCacheMu.Lock()
+	delete(prCache[s], threadID)
+	prCacheMu.Unlock()
+}
+
+// ThreadPRs reads the thread's pull requests, open ones first.
 func (s *Service) ThreadPRs(ctx context.Context, p proto.ThreadRef) (proto.ThreadPRsResult, *proto.Error) {
 	s.mu.Lock()
 	t, perr := s.resolveThread(p.Thread)
@@ -52,9 +64,13 @@ func (s *Service) ThreadPRs(ctx context.Context, p proto.ThreadRef) (proto.Threa
 		s.mu.Unlock()
 		return proto.ThreadPRsResult{}, perr
 	}
-	id, branch, ws := t.ID, t.Branch, *w
+	id, branch, dir, open, ws := t.ID, t.Branch, t.Dir, t.Open(), *w
 	if branch == "" {
 		branch = t.Name
+	}
+	urls := append([]string{}, t.Opened...)
+	for _, pr := range t.PRs {
+		urls = append(urls, pr.URL)
 	}
 	s.mu.Unlock()
 
@@ -66,23 +82,83 @@ func (s *Service) ThreadPRs(ctx context.Context, p proto.ThreadRef) (proto.Threa
 	prCacheMu.Unlock()
 
 	var res proto.ThreadPRsResult
-	for _, c := range comps {
-		out, err := s.ghIn(ctx, &ws, c.checkout, "pr", "view", branch, "--json", prFields)
-		if err != nil {
-			continue // no pull request, no gh, or no network: nothing to show
-		}
-		if st, ok := parsePRView(c.name, out); ok {
+	seen := map[string]bool{}
+	add := func(st proto.PRStatus) {
+		if !seen[st.URL] {
+			seen[st.URL] = true
 			res.PRs = append(res.PRs, st)
 		}
 	}
+	for _, c := range comps {
+		heads := []string{branch}
+		if open {
+			// The agent may have moved its worktree to a branch of its own.
+			if cur, err := s.gitIn(ctx, &ws, pathpkg.Join(dir, c.name), "rev-parse", "--abbrev-ref", "HEAD"); err == nil && cur != "" && cur != "HEAD" && cur != branch {
+				heads = []string{cur, branch}
+			}
+		}
+		for _, h := range heads {
+			out, err := s.ghIn(ctx, &ws, c.checkout, "pr", "view", h, "--json", prFields)
+			if err != nil {
+				continue // no pull request, no gh, or no network: nothing to show
+			}
+			if st, ok := parsePRView(c.name, out); ok {
+				add(st)
+			}
+		}
+	}
+	for _, u := range urls {
+		if seen[u] {
+			continue
+		}
+		prCacheMu.Lock()
+		done, ok := prDone[s][u]
+		prCacheMu.Unlock()
+		if ok {
+			add(done)
+			continue
+		}
+		repo := prRepo(u)
+		in := comps[0].checkout
+		for _, c := range comps {
+			if c.name == repo {
+				repo, in = c.name, c.checkout
+			}
+		}
+		out, err := s.ghIn(ctx, &ws, in, "pr", "view", u, "--json", prFields)
+		if err != nil {
+			continue
+		}
+		if st, ok := parsePRView(repo, out); ok {
+			add(st)
+		}
+	}
+	sort.SliceStable(res.PRs, func(i, j int) bool { return res.PRs[i].State == "open" && res.PRs[j].State != "open" })
 
 	prCacheMu.Lock()
 	if prCache[s] == nil {
 		prCache[s] = map[string]prReading{}
 	}
 	prCache[s][id] = prReading{at: time.Now(), res: res}
+	if prDone[s] == nil {
+		prDone[s] = map[string]proto.PRStatus{}
+	}
+	for _, pr := range res.PRs {
+		if pr.State == "merged" || pr.State == "closed" {
+			prDone[s][pr.URL] = pr
+		}
+	}
 	prCacheMu.Unlock()
 	return res, nil
+}
+
+// prRepo is the repository name in a pull request URL.
+func prRepo(url string) string {
+	parts := strings.Split(strings.TrimPrefix(url, "https://github.com/"), "/")
+	if len(parts) >= 2 {
+		return parts[1]
+	}
+	return url
 }
 
 const prFields = "number,url,title,state,isDraft,reviewDecision,statusCheckRollup"

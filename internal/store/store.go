@@ -78,6 +78,7 @@ func Open(path string) (*Store, error) {
 	_, _ = db.Exec(`ALTER TABLE threads ADD COLUMN prompt TEXT`)
 	_, _ = db.Exec(`ALTER TABLE threads ADD COLUMN profile TEXT`)
 	_, _ = db.Exec(`ALTER TABLE threads ADD COLUMN settled_at INTEGER`)
+	_, _ = db.Exec(`ALTER TABLE threads ADD COLUMN opened TEXT`)
 	_ = os.Chmod(path, 0o600)
 	return &Store{db: db}, nil
 }
@@ -246,6 +247,11 @@ func (s *Store) PutThread(ctx context.Context, t model.Thread) error {
 		b, _ := json.Marshal(t.PRs)
 		prs = string(b)
 	}
+	opened := ""
+	if len(t.Opened) > 0 {
+		b, _ := json.Marshal(t.Opened)
+		opened = string(b)
+	}
 	reviewed := ""
 	if len(t.Reviewed) > 0 {
 		b, _ := json.Marshal(t.Reviewed)
@@ -258,18 +264,18 @@ func (s *Store) PutThread(ctx context.Context, t model.Thread) error {
 	if t.Planned {
 		planned = 1
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO threads(id,workspace_id,name,branch,dir,components,created_at,closed_at,session,prs,reviewed,reviewed_at,held,note,planned,prompt,profile,settled_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET workspace_id=excluded.workspace_id, name=excluded.name,
+	_, err := s.db.ExecContext(ctx, `INSERT INTO threads(id,workspace_id,name,branch,dir,components,created_at,closed_at,session,prs,reviewed,reviewed_at,held,note,planned,prompt,profile,settled_at,opened)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET workspace_id=excluded.workspace_id, name=excluded.name,
 		branch=excluded.branch, dir=excluded.dir, components=excluded.components, closed_at=excluded.closed_at, session=excluded.session, prs=excluded.prs,
 		reviewed=excluded.reviewed, reviewed_at=excluded.reviewed_at, held=excluded.held, note=excluded.note,
-		planned=excluded.planned, prompt=excluded.prompt, profile=excluded.profile, settled_at=excluded.settled_at`,
+		planned=excluded.planned, prompt=excluded.prompt, profile=excluded.profile, settled_at=excluded.settled_at, opened=excluded.opened`,
 		t.ID, t.WorkspaceID, t.Name, t.Branch, t.Dir, string(comps), t.CreatedAt.Unix(), unix(t.ArchivedAt), t.Session, prs,
-		reviewed, unix(t.ReviewedAt), held, t.Note, planned, t.Prompt, t.Profile, unix(t.SettledAt))
+		reviewed, unix(t.ReviewedAt), held, t.Note, planned, t.Prompt, t.Profile, unix(t.SettledAt), opened)
 	return err
 }
 
 func (s *Store) Threads(ctx context.Context) ([]model.Thread, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,workspace_id,name,branch,dir,components,created_at,closed_at,session,prs,reviewed,reviewed_at,held,note,planned,prompt,profile,settled_at FROM threads ORDER BY workspace_id, name`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,workspace_id,name,branch,dir,components,created_at,closed_at,session,prs,reviewed,reviewed_at,held,note,planned,prompt,profile,settled_at,opened FROM threads ORDER BY workspace_id, name`)
 	if err != nil {
 		return nil, err
 	}
@@ -277,10 +283,10 @@ func (s *Store) Threads(ctx context.Context) ([]model.Thread, error) {
 	var out []model.Thread
 	for rows.Next() {
 		var t model.Thread
-		var comps, session, prs, reviewed, note, prompt, profile sql.NullString
+		var comps, session, prs, reviewed, note, prompt, profile, opened sql.NullString
 		var created int64
 		var closed, reviewedAt, held, planned, settled sql.NullInt64
-		if err := rows.Scan(&t.ID, &t.WorkspaceID, &t.Name, &t.Branch, &t.Dir, &comps, &created, &closed, &session, &prs, &reviewed, &reviewedAt, &held, &note, &planned, &prompt, &profile, &settled); err != nil {
+		if err := rows.Scan(&t.ID, &t.WorkspaceID, &t.Name, &t.Branch, &t.Dir, &comps, &created, &closed, &session, &prs, &reviewed, &reviewedAt, &held, &note, &planned, &prompt, &profile, &settled, &opened); err != nil {
 			return nil, err
 		}
 		if reviewed.String != "" {
@@ -293,6 +299,9 @@ func (s *Store) Threads(ctx context.Context) ([]model.Thread, error) {
 		}
 		if prs.String != "" {
 			_ = json.Unmarshal([]byte(prs.String), &t.PRs)
+		}
+		if opened.String != "" {
+			_ = json.Unmarshal([]byte(opened.String), &t.Opened)
 		}
 		t.Session = session.String
 		// The closed_at column holds ArchivedAt: archiving was called closing.

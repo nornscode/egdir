@@ -72,6 +72,7 @@ type Thread struct {
 	Components  []string  `json:"components,omitempty"`
 	Session     string    `json:"session,omitempty"` // the agent's last Claude session id, so the thread can be resumed after its windows are gone
 	PRs         []PR      `json:"prs,omitempty"`     // pull requests thread.pr opened from the branch, one per repository; the row shows ↗
+	Opened      []string  `json:"opened,omitempty"`  // pull request URLs its agents opened, from whatever branch, read from their transcripts
 	CreatedAt   time.Time `json:"created_at"`
 	// Settling says the work is done: the thread's windows and services
 	// stop, its worktrees and branch stay to read, review, and push.

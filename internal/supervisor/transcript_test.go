@@ -279,3 +279,24 @@ func TestPollTranscriptsManaged(t *testing.T) {
 		t.Fatalf("offset not kept: %s", last)
 	}
 }
+
+// The tailer keeps on the agent's thread a pull request it opened.
+func TestPollTranscriptsRecordsOpenedPRs(t *testing.T) {
+	ctx := context.Background()
+	svc, home := transcriptService(t)
+	cwd := "/home/dev/threads/fix/demo"
+	svc.threads["th_1"] = &model.Thread{ID: "th_1", WorkspaceID: "main", Name: "fix", Branch: "fix"}
+	svc.agents["ag_1"] = &model.Agent{ID: "ag_1", WorkspaceID: "main", ThreadID: "th_1", Name: "fix/claude", Dir: cwd, ExternalSession: "sess-1", Lifecycle: model.LifecycleLive}
+	path := transcript.Path(home, cwd, "sess-1")
+	appendFile(t, path, userLine+`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t9","name":"Bash","input":{"command":"git switch -c other && gh pr create --fill"}}]},"uuid":"p1"}`+"\n")
+	svc.pollTranscripts(ctx)
+	if got := svc.threads["th_1"].Opened; len(got) != 0 {
+		t.Fatalf("opened before the result: %q", got)
+	}
+	result := `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t9","content":"https://github.com/o/demo/pull/7"}]},"uuid":"p2"}` + "\n"
+	appendFile(t, path, result+result)
+	svc.pollTranscripts(ctx)
+	if got := svc.threads["th_1"].Opened; len(got) != 1 || got[0] != "https://github.com/o/demo/pull/7" {
+		t.Fatalf("opened: %q", got)
+	}
+}
