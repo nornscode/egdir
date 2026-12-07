@@ -64,6 +64,9 @@ func (m *Model) lastError() string {
 func (m *Model) warnings() []string {
 	var out []string
 	for _, e := range m.envs {
+		if e.Off {
+			continue
+		}
 		switch e.Err {
 		case "", "connecting":
 		case "unreachable":
@@ -96,11 +99,18 @@ func (m *Model) messageLines(width int) []string {
 			out = append(out, " "+lead+"  "+attnSt.Render(l))
 		}
 	}
-	if len(warns) > 0 {
+	pinned := len(warns) > 0
+	for _, e := range m.envs {
+		if e.Off {
+			out = append(out, " "+dim.Render(padRight("off", len(stamp))+"  "+e.Name+" is off; eg host on "+e.Name+" or the palette turns it on"))
+			pinned = true
+		}
+	}
+	if pinned {
 		out = append(out, "")
 	}
 	if len(m.messages) == 0 {
-		if len(warns) > 0 {
+		if pinned {
 			return out
 		}
 		return append(out, dim.Render(" no errors or flashes yet"))

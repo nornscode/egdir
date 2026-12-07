@@ -71,6 +71,7 @@ type Host struct {
 	Box    *remote.Target // nil for this machine
 	Err    string         // that it is unreachable or connecting, if it is
 	Redial func() (*client.Client, error)
+	Off    bool // turned off (eg host off): not dialed, shown, or warned about
 }
 
 // unreachable marks a host as such. It is a warning, pinned atop the
@@ -176,11 +177,12 @@ type Model struct {
 	mode               mode
 	focus              focus
 	pendingKey         string
-	column             bool   // eg's pane is folded to a column on the desk
-	wide               int    // its width before it folded
-	stageAsked         bool   // the stage has been asked for (stage.go)
-	stage              string // the stage's pane beside eg, "" in a shared window or before the answer
-	prefsPath          string // where column and wide are remembered; "" remembers nothing
+	column             bool                              // eg's pane is folded to a column on the desk
+	wide               int                               // its width before it folded
+	stageAsked         bool                              // the stage has been asked for (stage.go)
+	stage              string                            // the stage's pane beside eg, "" in a shared window or before the answer
+	prefsPath          string                            // where column and wide are remembered; "" remembers nothing
+	saveHostOff        func(name string, off bool) error // remembers a host off or on; nil remembers nothing
 	resizePane         func(pane string, width int) error
 	popup              func(client proto.ClientInfo, lines []string) error   // help over the whole window; nil draws it in eg's pane
 	windowWidth        func(client proto.ClientInfo) int                     // the client's width, the popup's bound; nil is eg's own
@@ -302,13 +304,14 @@ func Run(cfg config.Config, envs []Host) error {
 	m.popup = popupTmux(cfg.Tmux.SocketName)
 	m.modal = modalTmux(cfg.Tmux.SocketName)
 	m.windowWidth = windowWidthTmux(cfg.Tmux.SocketName)
+	m.saveHostOff = cfg.SetHostOff
 	for i, e := range envs {
 		ev := &env{Host: e, idx: i}
 		if e.Box == nil {
 			ev.client = tmuxClient(cfg)
 		}
 		m.envs = append(m.envs, ev)
-		if e.Err != "" && e.Err != "connecting" {
+		if !e.Off && e.Err != "" && e.Err != "connecting" {
 			m.unreachable(ev, e.Err)
 		}
 	}
@@ -408,6 +411,9 @@ func tmuxClient(cfg config.Config) proto.ClientInfo {
 func (m *Model) Init() tea.Cmd {
 	cmds := []tea.Cmd{tick()}
 	for _, e := range m.envs {
+		if e.Off {
+			continue
+		}
 		if e.Client == nil && e.Redial != nil {
 			idx := e.idx
 			cmds = append(cmds, func() tea.Msg { return redialNow{idx} })
@@ -1473,7 +1479,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(m.keepDeskWidth(), panel, m.refitDrawer(), m.ensureSides())
 	case stateMsg:
-		if msg.env < len(m.envs) {
+		if msg.env < len(m.envs) && !m.envs[msg.env].Off {
 			m.envs[msg.env].state = msg.st
 			m.envs[msg.env].Err = ""
 		}
@@ -1487,6 +1493,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		e, ev := m.envs[msg.env], msg.ev
+		if e.Off {
+			return m, nil
+		}
 		switch ev.Type {
 		case "extras":
 			if ev.Extras != nil && !extrasEqual(e.state.Extras, ev.Extras) {
@@ -1508,6 +1517,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		e := m.envs[msg.env]
+		if e.Off {
+			return m, nil
+		}
 		e.Err = "connection lost; reconnecting"
 		m.rebuild()
 		m.setFlash(e.Name + ": connection lost; reconnecting")
@@ -1524,7 +1536,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		e := m.envs[msg.env]
-		if e.Client != nil || e.Redial == nil {
+		if e.Off || e.Client != nil || e.Redial == nil {
 			return m, nil
 		}
 		redial, idx := e.Redial, e.idx
@@ -1537,6 +1549,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		e := m.envs[msg.env]
+		if e.Off {
+			if msg.c != nil {
+				msg.c.Close()
+			}
+			return m, nil
+		}
 		if msg.err != nil {
 			m.unreachable(e, msg.err.Error())
 			m.rebuild()

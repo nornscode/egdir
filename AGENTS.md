@@ -50,7 +50,8 @@ workspaces, threads, and windows with their reported state, grouped with a
 heading only where a level has more than one member, `eg attention` the ones
 that need a person, `eg focus AGENT` hands the client to a pane, `eg launch
 THREAD [-p PROFILE]` adds an agent to a thread (outside one only on the
-box's `main`, with `-w main`), `eg resume`, `eg interrupt`, `eg send`, `eg peek`, `eg event`, `eg log AGENT`
+box's `main`, with `-w main`), `eg resume`, `eg interrupt`, `eg send`, `eg peek`, `eg event`, `eg host off|on NAME`
+(stop or start dialing a box that is turned off), `eg log AGENT`
 (its conversation, from the transcript, a subagent's lines folded under its
 call; `-a` prints them). `eg workspace new NAME [--dir DIR]
 [URL|PATH...]` makes a workspace: a folder with each URL cloned and each path

@@ -108,7 +108,11 @@ leaves `session` out.
 Configure hosts as `[hosts.NAME]` tables (`examples/eg.toml`): `ssh` is
 how a box is reached and is left out for this machine. Without the table
 there is one host, this machine, `local`. `n` jumps to the next window
-that needs you.
+that needs you. A box that is turned off is `eg host off NAME` (or
+`host.power` in the palette): eg stops dialing it and neither lists it
+nor warns that it is unreachable, until `eg host on NAME`; `eg host`
+lists which are off. The choice is kept beside the socket, not in
+`eg.toml`.
 
 Upgrading from before 2026-10-31: `[environments.NAME]` is now
 `[hosts.NAME]` and its `host =` is `ssh =`; `[remote] host` is
