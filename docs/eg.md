@@ -333,7 +333,7 @@ palette by its id, where `[keys]` in eg.toml can bind it.
 | `t`            | a new thread, in the launcher: which workspace (the selected thread's first; one alone is not asked), then its name, then its agent's profile, model, and first message: worktrees and the agent |
 | `s`            | the thread's shell, `<thread>/shell` in its first worktree, onto the desk with the keys in it; opened first when it has none, with the ports and database URLs of the services the thread owns (`thread.shell`, `eg thread shell THREAD`); into the drawer's live shell when that shows it |
 | `/`            | filter by workspace, thread, agent, state, directory      |
-| `\|` `_`       | fold the panel; fold or open the drawer, the thread's live shell under the stage |
+| `\|` `_`       | open or fold the panel (folded at first); fold or open the drawer, the thread's live shell under the stage |
 | `l` `h`        | into the panel and back                                   |
 | `:` `ctrl+p`, `?` | the palette; help                                     |
 | `q`            | quit; agents keep running. From a terminal eg opened its tmux in, quitting also leaves that tmux, so you are back where you started; a client attached by hand stays |

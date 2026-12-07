@@ -292,7 +292,7 @@ func Run(cfg config.Config, envs []Host) error {
 	m.prefsPath = filepath.Join(filepath.Dir(cfg.Paths.Socket), "tui.json")
 	p := readPrefs(m.prefsPath)
 	m.column, m.wide = p.Column, p.Wide
-	m.panelOff = p.PanelOff
+	m.panelOff = !p.PanelOpen
 	m.drawerUp = p.DrawerOpen
 	m.openPanel = openPanelTmux(cfg.Tmux.SocketName)
 	m.openShell = openShellTmux(cfg.Tmux.SocketName)
