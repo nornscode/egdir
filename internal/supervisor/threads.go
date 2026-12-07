@@ -689,10 +689,15 @@ func (s *Service) threadView(t *model.Thread) proto.ThreadView {
 	return v
 }
 
+// paneTools are tools whose PermissionRequest is not a yes or no: Claude
+// shows its own choices, so they are answered in the pane, never with
+// allow and deny keys.
+var paneTools = map[string]bool{"AskUserQuestion": true, "ExitPlanMode": true}
+
 // askOf describes what a waiting agent waits on, from its last hook report:
-// a permission when the report named a tool, a question when a Notification
-// carried a message, otherwise something only the pane shows. An agent that
-// is not waiting has no ask.
+// a permission when the report named a tool, a question when the tool asks
+// one of its own or a Notification carried a message, otherwise something
+// only the pane shows. An agent that is not waiting has no ask.
 func askOf(a model.Agent, activity model.Activity) *proto.Ask {
 	if activity != model.ActivityWaiting {
 		return nil
@@ -700,6 +705,11 @@ func askOf(a model.Agent, activity model.Activity) *proto.Ask {
 	o := a.Observation
 	ask := &proto.Ask{Kind: "other", Tool: o.Tool, Input: o.ToolInput, Message: o.Message}
 	switch {
+	case paneTools[o.Tool]:
+		ask.Kind = "question"
+		if o.ToolInput != "" {
+			ask.Message = o.ToolInput
+		}
 	case o.Tool != "":
 		ask.Kind = "permission"
 	case o.Event == "Notification" && o.Message != "":

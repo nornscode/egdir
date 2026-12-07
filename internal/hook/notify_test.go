@@ -49,6 +49,10 @@ func TestHookCarriesThreadAndPermissionTool(t *testing.T) {
 	if body["tool_input"] != "/a/b.go" {
 		t.Fatalf("file tool input: %v", body["tool_input"])
 	}
+	body = runHook(t, home, nil, `{"hook_event_name":"PermissionRequest","tool_name":"AskUserQuestion","tool_input":{"questions":[{"header":"Cleanup","question":"Which kind of cleanup?","options":[]}]}}`)
+	if body["tool_input"] != "Which kind of cleanup?" {
+		t.Fatalf("question tool input: %v", body["tool_input"])
+	}
 	// Other events carry no tool, and a window outside any thread has no thread.
 	body = runHook(t, home, nil, `{"hook_event_name":"Stop"}`)
 	if body["thread"] != nil || body["tool"] != nil || body["tool_input"] != nil {

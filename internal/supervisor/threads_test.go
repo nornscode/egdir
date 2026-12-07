@@ -139,6 +139,12 @@ func TestThreadOpensJoinsSettlesAndArchives(t *testing.T) {
 	if a, _ = svc.Agent("main/fix-login/agent"); a.Ask == nil || a.Ask.Kind != "question" || a.Ask.Tool != "" {
 		t.Fatalf("question ask: %+v", a.Ask)
 	}
+	// AskUserQuestion comes as a PermissionRequest, but its answers are Claude's
+	// own choices, so it is a question with the question as its message.
+	_ = svc.Report(ctx, proto.ReportParams{Window: "fix-login/agent", Event: "PermissionRequest", Tool: "AskUserQuestion", ToolInput: "Which kind of cleanup?", At: at.Add(3500 * time.Millisecond)})
+	if a, _ = svc.Agent("main/fix-login/agent"); a.Ask == nil || a.Ask.Kind != "question" || a.Ask.Message != "Which kind of cleanup?" {
+		t.Fatalf("AskUserQuestion ask: %+v", a.Ask)
+	}
 	_ = svc.Report(ctx, proto.ReportParams{Window: "fix-login/agent", Event: "Stop", At: at.Add(4 * time.Second)})
 	a, _ = svc.Agent("main/fix-login/agent")
 	tv = threadNamed(t, svc, "fix-login")
