@@ -364,7 +364,8 @@ agents by hand:
 
 - Every act of making opens the centre launcher, the popup `:` uses,
   never the one-line prompt at the bottom: `C` asks a name, then
-  repositories; `t` asks a thread's name; `A` on a thread asks the
+  repositories; `t` asks for the prompt, then workspace and model, deriving
+  the thread name from the prompt; `A` on a thread asks the
   agent's profile (claude, codex, pi, amp: the configured ones), then
   its model (the profile's models, its default first, so Opus, Fable, Sonnet,
   or Haiku is chosen before anything starts and passed as `--model`), then an
