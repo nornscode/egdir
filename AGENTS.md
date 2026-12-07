@@ -147,7 +147,7 @@ The box configures itself through its own repo. Edit under `~/.egdir`, run `egdi
 - `egdir apply` must stay idempotent and must never restart the tmux server; everyone's sessions live in it.
 - Secrets stay in `~/.config/egdir/env`, never in the repo.
 - The things that apply live changes are `box/install.sh`, `box/egdir`, `box/tmux.conf`, `box/claude/`.
-- Keep this page true. It is `egdir llms`, `man egdir`, and the global instructions every Claude session on the box reads.
+- Keep this page true. It is `egdir llms`, `man egdir`, and the global instructions every Claude and Codex session on the box reads (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`). The hook adds a few lines on each Claude session's start under eg saying which window, workspace, and thread it is in.
 
 ## From outside the box
 

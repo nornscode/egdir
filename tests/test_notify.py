@@ -19,7 +19,8 @@ class NotifyTests(unittest.TestCase):
     def hook(self, **fields):
         result = subprocess.run([NOTIFY], input=json.dumps(fields), text=True, capture_output=True, env=self.env)
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "")
+        if fields.get("hook_event_name") != "SessionStart":  # SessionStart says where the agent runs
+            self.assertEqual(result.stdout, "")
         return json.loads((Path(self.temp.name) / ".local/state/egdir/events/norns.json").read_text())
 
     def test_states_follow_the_agents_hooks(self):
