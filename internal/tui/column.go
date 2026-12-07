@@ -20,8 +20,9 @@ import (
 type prefs struct {
 	Column bool `json:"column,omitempty"`
 	Wide   int  `json:"wide,omitempty"` // eg's width before it folded
-	// PanelOff folds the panel at the right of the desk to a strip (panel.go).
-	PanelOff bool `json:"panel_off,omitempty"`
+	// PanelOpen opens the panel at the right of the desk; folded to a strip
+	// is the default (panel.go).
+	PanelOpen bool `json:"panel_open,omitempty"`
 	// DrawerOpen opens the drawer, the thread's shell under the stage (drawer.go).
 	DrawerOpen bool `json:"drawer_open,omitempty"`
 }

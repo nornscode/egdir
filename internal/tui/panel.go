@@ -7,9 +7,9 @@ package tui
 // it and writes the lines to a file; the pane runs eg panel, which shows
 // the file. eg owns the keys: l or → moves the cursor into the panel, j and
 // k move within it, and the desk follows it there as it does in the list;
-// h or ← comes back. | folds it to a strip of what it holds, a mark and a
-// count for each part, and opens it again, remembered; l opens a folded
-// one. It is not opened when the window is too narrow for the list, the
+// h or ← comes back. It starts folded to a strip of what it holds, a mark
+// and a count for each part; | opens it and folds it again, remembered; l
+// opens a folded one. It is not opened when the window is too narrow for the list, the
 // stage, and the panel.
 
 import (
@@ -418,7 +418,7 @@ func (m *Model) togglePanel() tea.Cmd {
 		m.inPanel = false
 	}
 	p := readPrefs(m.prefsPath)
-	p.PanelOff = m.panelOff
+	p.PanelOpen = !m.panelOff
 	writePrefs(m.prefsPath, p)
 	if m.panelPane == "" {
 		return m.ensurePanel()

@@ -657,9 +657,9 @@ list by place is gone, and `[tmux] sidebar` is read and ignored.
   it: pulls and releases swap the stage, so it never moves.
 - eg keeps the one cursor: `l` or `→` moves it into the panel, `j` and
   `k` within it, `h` or `←` back. The desk follows it there as in the
-  list. `|` folds the panel to a 4-column strip, a mark and a count for
-  its diff, its pull requests (↗ over ✗, ●, ✓, or their count), agents,
-  shells, and services, and opens it again, remembered;
+  list. The panel starts folded to a 4-column strip, a mark and a count
+  for its diff, its pull requests (↗ over ✗, ●, ✓, or their count),
+  agents, shells, and services; `|` opens it and folds it again, remembered;
   `l` opens a folded one. It does not open when
   the window cannot hold the list, a stage of 40, and the panel.
 - The drawer is the selected thread's shell, live, and nothing else.
