@@ -15,10 +15,15 @@ agent said, never what the screen looks like:
   SessionEnd         done      the session ended
   PostToolUse        (none)    a heartbeat: the agent is alive, and nothing more
 
-Other events keep the last state. A heartbeat goes to its own file, <window>.beat, so it
-never replaces the window's last event, and to nobody else. A thread's window has a slash in
-its name, THREAD/claude, so in a file's name '%' is %25 and '/' is %2F (file_name). Never
-fails the hook, prints nothing on stdout.
+Other events keep the last state. On SessionStart under eg (eg or a managed workspace started
+the agent, or it runs in tmux on an egdir box), stdout is a few lines that Claude Code adds to
+the session's context: the window, workspace, thread, the thread's other windows, and where
+to read more (context). It is printed again on resume, /clear and compaction.
+
+A heartbeat goes to its own file, <window>.beat, so it never replaces the window's last
+event, and to nobody else. A thread's window has a slash in its name, THREAD/claude, so in a
+file's name '%' is %25 and '/' is %2F (file_name). Never fails the hook, and prints nothing
+on stdout but that context.
 """
 import json
 import os
@@ -85,6 +90,52 @@ def workspace_name():
     if not (os.environ.get("TMUX") or os.environ.get("TMUX_PANE")):
         return ""
     return pane_format("#{?#{@eg_home},#{@eg_home},#{session_name}}")
+
+
+def under_eg():
+    """Whether eg started this agent: it sets $EGDIR_WINDOW, a managed workspace sets
+    $EGDIR_WORKSPACE, and on the box (~/.egdir) every tmux window is egdir's."""
+    if os.environ.get("EGDIR_WINDOW") or os.environ.get("EGDIR_WORKSPACE"):
+        return True
+    return bool(os.environ.get("TMUX")) and (Path.home() / ".egdir").is_dir()
+
+
+def thread_windows(thread):
+    """The windows of a thread in the pane's session, THREAD/PROFILE, as tmux names them."""
+    sock = ["-S", tmux_socket()] if tmux_socket() else []
+    target = ["-t", os.environ["TMUX_PANE"]] if os.environ.get("TMUX_PANE") else []
+    try:
+        out = subprocess.run(["tmux", *sock, "list-windows", *target, "-F", "#W"], capture_output=True, text=True,
+                             timeout=3).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [w for w in out.split() if w.startswith(thread + "/")]
+
+
+def context(window, workspace, cwd):
+    """What a session started under eg is told about where it runs, the way an editor tells
+    Claude it runs inside it: plain lines, said once per start, resume, clear or compaction."""
+    lines = ["You are running under eg, the harness that runs coding agents as tmux windows."]
+    where = [f"window {window}"] if window else []
+    if workspace:
+        where.append(f"workspace {workspace}")
+    thread = window.split("/")[0] if "/" in window else ""
+    if thread:
+        where.append(f"thread {thread}")
+    if where:
+        lines.append("You are in " + ", ".join(where) + (f", in {cwd}." if cwd else "."))
+    if thread:
+        lines.append(f"A thread is a branch with a worktree per repository; its windows are named {thread}/PROFILE.")
+        others = [w for w in thread_windows(thread) if w != window]
+        if others:
+            lines.append("Other windows in this thread: " + ", ".join(others) + ".")
+    lines.append("Others can see your state (working, waiting, idle) and read your pane; a person may pull it beside eg.")
+    lines.append("`eg ls` lists the agents; `eg peek AGENT` reads one and `eg send AGENT TEXT` types to it; read first.")
+    if (Path.home() / ".egdir").is_dir():
+        lines.append("This is an egdir box: `egdir llms` is the full guide.")
+    else:
+        lines.append("`eg help` lists the commands.")
+    return "\n".join(lines)
 
 
 def state_of(event, hook, previous):
@@ -187,6 +238,8 @@ def main():
         events.mkdir(parents=True, exist_ok=True)
         (events / f"{file_name(window)}.json").write_text(json.dumps(body) + "\n")
     push_eg(events.parent / "eg.sock", body)
+    if event == "SessionStart" and under_eg():
+        print(context(window, body["workspace"] or "", hook.get("cwd") or ""), flush=True)
     settings = {**env_file(), **os.environ}
     url = settings.get("EGDIR_NOTIFY_URL")
     if url and event in FORWARD:

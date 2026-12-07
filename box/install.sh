@@ -76,6 +76,9 @@ managed_block() { # file source start end
 
 # Every Claude session on the box reads ~/.claude/CLAUDE.md; keep the egdir section current.
 managed_block ~/.claude/CLAUDE.md "$ROOT/AGENTS.md" '<!-- egdir:start -->' '<!-- egdir:end -->'
+# Codex reads ~/.codex/AGENTS.md the same way.
+mkdir -p ~/.codex
+managed_block ~/.codex/AGENTS.md "$ROOT/AGENTS.md" '<!-- egdir:start -->' '<!-- egdir:end -->'
 
 # tmux: a fresh box gets egdir's tmux.conf; a box with its own keeps it, with egdir's settings
 # appended as a managed block so later lines win where they overlap.

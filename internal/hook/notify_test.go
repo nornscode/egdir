@@ -84,3 +84,39 @@ func TestHookPostToolUseIsAHeartbeat(t *testing.T) {
 		t.Fatalf("beat: %v", beat)
 	}
 }
+
+// A session started under eg is told where it runs on SessionStart, and only
+// then; a session eg did not start hears nothing.
+func TestSessionStartContext(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not installed")
+	}
+	home := t.TempDir()
+	script := filepath.Join(home, "egdir-notify")
+	if err := os.WriteFile(script, Script, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(env []string, input string) string {
+		cmd := exec.Command("python3", script)
+		cmd.Stdin = strings.NewReader(input)
+		cmd.Env = append([]string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "TMUX="}, env...)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	start := `{"hook_event_name":"SessionStart","source":"startup","cwd":"/w/threads/fix/app"}`
+	out := run([]string{"EGDIR_WINDOW=fix/claude", "EGDIR_WORKSPACE=stack"}, start)
+	for _, want := range []string{"under eg", "window fix/claude", "workspace stack", "thread fix", "/w/threads/fix/app", "eg help"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("context lacks %q:\n%s", want, out)
+		}
+	}
+	if out := run([]string{"EGDIR_WINDOW=fix/claude"}, `{"hook_event_name":"Stop"}`); out != "" {
+		t.Errorf("Stop printed %q", out)
+	}
+	if out := run(nil, start); out != "" {
+		t.Errorf("outside eg printed %q", out)
+	}
+}
