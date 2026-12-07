@@ -135,10 +135,10 @@ func run(args []string) error {
 			return err
 		}
 		if len(changed) == 0 {
-			fmt.Println("hooks already installed; Claude Code and rude sessions on this machine report their state to eg")
+			fmt.Println("hooks already installed; Claude Code, Codex, and rude sessions on this machine report their state to eg")
 			return nil
 		}
-		fmt.Println("installed: " + strings.Join(changed, ", ") + "\nnew Claude Code and rude sessions on this machine now report their state to eg")
+		fmt.Println("installed: " + strings.Join(changed, ", ") + "\nnew Claude Code, Codex, and rude sessions on this machine now report their state to eg")
 		return nil
 	case "help", "-h", "--help":
 		fmt.Print(usage)

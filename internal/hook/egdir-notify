@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Claude Code hook: record the window's state for `egdir status` and forward some events to Fulla.
 
-Reads the hook's JSON on stdin. Writes ~/.local/state/egdir/events/<window>.json, where the
+Codex sends the same events in the same shape (no Notification) and rude is taught to, so
+one script serves all three. Reads the hook's JSON on stdin. Writes ~/.local/state/egdir/events/<window>.json, where the
 window is $EGDIR_WINDOW or the tmux window the hook runs in, and names the workspace:
 $EGDIR_WORKSPACE inside a managed one, else the pane's tmux session. The state is what the
 agent said, never what the screen looks like:

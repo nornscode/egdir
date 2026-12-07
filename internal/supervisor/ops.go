@@ -546,6 +546,12 @@ func (s *Service) Launch(ctx context.Context, p proto.LaunchParams) (proto.Agent
 					s.log.Printf("trust for %s: %v", p.Name, err)
 				}
 			}
+			// Codex asks the same question; its answer is for the folder it runs in.
+			if filepath.Base(argv[0]) == "codex" {
+				if err := trustCodexFolder(filepath.Join(codexHome(home), "config.toml"), dir); err != nil {
+					s.log.Printf("trust for %s: %v", p.Name, err)
+				}
+			}
 		}
 	}
 

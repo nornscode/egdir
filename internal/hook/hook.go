@@ -1,5 +1,6 @@
 // Package hook carries egdir-notify, the Claude Code hook that records a
 // window's state, so `eg hooks` can install it on any machine eg runs on.
+// Codex and rude report through the same script.
 package hook
 
 import (
@@ -34,16 +35,65 @@ export default async (rude: any) => {
 // Events the hook listens to; the same set box/claude/settings.json ships.
 var Events = []string{"SessionStart", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop", "SessionEnd", "PostToolUse"}
 
+// CodexEvents are the ones Codex sends that egdir-notify reads. Codex has no
+// Notification; it asks through PermissionRequest.
+var CodexEvents = []string{"SessionStart", "UserPromptSubmit", "PermissionRequest", "Stop", "SessionEnd", "PostToolUse"}
+
 // Install writes the hook to ~/.local/bin/egdir-notify and merges it into
-// ~/.claude/settings.json, keeping whatever else is there. It returns what
-// it changed.
+// ~/.claude/settings.json, and into Codex's hooks.json and rude's init where
+// those are used, keeping whatever else is there. It returns what it changed.
 func Install() ([]string, error) {
 	changed, err := installClaude()
 	if err != nil {
 		return changed, err
 	}
-	more, err := InstallRude()
+	more, err := InstallCodex()
+	changed = append(changed, more...)
+	if err != nil {
+		return changed, err
+	}
+	more, err = InstallRude()
 	return append(changed, more...), err
+}
+
+// CodexHome is where Codex keeps its config: $CODEX_HOME, else ~/.codex.
+func CodexHome() (string, error) {
+	if dir := os.Getenv("CODEX_HOME"); dir != "" {
+		return dir, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".codex"), nil
+}
+
+// InstallCodex merges egdir-notify into Codex's hooks.json when Codex is
+// used here (its home exists), and records it as trusted in Codex's
+// config.toml so Codex runs it without asking (codex_trust.go). Codex takes
+// the same hook shape and payload as Claude Code.
+func InstallCodex() ([]string, error) {
+	dir, err := CodexHome()
+	if err != nil {
+		return nil, err
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return nil, nil
+	}
+	path := filepath.Join(dir, "hooks.json")
+	var changed []string
+	merged, err := mergeHooks(path, CodexEvents)
+	if err != nil {
+		return nil, err
+	}
+	if merged {
+		changed = append(changed, path)
+	}
+	trusted, err := trustCodexHooks(path)
+	if trusted {
+		changed = append(changed, filepath.Join(dir, "config.toml"))
+	}
+	return changed, err
 }
 
 // InstallRude writes the rude extension to ~/.rude/egdir.ts when rude is
@@ -107,10 +157,24 @@ func installClaude() ([]string, error) {
 		changed = append(changed, bin)
 	}
 	settingsPath := filepath.Join(home, ".claude", "settings.json")
+	merged, err := mergeHooks(settingsPath, Events)
+	if err != nil {
+		return changed, err
+	}
+	if merged {
+		changed = append(changed, settingsPath)
+	}
+	return changed, nil
+}
+
+// mergeHooks adds egdir-notify to each event in the "hooks" of the JSON file
+// at path where it is missing, keeping everything else, and says whether it
+// wrote the file.
+func mergeHooks(path string, events []string) (bool, error) {
 	settings := map[string]any{}
-	if b, err := os.ReadFile(settingsPath); err == nil && len(bytes.TrimSpace(b)) > 0 {
+	if b, err := os.ReadFile(path); err == nil && len(bytes.TrimSpace(b)) > 0 {
 		if err := json.Unmarshal(b, &settings); err != nil {
-			return changed, fmt.Errorf("%s: %w", settingsPath, err)
+			return false, fmt.Errorf("%s: %w", path, err)
 		}
 	}
 	hooks, _ := settings["hooks"].(map[string]any)
@@ -118,7 +182,7 @@ func installClaude() ([]string, error) {
 		hooks = map[string]any{}
 	}
 	merged := false
-	for _, ev := range Events {
+	for _, ev := range events {
 		entries, _ := hooks[ev].([]any)
 		if hasHook(entries, "egdir-notify") {
 			continue
@@ -127,18 +191,18 @@ func installClaude() ([]string, error) {
 		hooks[ev] = entries
 		merged = true
 	}
-	if merged {
-		settings["hooks"] = hooks
-		if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
-			return changed, err
-		}
-		b, _ := json.MarshalIndent(settings, "", "  ")
-		if err := os.WriteFile(settingsPath, append(b, '\n'), 0o600); err != nil {
-			return changed, err
-		}
-		changed = append(changed, settingsPath)
+	if !merged {
+		return false, nil
 	}
-	return changed, nil
+	settings["hooks"] = hooks
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return false, err
+	}
+	b, _ := json.MarshalIndent(settings, "", "  ")
+	if err := os.WriteFile(path, append(b, '\n'), 0o600); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func hasHook(entries []any, command string) bool {
