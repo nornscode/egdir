@@ -4,7 +4,8 @@ Status: in progress again, 2026-11-11: A, B, C, G, H, D, E, F, I, J, K and
 the heartbeat are on main; K, L and M are on main; N is open as thread `desk-N` on the box. Each
 slice says below what was built where it differs from the plan.
 The
-reasoning is in [direction.md](direction.md): "Do not build or compete with a
+reasoning is in [direction.md](direction.md) and in
+[landscape.md](landscape.md): "Do not build or compete with a
 multiplexer." This page is the implementation plan and the brief for
 whoever takes a slice, person or agent. Terms are in
 [GLOSSARY.md](../GLOSSARY.md).
@@ -200,7 +201,7 @@ splits over eg's buffers; slice A is the frame.
 
 Not a multiplexer: no terminal emulation in Go, no pane mirror, no
 screen stream. Not a runtime: it runs no model loop. No per-tool
-adapters.
+adapters. The decisions in [landscape.md](landscape.md) stand.
 
 ### The desk is the only mode
 
