@@ -6,7 +6,7 @@ It refuses to be an app. There is no web, desktop, or mobile client. It is not a
 
 Three sentences for someone who knows the field. egdir is the terminal-first HumanLayer: workspaces of several repositories, threads of work you can read, steer, and review, and agents that keep running after the laptop closes. It takes T3 Code's thread as the unit of work, but runs the real agent in a real tmux pane instead of headless behind an app. Everything is tmux, conventions, and one CLI, so a person and an agent drive it the same way.
 
-The nearest alternatives, and the difference from each. Claims about them are from their own pages and are dated in [landscape.md](landscape.md).
+The nearest alternatives, and the difference from each. Claims about them are from their own pages.
 
 - HumanLayer: the same object model, as an IDE and cloud for teams. egdir stays in tmux on your own hosts.
 - T3 Code: the same thread, behind a server and an app that run agents headless. egdir keeps the agent's own terminal.

@@ -47,7 +47,7 @@ if command -v go >/dev/null 2>&1; then
   if [ -d "${CODEX_HOME:-$HOME/.codex}" ] || [ -d ~/.rude ]; then
     ~/.local/bin/eg hooks >/dev/null || echo "warning: eg hooks failed; Codex or rude windows may not report state" >&2
   fi
-  # Its supervisor runs as a service so container agents' questions reach Fulla
+  # Its supervisor runs as a service so agents' state is tracked
   # without anyone opening eg. A daemon started on demand earlier gives way to it.
   cp "$ROOT/box/eg-daemon.service" ~/.config/systemd/user/
   systemctl --user daemon-reload
@@ -118,22 +118,5 @@ systemctl --user daemon-reload
 systemctl --user enable egdir-tmux.service >/dev/null
 systemctl --user is-active egdir-tmux.service >/dev/null || systemctl --user start egdir-tmux.service
 
-# Fulla's host worker: her tools for this box, served under the name egdir. Needs gh logged in (private repo).
-if [ -n "${NORNS_API_KEY:-}" ] && gh auth status >/dev/null 2>&1; then
-  if [ -d ~/.fulla/.git ]; then git -C ~/.fulla pull --ff-only -q; else gh repo clone nornscode/fulla ~/.fulla -- -q; fi
-  (cd ~/.fulla && uv sync -q && uv run fulla-host install --host egdir \
-     --norns-url "${NORNS_URL:?}" --norns-api-key "$NORNS_API_KEY" --fulla-url "${FULLA_URL:?}" \
-     --tmux-sessions main --shell)
-fi
-
-# fulla-host PATH: the shell tool runs egdir, eg, and gh from ~/.local/bin, which a user
-# service does not have on PATH. Add the line once; restart only fulla-host when it changes.
-unit=~/.config/systemd/user/fulla-host.service
-if [ -e "$unit" ] && ! grep -q '^Environment=PATH=' "$unit"; then
-  sed -i 's|^\[Service\]$|[Service]\nEnvironment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin|' "$unit"
-  systemctl --user daemon-reload
-  systemctl --user try-restart fulla-host.service
-fi
-
-gh auth status >/dev/null 2>&1 || echo "gh is not logged in: run 'gh auth login' here, then 'egdir apply' to add fulla-host"
+gh auth status >/dev/null 2>&1 || echo "gh is not logged in: run 'gh auth login' here"
 echo "egdir $(egdir --version | cut -d' ' -f2) ready. Try: egdir doctor; egdir llms"

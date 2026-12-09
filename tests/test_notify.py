@@ -14,7 +14,6 @@ class NotifyTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.env = {**os.environ, "HOME": self.temp.name, "EGDIR_WINDOW": "norns", "TMUX": ""}
-        self.env.pop("EGDIR_NOTIFY_URL", None)
 
     def hook(self, **fields):
         result = subprocess.run([NOTIFY], input=json.dumps(fields), text=True, capture_output=True, env=self.env)
@@ -43,16 +42,13 @@ class NotifyTests(unittest.TestCase):
         events = Path(self.temp.name) / ".local/state/egdir/events"
         self.hook(hook_event_name="UserPromptSubmit")
         before = (events / "norns.json").read_text()
-        # Neither Fulla's URL nor the supervisor's socket hears of it; the listeners stay unconnected.
-        http = socket.create_server(("127.0.0.1", 0))
-        self.addCleanup(http.close)
-        self.env["EGDIR_NOTIFY_URL"] = f"http://127.0.0.1:{http.getsockname()[1]}/hook"
+        # The supervisor's socket does not hear of it; the listener stays unconnected.
         unix = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.addCleanup(unix.close)
         unix.bind(str(events.parent / "eg.sock"))
         unix.listen()
         self.assertEqual(self.hook(hook_event_name="PostToolUse", tool_name="Bash")["event"], "UserPromptSubmit")
-        for listener in (http, unix):
+        for listener in (unix,):
             listener.settimeout(0.05)
             with self.assertRaises(TimeoutError):
                 listener.accept()
@@ -154,7 +150,7 @@ class WorkspaceField(unittest.TestCase):
         self.log = root / "tmux.log"
         self.env = {**os.environ, "HOME": self.temp.name, "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
                     "TMUX": "/tmp/tmux-1000/egtest,123,0", "TMUX_PANE": "%7", "FAKE_TMUX_LOG": str(self.log)}
-        for key in ("EGDIR_WINDOW", "EGDIR_WORKSPACE", "EGDIR_NOTIFY_URL"):
+        for key in ("EGDIR_WINDOW", "EGDIR_WORKSPACE"):
             self.env.pop(key, None)
 
     def hook(self, **fields):

@@ -51,7 +51,7 @@ USAGE
 die() { echo "egdir: $*" >&2; exit 1; }
 RUNTIME=${EGDIR_ROOT:-$ROOT}/box/runtime.py
 runtime() { python3 "$RUNTIME" "$@"; }
-# A target like norns-dev:claude names a window in a managed workspace, else in a tmux session of that name.
+# A target like api-dev:claude names a window in a managed workspace, else in a tmux session of that name.
 workspace_target() { case "$1" in *:*) return 0 ;; *) return 1 ;; esac; }
 need_window() { tmux list-windows -t "$SESSION" -F '#W' 2>/dev/null | grep -qx -- "$1" || die "no window '$1' (egdir status)"; }
 project_dir() { echo "$HOME/projects/$1"; }
@@ -140,14 +140,12 @@ cmd_doctor() {
   check() { if "$@" >/dev/null 2>&1; then echo "ok    $1 ${2:-}"; else echo "FAIL  $1 ${2:-}"; ok=1; fi; }
   check tmux has-session -t "$SESSION"
   check systemctl --user is-active egdir-tmux
-  check systemctl --user is-active fulla-host
   check claude --version
   check gh auth status
   check docker info
   check test -s ~/.config/egdir/env
   check test -L ~/.local/bin/egdir
   check git -C "$ROOT" status --porcelain
-  [ -n "${EGDIR_NOTIFY_URL:-}" ] && echo "ok    hooks -> $EGDIR_NOTIFY_URL" || { echo "FAIL  EGDIR_NOTIFY_URL unset"; ok=1; }
   return $ok
 }
 

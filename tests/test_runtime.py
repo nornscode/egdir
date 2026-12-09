@@ -25,7 +25,7 @@ def recipe(**overrides):
 class RecipeTests(unittest.TestCase):
     def test_shipped_recipes_are_valid(self):
         names = {r.load_recipe(str(p))["name"] for p in r.RECIPES.glob("*.json")}
-        self.assertEqual(names, {"smoke", "smoke-pair", "norns"})
+        self.assertEqual(names, {"smoke", "smoke-pair"})
 
     def test_defaults(self):
         spec = r.validate_recipe(recipe())

@@ -563,7 +563,7 @@ kept as history but never moves an agent backwards. `PostToolUse` is a
 heartbeat, not an event: the hook writes the time to `events/<window>.beat`,
 the supervisor reads it on the same poll, and it counts as a hook event for
 the stuck rule below and nowhere else. It leaves no event row, state,
-attention, line in `eg log`, or notification to Fulla.
+attention, or line in `eg log`.
 
 rude reports through the same hook. `eg hooks`, on a machine with
 `~/.rude`, installs `~/.rude/egdir.ts`, an extension that hands
@@ -588,12 +588,6 @@ its hash it asks once, as it would have. Launching Codex in a thread also
 appends `[projects."<worktree>"] trust_level = "trusted"` to `config.toml`
 unless the folder has a table already, for the same reason Claude Code's
 trust is written. `egdir apply` runs `eg hooks` where Codex or rude is used.
-
-A hook inside a container has no route to Fulla, so the supervisor forwards
-those workspaces' `waiting` reports to `EGDIR_NOTIFY_URL` itself, with the
-hook's own body shape and the window named `workspace:window`, once per
-event. The URL and secret come from `~/.config/egdir/env`. Main's windows
-are not forwarded twice; their hook already does it.
 
 Process health comes from tmux: `live` when pane 0 runs something other than
 a shell, `shell` when it sits at a shell prompt (a plain terminal window, or

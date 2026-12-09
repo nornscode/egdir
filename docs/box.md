@@ -2,8 +2,6 @@
 
 The Linux machine egdir runs on: any machine that stays on, reached over ssh and mosh. Its tmux session `main` holds one window per repository under `~/projects`, each running Claude Code; it is the one workspace that predates threads. Durability is the disk, git, and whatever backs the disk up.
 
-Fulla reaches the box outbound through Norns, so it needs no open port: her `fulla-host` worker runs here and gives her tmux and shell tools, and a hook tells her when a session stops or asks something ([fulla.md](fulla.md)).
-
 ## Set up
 
 On the laptop: `brew install mosh`, `claude setup-token` for the box's Claude token, and a `Host egdir` entry in `~/.ssh/config`.
@@ -13,7 +11,7 @@ cp .env.example .env    # fill it in
 bin/egdir-setup         # pushes secrets, installs packages, clones this repo on the box, installs
 ```
 
-The installer puts in tmux, mosh, gh, Claude Code, the `egdir` CLI, `eg`, the tmux service, and `fulla-host`, and masks sleep. Docker is yours to install. Then `source local/egdir.sh` and run `egdir`, and bind `prefix g` in your local tmux to the mosh line at the bottom of that file. For the laptop's `eg` to show the box, add `[hosts.box]` with its `ssh =` to `~/.config/egdir/eg.toml` (`examples/eg.toml`).
+The installer puts in tmux, mosh, gh, Claude Code, the `egdir` CLI, `eg`, and the tmux service, and masks sleep. Docker is yours to install. Then `source local/egdir.sh` and run `egdir`, and bind `prefix g` in your local tmux to the mosh line at the bottom of that file. For the laptop's `eg` to show the box, add `[hosts.box]` with its `ssh =` to `~/.config/egdir/eg.toml` (`examples/eg.toml`).
 
 ## Access
 

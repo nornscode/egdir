@@ -37,7 +37,7 @@ egdir workspace export --from PATH --to PATH [--include FILE] [--thread NAME]
 egdir workspace <command> ...      the managed-workspace runtime: list, create, start, stop,
                                    claude, windows, tail, send, logs, destroy (workspace --help)
 egdir apply                        pull ~/.egdir and re-run its installer (idempotent, never kills tmux)
-egdir doctor                       check tmux, claude, gh, docker, fulla-host, hooks
+egdir doctor                       check tmux, claude, gh, docker, hooks
 egdir llms                         this page
 ```
 
@@ -155,7 +155,5 @@ The box configures itself through its own repo. Edit under `~/.egdir`, run `egdi
 - Keep this page true. It is `egdir llms`, `man egdir`, and the global instructions every Claude and Codex session on the box reads (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`). The hook adds a few lines on each Claude session's start under eg saying which window, workspace, and thread it is in.
 
 ## From outside the box
-
-Fulla reaches egdir through `fulla-host`, a Norns worker on the box. Her tools are `egdir_tmux_list`, `egdir_tmux_read`, `egdir_tmux_send`, `egdir_tmux_new`, `egdir_tmux_rename`, and with the shell on, `egdir_exec` and the file tools. `egdir_exec egdir status` is the quickest picture. Hook events (a session stopped, Claude asked something) arrive at Fulla as `POST /egdir/hook` with the window name, session id, and message; for agents inside workspace containers the `eg` supervisor forwards the `waiting` ones, named `workspace:window`.
 
 People attach with mosh and `tmux new -A -s main`. Ports on the box reach a laptop through `ssh -L`; nothing on the box is public except ssh.

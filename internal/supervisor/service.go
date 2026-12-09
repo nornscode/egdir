@@ -61,7 +61,6 @@ type Service struct {
 	hooked    map[string]bool            // containers known to carry the hook
 	deskState map[string]string          // pane id -> the label last written to its border
 	wasReady  map[string]bool            // thread service rows whose ready has answered; one that stops is failed
-	forward   *Forwarder                 // posts managed workspaces\' waiting events to Fulla; nil when not configured
 }
 
 // ClientOpened and ClientClosed keep the count that decides whether the
@@ -129,7 +128,6 @@ func New(cfg config.Config, st *store.Store, logger *log.Logger) *Service {
 		now: time.Now, skipCmd: filepath.Base(exe), stopCh: make(chan struct{}),
 	}
 	s.stageCmd = func(then bool) string { return tmux.StageCommand(exe, then) }
-	s.forward = NewForwarderFromEnv(logger.Printf)
 	return s
 }
 

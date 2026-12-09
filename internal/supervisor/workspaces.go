@@ -20,8 +20,8 @@ import (
 )
 
 // hostWorkspaceID is the id of the host workspace behind a tmux session:
-// "main" for the configured session, which is what egdir, the hooks, and
-// Fulla address; otherwise the name under a prefix, so the id reads as the
+// "main" for the configured session, which is what egdir and the hooks
+// address; otherwise the name under a prefix, so the id reads as the
 // session and cannot collide with a managed workspace's.
 func hostWorkspaceID(mainSession, name string) string {
 	if name == mainSession {
