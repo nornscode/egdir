@@ -64,6 +64,14 @@ inside a thread, named for what it is: `claude`, `codex`, a second
 models. It reports its own state through hooks: working, waiting, idle,
 done, failed.
 
+## Subagent
+
+A helper an agent starts inside its own process (Claude Code's `Agent`,
+Codex's `spawn_agent`). It has no terminal of its own: eg shows it as a
+read-only child of its agent, and an agent with a subagent still running
+is working. A thread an agent asks eg to open is a thread, not a
+subagent.
+
 ## Session
 
 An agent's conversation. It belongs to a thread and can be resumed after
