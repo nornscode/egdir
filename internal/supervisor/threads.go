@@ -654,6 +654,11 @@ func (s *Service) threadView(t *model.Thread) proto.ThreadView {
 			continue
 		}
 		agents = append(agents, *a)
+		if a.Observation.Activity == model.ActivityWorking {
+			v.Children.Running += a.Children.Running
+			v.Children.Failed += a.Children.Failed
+			v.Children.Shells += a.Children.Shells
+		}
 		if st := model.Describe(*a, now, stale); st.Activity == model.ActivityWaiting && (waiting == nil || a.Observation.At.After(waiting.Observation.At)) {
 			waiting = a
 		}

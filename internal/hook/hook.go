@@ -33,7 +33,15 @@ export default async (rude: any) => {
 `
 
 // Events the hook listens to; the same set box/claude/settings.json ships.
-var Events = []string{"SessionStart", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop", "SessionEnd", "PostToolUse"}
+// SubagentStart and SubagentStop count an agent's subagents, and StopFailure
+// is a turn that died on an API error (docs/best-in-breed.md, slice B).
+var Events = []string{"SessionStart", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop", "SessionEnd", "PostToolUse",
+	"SubagentStart", "SubagentStop", "StopFailure"}
+
+// CheckedClaude is the Claude Code version the hook's payloads were last
+// checked against. None of the fields it reads carries a promise, so a
+// newer Claude Code may say less; the hook then does what it did before.
+const CheckedClaude = "2.1.340"
 
 // CodexEvents are the ones Codex sends that egdir-notify reads. Codex has no
 // Notification; it asks through PermissionRequest.

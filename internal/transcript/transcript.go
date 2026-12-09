@@ -257,6 +257,10 @@ type line struct {
 	AgentID       string          `json:"agentId"`
 	Message       json.RawMessage `json:"message"`
 	ToolUseResult json.RawMessage `json:"toolUseResult"`
+	// A turn that died on an API error ends in a synthetic assistant entry
+	// with these two; the hook's StopFailure says the same.
+	IsAPIError bool   `json:"isApiErrorMessage"`
+	Error      string `json:"error"`
 }
 
 type message struct {
@@ -276,6 +280,24 @@ type block struct {
 
 // subagentTools start a subagent: Agent, and Task before it was renamed.
 var subagentTools = map[string]bool{"Agent": true, "Task": true}
+
+// apiError is why a turn failed, as the hook says it for StopFailure: the
+// vendor's error value and its message, on one line of at most 200 runes.
+func apiError(kind, text string) string {
+	var parts []string
+	for _, p := range []string{kind, text} {
+		if p = strings.Join(strings.Fields(p), " "); p != "" {
+			if r := []rune(p); len(r) > 200 {
+				p = string(r[:199]) + "…"
+			}
+			parts = append(parts, p)
+		}
+	}
+	if len(parts) == 0 {
+		return "API error"
+	}
+	return strings.Join(parts, ": ")
+}
 
 // lineEntries maps one complete line to its entries, and when the line is
 // the result of a subagent call, that call and the subagent's id. A line
@@ -312,6 +334,9 @@ func lineEntries(raw []byte) ([]proto.Entry, spawn) {
 		}
 		e.At = at
 		e.Side = side
+		if l.IsAPIError && e.Role == RoleAssistant {
+			e.APIError = apiError(l.Error, e.Text)
+		}
 		out = append(out, e)
 	}
 	var text string

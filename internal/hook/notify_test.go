@@ -13,6 +13,17 @@ import (
 // JSON on stdin, and returns the state file it wrote for the window.
 func runHook(t *testing.T, home string, env []string, input string) map[string]any {
 	t.Helper()
+	body, out := runHookOut(t, home, env, input)
+	if out != "" {
+		t.Fatalf("hook printed %q", out)
+	}
+	return body
+}
+
+// runHookOut is runHook for a payload that may print: SessionStart under eg
+// says where the agent runs.
+func runHookOut(t *testing.T, home string, env []string, input string) (map[string]any, string) {
+	t.Helper()
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not installed")
 	}
@@ -24,7 +35,7 @@ func runHook(t *testing.T, home string, env []string, input string) map[string]a
 	cmd.Stdin = strings.NewReader(input)
 	cmd.Env = append([]string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "EGDIR_WINDOW=w", "TMUX="}, env...)
 	out, err := cmd.CombinedOutput()
-	if err != nil || len(out) != 0 {
+	if err != nil {
 		t.Fatalf("hook: %v %q", err, out)
 	}
 	data, err := os.ReadFile(filepath.Join(home, ".local", "state", "egdir", "events", "w.json"))
@@ -35,7 +46,7 @@ func runHook(t *testing.T, home string, env []string, input string) map[string]a
 	if err := json.Unmarshal(data, &body); err != nil {
 		t.Fatal(err)
 	}
-	return body
+	return body, string(out)
 }
 
 func TestHookCarriesThreadAndPermissionTool(t *testing.T) {

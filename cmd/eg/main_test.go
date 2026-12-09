@@ -923,3 +923,29 @@ func TestThreadNewLater(t *testing.T) {
 		t.Fatalf("state %q", got)
 	}
 }
+
+// A working agent or thread says the subagents it runs after its state, and
+// only then; background shells are never in it.
+func TestStateSaysTheSubagentCount(t *testing.T) {
+	a := proto.AgentView{Activity: model.ActivityWorking}
+	a.Children = model.Children{Running: 2, Shells: 3}
+	if got := agentState(a); got != "working · 2 sub" {
+		t.Fatalf("agent: %q", got)
+	}
+	a.Children.Failed = 1
+	if got := agentState(a); got != "working · 2 sub, 1 failed" {
+		t.Fatalf("agent with a failed child: %q", got)
+	}
+	a.Activity = model.ActivityIdle
+	if got := agentState(a); got != "idle" {
+		t.Fatalf("an idle agent: %q", got)
+	}
+	a.Activity, a.Children = model.ActivityWorking, model.Children{Shells: 2}
+	if got := agentState(a); got != "working" {
+		t.Fatalf("shells only: %q", got)
+	}
+	th := proto.ThreadView{Activity: model.ActivityWorking, Children: model.Children{Running: 1}}
+	if got := threadState(th); got != "working · 1 sub" {
+		t.Fatalf("thread: %q", got)
+	}
+}

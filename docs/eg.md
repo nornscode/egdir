@@ -565,6 +565,38 @@ the supervisor reads it on the same poll, and it counts as a hook event for
 the stuck rule below and nowhere else. It leaves no event row, state,
 attention, line in `eg log`, or notification to Fulla.
 
+Subagents (Claude Code's `Agent` tool) are counted, not listed. The hook
+listens to `SubagentStart` and `SubagentStop`, and an event that carries an
+`agent_id` belongs to that child: it is history and a count, and never
+moves its agent, with one exception. A child that asks for permission
+shows its prompt in the agent's own TUI, so its `PermissionRequest` makes
+the agent `waiting`, with the tool the child wants. A child's tool call is
+its agent's heartbeat. A `Stop` whose `background_tasks` lists a running
+subagent leaves the agent `working` and raises no attention, since the turn
+is not over: the child hands back as a new prompt, and the `Stop` after
+that has an empty list. `eg ls` and the TUI say `working · 2 sub`; `egdir
+status` says `working`. Background shells are in the same list, counted
+apart (`eg show`), and never hold the agent: a subagent hands back, a dev
+server may never end. The hook keeps the count in the window's state file
+(`subagents`, `subagents_failed`, `shells`) from `Stop`'s list, which is
+the truth about what still runs, and from the starts and stops between.
+Claude Code's own prompt-suggestion helper, a `SubagentStop` with
+`agent_type` `""`, is ignored. None of these fields is promised by Claude
+Code: a payload without them is read as before, and `eg hooks` and `egdir
+doctor` print the version the payloads were checked against (2.1.340) and
+the one installed.
+
+A turn that dies on an API error fires `StopFailure` and no `Stop`. The
+agent is `failed` at that moment, with the error value and the message as
+its reason ("server_error: API Error: 529 Overloaded…"), and raises
+attention. A child's `StopFailure` fails only the child: the agent carries
+on, nothing is raised, and the count says it until the turn is over
+(`working · 2 sub, 1 failed`). For an agent whose settings lack the hook,
+the supervisor's transcript tailer does the same from the session file: an
+`isApiErrorMessage` entry that is the last thing a working agent wrote
+fails it, with source `transcript`. Subagent and failure reporting are
+Claude Code's for now; Codex keeps the four states it had.
+
 rude reports through the same hook. `eg hooks`, on a machine with
 `~/.rude`, installs `~/.rude/egdir.ts`, an extension that hands
 `egdir-notify` a Claude-shaped event when a session starts, a prompt goes
@@ -616,14 +648,18 @@ permission ask, or a dialog such as the first-run theme picker. eg presents
 it as needing attention and leaves what kind to the agent's own screen.
 Each observation records its source and time. `eg ls` marks
 `working?` when a working report is older than `stale_after`, and
-`state~` when the state is inferred from tmux rather than reported. An API
-error ends a Claude Code turn without a Stop hook, so the agent's last word
+`state~` when the state is inferred from tmux rather than reported. A
+crash or a hang ends a turn with no hook at all, so the agent's last word
 stays "working": a live agent working with no hook event for
 `[supervisor] stuck_after` (20 minutes; `0s` turns it off) becomes
 `failed`, with "no event for 20m" as its message and a `stuck` event in its
-history, and its next event, whatever it is, replaces that. Attention
+history, and its next event, whatever it is, replaces that. The clock, and
+the `working?` mark, pause while the agent's last `Stop` listed a running
+subagent, since a child inside a long tool call sends nothing; they start
+again when that count changes. Attention
 means `waiting` (a question or permission is open), `failed` (the process
-left mid-turn, or the agent is stuck), `completed` (a Stop since you last
+left mid-turn, the turn died on an API error, or the agent is stuck),
+`completed` (a Stop that ended the turn since you last
 acknowledged), or `exited`. Focusing or `a` acknowledges
 it; a new report raises it again.
 

@@ -248,6 +248,12 @@ func (m *Model) renderAgent(e *env, a *proto.AgentView, w int, selected bool, in
 		state, glyph, st = fmt.Sprintf(":%d", a.Serving[0]), "⇄", headerSt
 	case a.Activity == model.ActivityWaiting:
 		state = "waiting"
+	case a.Activity == model.ActivityWorking && a.Children.Running+a.Children.Failed > 0:
+		// The subagents it runs, in the state column's eight cells.
+		state = fmt.Sprintf("%d sub", a.Children.Running)
+		if a.Children.Failed > 0 {
+			state += fmt.Sprintf(" %d✕", a.Children.Failed)
+		}
 	case a.Activity == model.ActivityUnknown || glyph == "":
 		glyph, st = "·", dim
 	}

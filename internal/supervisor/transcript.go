@@ -20,6 +20,7 @@ import (
 
 	"github.com/nornscode/egdir/internal/model"
 	"github.com/nornscode/egdir/internal/proto"
+	"github.com/nornscode/egdir/internal/store"
 	"github.com/nornscode/egdir/internal/tmux"
 	"github.com/nornscode/egdir/internal/transcript"
 )
@@ -169,6 +170,7 @@ func (s *Service) pollTranscripts(ctx context.Context) {
 		cur.append(entries)
 		cur.primed = true
 		t.mu.Unlock()
+		s.failOnAPIError(ctx, j.id, entries)
 		if len(opened) > 0 {
 			s.recordOpened(ctx, j.id, opened)
 		}
@@ -177,6 +179,55 @@ func (s *Service) pollTranscripts(ctx context.Context) {
 				Agent:   &proto.AgentView{Agent: model.Agent{ID: j.id, Name: j.name, WorkspaceID: j.workspaceID}},
 				Entries: entries})
 		}
+	}
+}
+
+// apiErrorEvent is the event a transcript-read failure's observation names.
+const apiErrorEvent = "api_error"
+
+// failOnAPIError is the session file's half of failed (docs/best-in-breed.md,
+// "The event"): Claude Code ends a turn that died on an API error with an
+// entry marked isApiErrorMessage. Where StopFailure is installed the hook
+// has said so already; for an agent whose settings lack it, this does. Only
+// an error that is the last thing the agent itself wrote, in a turn its
+// hooks still call working, fails it: one the conversation moved past, one
+// from before the prompt, and a subagent's are history.
+func (s *Service) failOnAPIError(ctx context.Context, agentID string, entries []proto.Entry) {
+	var last *proto.Entry
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].Side == "" {
+			last = &entries[i]
+			break
+		}
+	}
+	if last == nil || last.APIError == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := s.agents[agentID]
+	if a == nil || a.Observation.Activity != model.ActivityWorking {
+		return
+	}
+	now := s.now()
+	at := last.At
+	if at.IsZero() {
+		at = now
+	}
+	// The hook's time is in whole seconds, the file's is not.
+	if at.Before(a.Observation.At.Truncate(time.Second)) {
+		return
+	}
+	if at.Before(a.Observation.At) {
+		at = a.Observation.At
+	}
+	a.Observation = model.Observation{Activity: model.ActivityFailed, Source: model.SourceTranscript, At: at, Event: apiErrorEvent, Message: last.APIError}
+	s.record(ctx, store.EventRecord{AgentID: a.ID, WorkspaceID: a.WorkspaceID, Window: a.Name, Kind: apiErrorEvent, Activity: model.ActivityFailed,
+		Source: model.SourceTranscript, At: at, ReceivedAt: now, Message: last.APIError})
+	s.log.Printf("%s/%s failed: %s", a.WorkspaceID, a.Name, last.APIError)
+	s.save(ctx, a)
+	if t := s.threads[a.ThreadID]; t != nil {
+		s.hub.Publish(proto.Event{Type: "thread.changed", At: now, Thread: ptr(s.threadView(t))})
 	}
 }
 

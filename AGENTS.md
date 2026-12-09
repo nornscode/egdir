@@ -13,7 +13,8 @@ egdir is one Linux box that hosts coding agents, and `eg`, the harness that sees
 
 ```
 egdir status                       windows: name, state, thread, dir, idle time, bell, last hook event
-                                   state: working, waiting (asked something), idle, done; shell when no agent runs
+                                   state: working, waiting (asked something), idle, done, failed (the turn died);
+                                   shell when no agent runs
                                    thread: the one whose directory holds the window's cwd, or -
                                    a window outside main shows as SESSION:WINDOW, a managed one as WORKSPACE:WINDOW
                                    a running service of a workspace (a component of its egdir.json with run,
@@ -143,7 +144,7 @@ before running it.
 
 ## Talking to another agent on the box
 
-Look at the state first. `waiting` means the agent asked something, and `egdir tail` shows the question. `working` means a turn is running, and a send queues behind it. `idle` means it is ready for a prompt. An API error ends a turn without a Stop hook, so the window keeps saying `working`; after `[supervisor] stuck_after` (20 minutes) with no hook event or tool call (`PostToolUse` is reported as a heartbeat, which moves only that clock) `eg` marks it `failed`, "no event for 20m", and it raises attention like any failure until the agent's next event. `egdir tail` shows whether it died or is only slow. Read before you write: `egdir tail <window>` first, then `egdir send`. A Claude Code session accepts one line at a time; multi-line input goes in as separate sends or a file. Answering a permission or question prompt is a send with the answer text, or just `y`. If the window shows a shell prompt instead of Claude, the session ended; `egdir resume <name>`.
+Look at the state first. `waiting` means the agent asked something, and `egdir tail` shows the question. `working` means a turn is running, and a send queues behind it. `idle` means it is ready for a prompt. `failed` means the turn died: an API error ends a Claude Code turn with a `StopFailure` hook instead of a Stop, and the window says `failed` at once, with the error as its reason, until the agent's next event. A crash or a hang says nothing, so the window keeps saying `working`; after `[supervisor] stuck_after` (20 minutes) with no hook event or tool call (`PostToolUse` is reported as a heartbeat, which moves only that clock) `eg` marks it `failed`, "no event for 20m", and it raises attention like any failure until the agent's next event. `egdir tail` shows whether it died or is only slow. A Claude Code agent whose turn ended while a subagent it started still runs stays `working`, and `eg ls` says how many (`working · 2 sub`); it is not stuck however long the subagent takes, and a send still queues. A subagent that asks for permission makes its agent `waiting`. Background shells hold nothing: an agent with only a dev server left running is `idle`. Read before you write: `egdir tail <window>` first, then `egdir send`. A Claude Code session accepts one line at a time; multi-line input goes in as separate sends or a file. Answering a permission or question prompt is a send with the answer text, or just `y`. If the window shows a shell prompt instead of Claude, the session ended; `egdir resume <name>`.
 
 ## Changing egdir itself
 

@@ -430,6 +430,18 @@ type hookFile struct {
 	Thread           string `json:"thread"`     // $EGDIR_THREAD of the window, when a thread opened it
 	Tool             string `json:"tool"`       // PermissionRequest: the tool Claude wants to run
 	ToolInput        string `json:"tool_input"` // and its argument, shortened to one line
+
+	// Subagents: the child an event is about, and the hook's counts after it.
+	// A file from a hook of before has none of them.
+	AgentID         string                 `json:"agent_id"`
+	AgentType       string                 `json:"agent_type"`
+	OwnEvent        string                 `json:"own_event"` // the agent's own last event, which the state is from
+	OwnAt           string                 `json:"own_at"`
+	Error           string                 `json:"error"`
+	Subagents       *int                   `json:"subagents"`
+	SubagentsFailed *int                   `json:"subagents_failed"`
+	Shells          *int                   `json:"shells"`
+	BackgroundTasks []proto.BackgroundTask `json:"background_tasks"`
 }
 
 func (h hookFile) params(workspace string) (proto.ReportParams, bool) {
@@ -437,8 +449,11 @@ func (h hookFile) params(workspace string) (proto.ReportParams, bool) {
 	if err != nil || h.Window == "" || h.Event == "" {
 		return proto.ReportParams{}, false
 	}
+	ownAt, _ := time.Parse(time.RFC3339, h.OwnAt)
 	return proto.ReportParams{Workspace: workspace, Window: h.Window, Thread: h.Thread, Event: h.Event, State: h.State, NotificationType: h.NotificationType,
-		SessionID: h.SessionID, Message: h.Message, Tool: h.Tool, ToolInput: h.ToolInput, Cwd: h.Cwd, At: at, TmuxSocket: h.TmuxSocket}, true
+		SessionID: h.SessionID, Message: h.Message, Tool: h.Tool, ToolInput: h.ToolInput, Cwd: h.Cwd, At: at, TmuxSocket: h.TmuxSocket,
+		AgentID: h.AgentID, AgentType: h.AgentType, Error: h.Error, Subagents: h.Subagents, SubagentsFailed: h.SubagentsFailed, Shells: h.Shells,
+		BackgroundTasks: h.BackgroundTasks, OwnEvent: h.OwnEvent, OwnAt: ownAt}, true
 }
 
 // pollHookFiles re-reads every events/<window>.json. Re-reporting the same

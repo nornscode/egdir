@@ -56,7 +56,7 @@ func TestInstallAddsTheHeartbeatToAnOldSet(t *testing.T) {
 	}
 	b, _ = os.ReadFile(settings)
 	_ = json.Unmarshal(b, &got)
-	if len(got.Hooks) != 7 || len(got.Hooks["PostToolUse"]) != 1 || !hasHook(got.Hooks["PostToolUse"], "egdir-notify") {
+	if len(got.Hooks) != len(Events) || len(got.Hooks["PostToolUse"]) != 1 || !hasHook(got.Hooks["PostToolUse"], "egdir-notify") {
 		t.Fatalf("hooks: %v", got.Hooks)
 	}
 	for ev := range old {

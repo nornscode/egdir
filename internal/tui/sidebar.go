@@ -191,6 +191,9 @@ func cardState(th *proto.ThreadView) (string, lipgloss.Style) {
 	case th.Activity == model.ActivityWorking:
 		st = colors[th.Activity]
 	}
+	if count := th.Children.String(); th.Activity == model.ActivityWorking && count != "" {
+		return r + " working · " + count, st
+	}
 	return r + " " + string(th.Activity), st
 }
 
