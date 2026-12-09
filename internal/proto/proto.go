@@ -103,6 +103,7 @@ type ThreadView struct {
 	Activity  model.Activity  `json:"activity"`  // see model.Rollup
 	Attention model.Attention `json:"attention"`
 	Agents    int             `json:"agents"`            // windows in the thread
+	Children  model.Children  `json:"children"`          // its working agents' subagents, added up
 	Waiting   string          `json:"waiting,omitempty"` // the waiting agent's message, if one waits
 	Ask       *Ask            `json:"ask,omitempty"`     // the waiting agent's ask
 	// FailedServices are the thread's own services whose ready answered and
@@ -137,6 +138,9 @@ type Entry struct {
 	// pull request, and the pull request URLs a result names.
 	OpensPR bool     `json:"-"`
 	PRLinks []string `json:"-"`
+	// And the reason, when the entry is the one Claude Code writes as a
+	// turn dies on an API error: its error value and its text.
+	APIError string `json:"-"`
 }
 
 // ProcStats is an agent's process tree.
@@ -374,6 +378,31 @@ type ReportParams struct {
 	Cwd              string    `json:"cwd,omitempty"`
 	TmuxSocket       string    `json:"tmux_socket,omitempty"` // the reporting pane's server; another server's events are not ours
 	At               time.Time `json:"at"`
+
+	// Subagents (docs/best-in-breed.md, slice B). An event with an AgentID
+	// is about that child and moves its agent only to waiting. The counts
+	// are the hook's, taken after this event; a report without them leaves
+	// the agent's count as it was.
+	AgentID         string           `json:"agent_id,omitempty"`
+	AgentType       string           `json:"agent_type,omitempty"`
+	OwnEvent        string           `json:"own_event,omitempty"` // with an AgentID: the agent's own last event, which State is from
+	OwnAt           time.Time        `json:"own_at"`              // and its time
+	Error           string           `json:"error,omitempty"`     // StopFailure: the vendor's error value
+	Subagents       *int             `json:"subagents,omitempty"`
+	SubagentsFailed *int             `json:"subagents_failed,omitempty"`
+	Shells          *int             `json:"shells,omitempty"`
+	BackgroundTasks []BackgroundTask `json:"background_tasks,omitempty"` // Stop: what the agent left running, as it said it
+}
+
+// BackgroundTask is one entry of a Stop's background_tasks: a subagent or
+// a background shell still running when the agent's turn ended.
+type BackgroundTask struct {
+	ID          string `json:"id,omitempty"`
+	Type        string `json:"type,omitempty"` // subagent or shell
+	Status      string `json:"status,omitempty"`
+	Description string `json:"description,omitempty"`
+	AgentType   string `json:"agent_type,omitempty"`
+	Command     string `json:"command,omitempty"`
 }
 
 // Workspaces. See docs/hosts-and-workspaces.md.

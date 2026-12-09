@@ -11,11 +11,22 @@ agent said, never what the screen looks like:
   UserPromptSubmit   working   a turn is running
   PermissionRequest  waiting   asked before a tool runs
   Notification       waiting   a permission or question prompt; idle_prompt means idle
-  Stop               idle      the turn ended
+  Stop               idle      the turn ended; working while background_tasks lists a running subagent
+  StopFailure        failed    the turn died on an API error; the reason is the error and the message
   SessionEnd         done      the session ended
   PostToolUse        (none)    a heartbeat: the agent is alive, and nothing more
+  SubagentStart      (none)    a subagent began: one more in the count
+  SubagentStop       (none)    it ended: one fewer
 
-Other events keep the last state. On SessionStart under eg (eg or a managed workspace started
+Other events keep the last state. An event with an agent_id is a subagent's, not the agent's:
+it moves the agent only to waiting, when the child asks for permission, since the ask shows in
+the agent's own TUI. Its StopFailure fails the child alone, which shows in the count
+(subagents, subagents_failed) and nowhere else. Background shells are counted apart (shells)
+and never hold the agent working. An agent_id with agent_type "" is Claude Code's own helper
+and is ignored. None of these fields is promised: without them the hook does what it did
+before (docs/best-in-breed.md, slice B).
+
+On SessionStart under eg (eg or a managed workspace started
 the agent, or it runs in tmux on an egdir box), stdout is a few lines that Claude Code adds to
 the session's context: the window, workspace, thread, the thread's other windows, and where
 to read more (context). It is printed again on resume, /clear and compaction.
@@ -25,6 +36,8 @@ event, and to nobody else. A thread's window has a slash in its name, THREAD/cla
 file's name '%' is %25 and '/' is %2F (file_name). Never fails the hook, and prints nothing
 on stdout but that context.
 """
+import contextlib
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -35,7 +48,7 @@ import time
 import urllib.request
 
 STATES = {"SessionStart": "idle", "UserPromptSubmit": "working", "PermissionRequest": "waiting",
-          "Stop": "idle", "SessionEnd": "done"}
+          "Stop": "idle", "StopFailure": "failed", "SessionEnd": "done"}
 FORWARD = {"Notification", "Stop"}
 HEARTBEAT = "PostToolUse"
 
@@ -149,6 +162,76 @@ def state_of(event, hook, previous):
     return STATES.get(event, previous)
 
 
+def running(children):
+    return sum(1 for state in children.values() if state == "running")
+
+
+def advance(event, hook, child, previous, children, shells):
+    """The agent's state after an event, and its background shells; children, each subagent's id
+    with "running" or "failed", is changed in place. A child's event (child is its agent_id)
+    moves the agent only to waiting."""
+    if child:
+        if event == "SubagentStart":
+            children[child] = "running"
+        elif event == "SubagentStop" and children.get(child) != "failed":
+            # Its own background_tasks still lists it as running; the event is the word.
+            children.pop(child, None)
+        elif event == "StopFailure":
+            children[child] = "failed"
+        if event in ("PermissionRequest", "Notification") and state_of(event, hook, previous) == "waiting":
+            return "waiting", shells
+        return previous, shells
+    if event == "Stop":
+        tasks = hook.get("background_tasks")
+        if not isinstance(tasks, list):
+            return "idle", shells
+        # The list is the truth about what still runs. A failed child stays in the count
+        # until the turn is over, which is when nothing is left running.
+        live = [(i, t) for i, t in enumerate(tasks) if isinstance(t, dict) and t.get("status") in (None, "", "running")]
+        failed = [key for key, state in children.items() if state == "failed"]
+        children.clear()
+        for i, task in live:
+            if task.get("type") == "subagent":
+                children[str(task.get("id") or f"?{i}")] = "running"
+        if children:
+            children.update({key: "failed" for key in failed if key not in children})
+        return ("working" if children else "idle"), sum(1 for _, task in live if task.get("type") == "shell")
+    if event == "SessionEnd" or (event == "SessionStart" and hook.get("source") not in ("clear", "compact")):
+        children.clear()  # the process that ran them is gone
+        shells = 0
+    state = state_of(event, hook, previous)
+    if event == "Notification" and state == "idle" and running(children):
+        return previous, shells  # idle_prompt while a child runs: the turn is not over
+    return state, shells
+
+
+def tasks_of(hook):
+    """background_tasks as the vendor sent it, cut to the fields eg knows and to one line each."""
+    tasks = hook.get("background_tasks")
+    if not isinstance(tasks, list):
+        return None
+    keys = ("id", "type", "status", "description", "agent_type", "command")
+    return [{key: one_line(task[key]) for key in keys if isinstance(task.get(key), str)} for task in tasks[:64]
+            if isinstance(task, dict)]
+
+
+@contextlib.contextmanager
+def locked(events):
+    """Hold the events directory while a state file is read and written again: a subagent's
+    hooks run beside its agent's. Without the lock the hook still runs."""
+    fd = None
+    try:
+        fd = os.open(events, os.O_RDONLY)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except OSError:
+        pass
+    try:
+        yield
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
 def one_line(tool_input, limit=200):
     """A permission ask's argument as one short line: the command, the file, else the input itself."""
     if isinstance(tool_input, dict):
@@ -178,6 +261,10 @@ def push_eg(sock_path, body):
                   "session_id": body.get("session_id"), "message": body.get("message"), "cwd": body.get("cwd"),
                   "notification_type": body.get("notification_type"), "tmux_socket": body.get("tmux_socket"),
                   "thread": body.get("thread"), "tool": body.get("tool"), "tool_input": body.get("tool_input")}
+        for key in ("agent_id", "agent_type", "error", "background_tasks", "subagents", "subagents_failed", "shells",
+                    "own_event", "own_at"):
+            if body.get(key) is not None:
+                params[key] = body[key]
         if body.get("workspace"):
             params["workspace"] = body["workspace"]
         line = json.dumps({"v": 1, "id": "hook", "method": "event.report", "params": params}) + "\n"
@@ -207,42 +294,86 @@ def beat(events, window):
     (events / f"{file_name(window)}.beat").write_text(json.dumps(body) + "\n")
 
 
+def record(events, window, event, hook, child):
+    """Write the window's state file for an event and return it. The file is the window's
+    whole state: the agent's own, and the count of what it left running."""
+    last = {}
+    if window:
+        try:
+            last = json.loads((events / f"{file_name(window)}.json").read_text())
+        except (OSError, ValueError):
+            last = {}
+    if not isinstance(last, dict):
+        last = {}
+    children = {str(key): state for key, state in last["children"].items()} if isinstance(last.get("children"), dict) else {}
+    shells = last.get("shells") if isinstance(last.get("shells"), int) else 0
+    state, shells = advance(event, hook, child, last.get("state"), children, shells)
+    message = hook.get("message")
+    if event == "StopFailure":
+        # Why it failed: the vendor's error value and what it put on screen.
+        message = ": ".join(one_line(part) for part in (hook.get("error"), hook.get("last_assistant_message"))
+                            if isinstance(part, str) and part.strip()) or None
+    body = {"host": socket.gethostname(), "window": window, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "event": event, "session_id": hook.get("session_id"), "cwd": hook.get("cwd"),
+            "message": message, "title": hook.get("title"),
+            "notification_type": hook.get("notification_type"), "state": state,
+            "tmux_socket": tmux_socket(), "thread": os.environ.get("EGDIR_THREAD") or None,
+            "workspace": workspace_name() or None,
+            "subagents": running(children), "subagents_failed": len(children) - running(children), "shells": shells,
+            "children": children}
+    # The agent's own last event, the one its state is from. A child's event that moved
+    # nothing carries it along, so a reader that sees only this file, as inside a container,
+    # still learns of a prompt or a stop it missed.
+    body["own_event"], body["own_at"] = event, body["at"]
+    asks = event in ("PermissionRequest", "Notification") and state_of(event, hook, None) == "waiting"
+    if (child and not asks) or (not child and event not in STATES and event != "Notification"):
+        mine = not last.get("agent_id")  # a file from before own_event: its event is the agent's
+        body["own_event"] = last.get("own_event") or (last.get("event") if mine else None)
+        body["own_at"] = last.get("own_at") or (last.get("at") if mine else None)
+    if child:
+        body["agent_id"] = child
+        body["agent_type"] = hook.get("agent_type") if isinstance(hook.get("agent_type"), str) else None
+    if event == "StopFailure":
+        body["error"] = hook.get("error") if isinstance(hook.get("error"), str) else None
+    if tasks_of(hook) is not None:
+        body["background_tasks"] = tasks_of(hook)
+    if event == "PermissionRequest":
+        # What Claude wants to run, so the ask can be shown and answered without the pane.
+        body["tool"] = hook.get("tool_name")
+        body["tool_input"] = one_line(hook["tool_input"]) if hook.get("tool_input") is not None else None
+    if window:
+        path = events / f"{file_name(window)}.json"
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(body) + "\n")
+        os.replace(tmp, path)  # whole or not at all: the supervisor and the next hook read it
+    return body
+
+
 def main():
     try:
         hook = json.loads(sys.stdin.read() or "{}")
     except ValueError:
         hook = {}
     event = hook.get("hook_event_name") or ""
+    child = hook.get("agent_id") if isinstance(hook.get("agent_id"), str) else ""
+    if child and hook.get("agent_type") == "":
+        return  # Claude Code's own helper (prompt suggestions): no SubagentStart, no transcript
     window = window_name()
     events = Path(os.environ.get("EGDIR_STATE", str(Path.home() / ".local/state/egdir"))) / "events"
     if event == HEARTBEAT:
-        beat(events, window)
+        beat(events, window)  # a child's tool call too: its agent is alive
         return
-    previous = None
-    if window:
-        try:
-            previous = json.loads((events / f"{file_name(window)}.json").read_text()).get("state")
-        except (OSError, ValueError, AttributeError):
-            previous = None
-    body = {"host": socket.gethostname(), "window": window, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "event": event, "session_id": hook.get("session_id"), "cwd": hook.get("cwd"),
-            "message": hook.get("message"), "title": hook.get("title"),
-            "notification_type": hook.get("notification_type"), "state": state_of(event, hook, previous),
-            "tmux_socket": tmux_socket(), "thread": os.environ.get("EGDIR_THREAD") or None,
-            "workspace": workspace_name() or None}
-    if event == "PermissionRequest":
-        # What Claude wants to run, so the ask can be shown and answered without the pane.
-        body["tool"] = hook.get("tool_name")
-        body["tool_input"] = one_line(hook["tool_input"]) if hook.get("tool_input") is not None else None
     if window:
         events.mkdir(parents=True, exist_ok=True)
-        (events / f"{file_name(window)}.json").write_text(json.dumps(body) + "\n")
+    with locked(events):
+        body = record(events, window, event, hook, child)
+    held = event == "Stop" and body["state"] == "working"
     push_eg(events.parent / "eg.sock", body)
-    if event == "SessionStart" and under_eg():
+    if event == "SessionStart" and not child and under_eg():
         print(context(window, body["workspace"] or "", hook.get("cwd") or ""), flush=True)
     settings = {**env_file(), **os.environ}
     url = settings.get("EGDIR_NOTIFY_URL")
-    if url and event in FORWARD:
+    if url and event in FORWARD and not child and not held:  # a Stop with a child running is not a finished turn
         request = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={
             "Authorization": "Bearer " + settings.get("EGDIR_NOTIFY_SECRET", ""), "Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=8):

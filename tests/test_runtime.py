@@ -200,7 +200,8 @@ class StateTests(unittest.TestCase):
         self.assertEqual(set(merged["hooks"]), {"PreToolUse", "Stop"})
         self.assertEqual(r.merge_hooks({}, hooks)["hooks"], hooks)
         shipped = json.loads((Path(__file__).parents[1] / "box/claude/settings.json").read_text())["hooks"]
-        self.assertEqual(set(shipped), {"SessionStart", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop", "SessionEnd", "PostToolUse"})
+        self.assertEqual(set(shipped), {"SessionStart", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop", "SessionEnd", "PostToolUse",
+                                        "SubagentStart", "SubagentStop", "StopFailure"})
 
 
 def tmux_lines(*rows):

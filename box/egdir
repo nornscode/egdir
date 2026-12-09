@@ -5,6 +5,7 @@ VERSION=0.1.0
 SESSION=main
 ROOT=~/.egdir
 STATE=~/.local/state/egdir
+CLAUDE_CHECKED=2.1.340 # the Claude Code version egdir-notify's payloads were checked against (hook.CheckedClaude)
 source ~/.config/egdir/env 2>/dev/null || true
 
 usage() {
@@ -17,7 +18,7 @@ running Claude Code. The ones eg made or adopted are folders under ~/work.
 
 Commands:
   status                        windows: name, state, thread, dir, idle, bell, last hook event
-                                state is what the agent's hooks said: working, waiting, idle, done;
+                                state is what the agent's hooks said: working, waiting, idle, done, failed;
                                 shell when no agent runs in the pane
                                 thread is the one whose directory holds the window's cwd
                                 a window outside '$SESSION' shows as <session>:<window>
@@ -142,6 +143,8 @@ cmd_doctor() {
   check systemctl --user is-active egdir-tmux
   check systemctl --user is-active fulla-host
   check claude --version
+  # The hook reads fields Claude Code does not promise; say which version they were checked against.
+  echo "      claude $(claude --version 2>/dev/null | awk '{print $1}'), hooks checked against $CLAUDE_CHECKED"
   check gh auth status
   check docker info
   check test -s ~/.config/egdir/env

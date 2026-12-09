@@ -4,7 +4,11 @@ package supervisor
 // Code turn with no Stop hook, so the agent's last word stays "working"
 // for as long as nobody looks. An agent working with no hook event or
 // heartbeat for [supervisor] stuck_after is failed, with the silence as
-// its reason; its next event, whatever it is, replaces that.
+// its reason; its next event, whatever it is, replaces that. Since
+// StopFailure (docs/best-in-breed.md, slice B) an API error is reported the
+// moment the turn dies, so this is for a crash or a hang. The clock pauses
+// while the agent's last Stop listed a running subagent: a child inside a
+// long tool call sends nothing. It starts again when that count changes.
 
 import (
 	"context"
@@ -34,6 +38,12 @@ func (s *Service) checkStuck(ctx context.Context) {
 		last := o.At
 		if a.HeartbeatAt.After(last) {
 			last = a.HeartbeatAt
+		}
+		if a.Children.At.After(last) {
+			last = a.Children.At
+		}
+		if a.Held() {
+			continue
 		}
 		if a.Lifecycle != model.LifecycleLive || o.Source != model.SourceHook || o.Activity != model.ActivityWorking || now.Sub(last) < after {
 			continue

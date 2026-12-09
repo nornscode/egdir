@@ -75,7 +75,22 @@ func (s *Service) Report(ctx context.Context, p proto.ReportParams) *proto.Error
 	} else {
 		activity = model.HookActivity(p.Event, p.NotificationType, a.Observation.Activity)
 	}
+	// A subagent's event is about the child. It moves its agent only to
+	// waiting, when the child asks the person something: the ask shows in
+	// the agent's own TUI. Anything else is history and a count.
+	moves, said := true, activity
+	if p.AgentID != "" {
+		asks := p.Event == "PermissionRequest" || (p.Event == "Notification" && model.HookActivity(p.Event, p.NotificationType, "") == model.ActivityWaiting)
+		if moves = asks; asks {
+			activity = model.ActivityWaiting
+		} else {
+			activity = a.Observation.Activity
+		}
+	}
 	dedupe := strings.Join([]string{w.ID, p.Window, p.At.UTC().Format(time.RFC3339), p.Event, p.NotificationType}, "|")
+	if p.AgentID != "" {
+		dedupe += "|" + p.AgentID // two children may start in one second
+	}
 	err := s.store.AddEvent(ctx, store.EventRecord{AgentID: a.ID, WorkspaceID: w.ID, Window: p.Window, Kind: p.Event, Activity: activity,
 		Source: model.SourceHook, At: p.At, ReceivedAt: s.now(), Message: p.Message, Payload: p, Dedupe: dedupe})
 	if err == store.ErrDuplicate {
@@ -90,7 +105,16 @@ func (s *Service) Report(ctx context.Context, p proto.ReportParams) *proto.Error
 		// not. While the agent keeps waiting, the ask keeps its tool.
 		o.Tool, o.ToolInput = a.Observation.Tool, a.Observation.ToolInput
 	}
-	changed := a.Apply(o)
+	changed := moves && a.Apply(o)
+	if !moves && p.State != "" && p.OwnAt.After(a.Observation.At) {
+		// The hook's state is the agent's own, from an event of its own newer
+		// than any seen here: a prompt or a stop that only the state file
+		// carried, and a child's event has since replaced there.
+		changed = a.Apply(model.Observation{Activity: said, Source: model.SourceHook, At: p.OwnAt, Event: p.OwnEvent})
+	}
+	if countChildren(a, p) {
+		changed = true
+	}
 	if p.SessionID != "" && a.ExternalSession != p.SessionID {
 		a.ExternalSession, changed = p.SessionID, true
 	}
@@ -106,11 +130,11 @@ func (s *Service) Report(ctx context.Context, p proto.ReportParams) *proto.Error
 		t.Session = p.SessionID
 		s.putThread(ctx, t)
 	}
-	if t := s.threads[a.ThreadID]; t != nil && (activity == model.ActivityWorking || activity == model.ActivityWaiting) &&
+	if t := s.threads[a.ThreadID]; t != nil && moves && (activity == model.ActivityWorking || activity == model.ActivityWaiting) &&
 		a.Lifecycle != model.LifecycleGone && p.At.After(t.SettledAt) {
 		s.unsettle(ctx, t) // an agent opened by hand in its directory; not a report late from before
 	}
-	if s.forward != nil && w.Kind == "managed" && activity == model.ActivityWaiting {
+	if s.forward != nil && w.Kind == "managed" && moves && activity == model.ActivityWaiting {
 		// The hook inside the container could not tell Fulla; we can. Off the request path.
 		// Fulla knows threads by name, not by the id the hook's environment carries.
 		if t := s.threads[a.ThreadID]; t != nil {
@@ -121,6 +145,30 @@ func (s *Service) Report(ctx context.Context, p proto.ReportParams) *proto.Error
 		go s.forward.Post(context.Background(), s.host, w.Name+":"+p.Window, p, activity)
 	}
 	return nil
+}
+
+// countChildren takes the hook's counts from a report: the agent's running
+// and failed subagents and its background shells, after that event. A
+// report without them, or one older than the count, changes nothing.
+func countChildren(a *model.Agent, p proto.ReportParams) bool {
+	if (p.Subagents == nil && p.SubagentsFailed == nil && p.Shells == nil) || p.At.Before(a.Children.At) {
+		return false
+	}
+	c := a.Children
+	for _, f := range []struct {
+		to   *int
+		from *int
+	}{{&c.Running, p.Subagents}, {&c.Failed, p.SubagentsFailed}, {&c.Shells, p.Shells}} {
+		if f.from != nil {
+			*f.to = max(*f.from, 0)
+		}
+	}
+	if c == a.Children {
+		return false
+	}
+	c.At = p.At
+	a.Children = c
+	return true
 }
 
 // Ack clears an agent's attention until it reports again.

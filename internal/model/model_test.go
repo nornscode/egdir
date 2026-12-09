@@ -147,3 +147,31 @@ func TestShellNeedsNobody(t *testing.T) {
 		t.Fatalf("shell: %+v", st)
 	}
 }
+
+// An agent whose own turn ended with a subagent running is held: working,
+// never stale, no attention. The count reads "2 sub, 1 failed".
+func TestHeldAgentIsWorkingAndNeverStale(t *testing.T) {
+	now := time.Now()
+	a := Agent{Lifecycle: LifecycleLive, Children: Children{Running: 2, Failed: 1, Shells: 4},
+		Observation: Observation{Activity: ActivityWorking, Source: SourceHook, Event: "Stop", At: now.Add(-3 * time.Hour)}}
+	if !a.Held() || a.Children.String() != "2 sub, 1 failed" {
+		t.Fatalf("held %v, count %q", a.Held(), a.Children)
+	}
+	if st := Describe(a, now, 10*time.Minute); st.Activity != ActivityWorking || st.Stale || st.Attention != AttentionNone {
+		t.Fatalf("held: %+v", st)
+	}
+	// Shells hold nothing, and a turn that is running is not held.
+	a.Children = Children{Shells: 4}
+	if a.Held() || a.Children.String() != "" {
+		t.Fatalf("shells only: held %v, count %q", a.Held(), a.Children)
+	}
+	a.Children, a.Observation.Event = Children{Running: 1}, "UserPromptSubmit"
+	if st := Describe(a, now, 10*time.Minute); a.Held() || !st.Stale {
+		t.Fatalf("a running turn with a child: held %v, %+v", a.Held(), st)
+	}
+	// What the session file says is the agent's word, not an inference.
+	a.Observation = Observation{Activity: ActivityFailed, Source: SourceTranscript, At: now}
+	if st := Describe(a, now, 0); st.Inferred || st.Attention != AttentionFailed {
+		t.Fatalf("failed from the transcript: %+v", st)
+	}
+}

@@ -9,6 +9,7 @@ package model
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -44,9 +45,12 @@ type Source string
 
 const (
 	SourceHook Source = "hook" // the agent's own lifecycle hook
-	SourceTmux Source = "tmux" // inferred from the pane (process gone, window gone)
-	SourceEg   Source = "eg"   // something eg did to the agent (interrupt, launch, reset)
-	SourceNone Source = ""
+	// The agent's own session file, for what its hooks did not say: a turn
+	// that died on an API error where StopFailure is not installed.
+	SourceTranscript Source = "transcript"
+	SourceTmux       Source = "tmux" // inferred from the pane (process gone, window gone)
+	SourceEg         Source = "eg"   // something eg did to the agent (interrupt, launch, reset)
+	SourceNone       Source = ""
 )
 
 // Observation is one report about an agent, with its provenance.
@@ -195,10 +199,43 @@ type Agent struct {
 	Lifecycle       Lifecycle   `json:"lifecycle"`
 	LastActivityAt  time.Time   `json:"last_activity_at"` // tmux window activity, for idle time
 	Observation     Observation `json:"observation"`
-	HeartbeatAt     time.Time   `json:"-"` // the agent's last heartbeat; the stuck rule reads it and nothing else, and it is reread from the hook's file after a restart, never stored
+	Children        Children    `json:"children"` // its subagents and background shells, as its hooks last counted them
+	HeartbeatAt     time.Time   `json:"-"`        // the agent's last heartbeat; the stuck rule reads it and nothing else, and it is reread from the hook's file after a restart, never stored
 	AckAt           time.Time   `json:"ack_at"`
 	CreatedAt       time.Time   `json:"created_at"`
 	UpdatedAt       time.Time   `json:"updated_at"`
+}
+
+// Children counts what an agent left running inside its own process
+// (docs/best-in-breed.md, slice B): its subagents, the ones that failed
+// this turn, and its background shells. Claude Code says them in Stop's
+// background_tasks and in SubagentStart and SubagentStop; the hook does
+// the arithmetic. A count, not rows.
+type Children struct {
+	Running int       `json:"running"` // subagents still running
+	Failed  int       `json:"failed"`  // subagents whose turn died; shown in the count, never attention
+	Shells  int       `json:"shells"`  // background shells, which never hold the agent working
+	At      time.Time `json:"at"`      // when the count last changed
+}
+
+// String is the count as the state column says it after "working": "2
+// sub", "2 sub, 1 failed", or "" when there is nothing to say.
+func (c Children) String() string {
+	var parts []string
+	if c.Running > 0 {
+		parts = append(parts, fmt.Sprintf("%d sub", c.Running))
+	}
+	if c.Failed > 0 {
+		parts = append(parts, fmt.Sprintf("%d failed", c.Failed))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// Held says the agent's own turn ended with a subagent still running: its
+// last word is a Stop that left it working. Nothing is expected from it
+// until the child hands back, so the stale mark and the stuck clock pause.
+func (a Agent) Held() bool {
+	return a.Observation.Activity == ActivityWorking && a.Observation.Event == "Stop" && a.Children.Running > 0
 }
 
 // Attention is why an agent needs a person, or "" when it does not.
@@ -226,7 +263,7 @@ type Status struct {
 // is believed without a fresh report; a hook that never fires (an API error,
 // a crash) leaves "working" behind, and this is how that is shown honestly.
 func Describe(a Agent, now time.Time, staleAfter time.Duration) Status {
-	s := Status{Activity: a.Observation.Activity, Inferred: a.Observation.Source != SourceHook}
+	s := Status{Activity: a.Observation.Activity, Inferred: a.Observation.Source != SourceHook && a.Observation.Source != SourceTranscript}
 	if s.Activity == "" {
 		s.Activity = ActivityUnknown
 	}
@@ -264,7 +301,7 @@ func Describe(a Agent, now time.Time, staleAfter time.Duration) Status {
 	if a.HeartbeatAt.After(a.Observation.At) {
 		since = now.Sub(a.HeartbeatAt)
 	}
-	if s.Activity == ActivityWorking && staleAfter > 0 && since > staleAfter {
+	if s.Activity == ActivityWorking && staleAfter > 0 && since > staleAfter && !a.Held() {
 		s.Stale = true
 	}
 	switch s.Activity {
@@ -346,6 +383,8 @@ func HookActivity(event, notificationType string, previous Activity) Activity {
 		return ActivityWaiting
 	case "SessionEnd":
 		return ActivityDone
+	case "StopFailure":
+		return ActivityFailed
 	case "Notification":
 		switch notificationType {
 		case "idle_prompt":

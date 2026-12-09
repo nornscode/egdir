@@ -4,7 +4,7 @@ Status: split out of docs/projects.md on 2026-12-07, owned by the
 best-in-breed thread. Spikes 1–4 ran that day and their findings are
 below. The plan was agreed the same day: slices A–D, with the
 multiplexer half (spike 5, E–G) parked. A is this page and the words;
-B, C, and D are not built. docs/projects.md (Claude Code Projects,
+B is built (2026-12-09, "As built" under it); C and D are not. docs/projects.md (Claude Code Projects,
 local) builds on this.
 
 ## The idea
@@ -365,6 +365,47 @@ the hook install and `egdir apply`; the PR says so and does neither.
 without the count.
 AGENTS.md's "An API error ends a turn without a Stop hook" paragraph
 changes with it.
+
+As built (2026-12-09, checked against Claude Code 2.1.340; payloads in
+`internal/hook/testdata/spike1`):
+
+- **The open question is answered.** A subagent's `PermissionRequest`
+  carries `agent_id` and `agent_type`. The `Notification`
+  (`permission_prompt`) for the same prompt carries neither, which does
+  no harm: it says waiting too.
+- The hook is the one place the arithmetic is done. It keeps the count in
+  the window's state file and sends it with every event, so the socket,
+  the file poll, and a container all say the same; the supervisor stores
+  it with the agent. A child's event leaves the agent's own last word and
+  its time alone, and since the file holds one event, it names the
+  agent's own last one (`own_event`, `own_at`) for a reader that missed
+  it.
+- Seen on 2.1.340 and not in spike 1: the hand-back `UserPromptSubmit`
+  may come before the child's `SubagentStop`, its prompt starts
+  `<agent-message` or `<task-notification>`, and a `SubagentStop`'s own
+  `background_tasks` still lists that child as running. So the count
+  comes from `Stop`'s list and from the events themselves, never from a
+  `SubagentStop`'s list or a prompt's text. A background shell that ends
+  wakes the agent the same way.
+- A 400 fires `StopFailure` at once, with `error: "unknown"` and no
+  retries. The reason reads "unknown: API Error: 400 …".
+- A failed child stays in the count until the `Stop` that ends the turn.
+- An agent stays `waiting` after a child's ask is answered until the
+  hand-back, as it does after its own: nothing marks the answer.
+- `idle_prompt` while a child runs does not make the agent idle.
+- There is no `eg doctor`: `eg hooks` and `egdir doctor` print the two
+  versions.
+- Not seen: a child's own `StopFailure` (written from the parent's
+  shape), a child killed from the TUI (if no hand-back follows, the agent
+  says working with no child and the stuck rule fails it after
+  `stuck_after`), a `Notification` that carries `agent_id`, and
+  `background_tasks` statuses other than `running`.
+- Outside the slice, done because the state shows there: the count in
+  `eg ls`, `eg show`, and the TUI's rows (`cmd/eg`, `internal/tui`), one
+  column in the store, and `box/egdir`'s doctor line. Not done: Fulla is
+  not sent `StopFailure` (`/egdir/hook` gets `Notification` and `Stop`
+  as before, less the `Stop`s that leave an agent working), and
+  docs/desk.md still describes stuck as the API-error rule.
 
 ### C. Codex state
 

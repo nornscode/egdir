@@ -136,9 +136,10 @@ func run(args []string) error {
 		}
 		if len(changed) == 0 {
 			fmt.Println("hooks already installed; Claude Code, Codex, and rude sessions on this machine report their state to eg")
-			return nil
+		} else {
+			fmt.Println("installed: " + strings.Join(changed, ", ") + "\nnew Claude Code, Codex, and rude sessions on this machine now report their state to eg")
 		}
-		fmt.Println("installed: " + strings.Join(changed, ", ") + "\nnew Claude Code, Codex, and rude sessions on this machine now report their state to eg")
+		fmt.Println(claudeChecked(context.Background()))
 		return nil
 	case "help", "-h", "--help":
 		fmt.Print(usage)
@@ -876,8 +877,24 @@ func workspaceWhere(w model.Workspace) string {
 	return w.Container
 }
 
+// claudeChecked says which Claude Code the hook's payloads were checked
+// against and which one is here: the subagent and failure fields it reads
+// are not promised, and a version that drops one shows less, not an error.
+func claudeChecked(ctx context.Context) string {
+	here := "not found"
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, "claude", "--version").Output(); err == nil {
+		if f := strings.Fields(string(out)); len(f) > 0 {
+			here = f[0]
+		}
+	}
+	return "Claude Code hooks checked against " + hook.CheckedClaude + "; here: " + here
+}
+
 // agentState is the state column: the activity, ? when reported long ago,
-// ~ when inferred from tmux rather than reported.
+// ~ when inferred from tmux rather than reported, and while it works, the
+// subagents it runs: "working · 2 sub", "working · 2 sub, 1 failed".
 func agentState(a proto.AgentView) string {
 	state := string(a.Activity)
 	if a.Stale {
@@ -886,7 +903,16 @@ func agentState(a proto.AgentView) string {
 	if a.Inferred && a.Activity != model.ActivityUnknown {
 		state += "~"
 	}
-	return state
+	return state + subCount(a.Activity, a.Children)
+}
+
+// subCount is what a working agent or thread says after its state about
+// its subagents, or "". Background shells are not in it.
+func subCount(act model.Activity, c model.Children) string {
+	if s := c.String(); act == model.ActivityWorking && s != "" {
+		return " · " + s
+	}
+	return ""
 }
 
 // now is the clock the age columns count from; tests pin it.
@@ -916,6 +942,9 @@ func cmdShow(ctx context.Context, c *client.Client, args []string) error {
 		orDash(string(a.Observation.Source)), model.FormatAge(a.Age), orDash(a.Observation.Event))
 	fmt.Printf("  lifecycle  %s  command %s  pane %s  window %s\n", a.Lifecycle, orDash(a.Command), orDash(a.PaneID), orDash(a.WindowID))
 	fmt.Printf("  attention  %s\n", orDash(string(a.Attention)))
+	if c := a.Children; c.Running+c.Failed+c.Shells > 0 {
+		fmt.Printf("  children   %d subagents running, %d failed, %d background shells\n", c.Running, c.Failed, c.Shells)
+	}
 	fmt.Printf("  dir        %s\n", orDash(a.Dir))
 	fmt.Printf("  profile    %s  session %s\n", orDash(a.Profile), orDash(a.ExternalSession))
 	if a.Observation.Message != "" {
@@ -1873,7 +1902,7 @@ func threadState(t proto.ThreadView) string {
 	case t.Activity == "":
 		return string(model.ActivityUnknown)
 	}
-	return string(t.Activity)
+	return string(t.Activity) + subCount(t.Activity, t.Children)
 }
 
 // findThread resolves a ref against the state: an id, a name, or

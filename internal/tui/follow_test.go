@@ -698,3 +698,15 @@ func TestAnOpeningThreadSaysSo(t *testing.T) {
 		t.Fatalf("group %q", g)
 	}
 }
+
+// A working thread's card says the subagents its agents run.
+func TestCardStateSaysTheSubagentCount(t *testing.T) {
+	th := &proto.ThreadView{Activity: model.ActivityWorking, Children: model.Children{Running: 2, Failed: 1}}
+	if s, _ := cardState(th); s != glyphs[model.ActivityWorking]+" working · 2 sub, 1 failed" {
+		t.Fatalf("card: %q", s)
+	}
+	th.Activity = model.ActivityIdle
+	if s, _ := cardState(th); s != glyphs[model.ActivityIdle]+" idle" {
+		t.Fatalf("idle card: %q", s)
+	}
+}

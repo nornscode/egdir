@@ -68,6 +68,7 @@ func Open(path string) (*Store, error) {
 	_, _ = db.Exec(`ALTER TABLE agents ADD COLUMN thread_id TEXT`)
 	_, _ = db.Exec(`ALTER TABLE agents ADD COLUMN tool TEXT`)
 	_, _ = db.Exec(`ALTER TABLE agents ADD COLUMN tool_input TEXT`)
+	_, _ = db.Exec(`ALTER TABLE agents ADD COLUMN children TEXT`)
 	_, _ = db.Exec(`ALTER TABLE threads ADD COLUMN session TEXT`)
 	_, _ = db.Exec(`ALTER TABLE threads ADD COLUMN prs TEXT`)
 	_, _ = db.Exec(`ALTER TABLE threads ADD COLUMN reviewed TEXT`)
@@ -202,17 +203,20 @@ func (s *Store) DeleteService(ctx context.Context, workspaceID, component, threa
 // Agents
 
 const agentCols = `id,workspace_id,name,profile,window_id,pane_id,dir,command,external_session,lifecycle,last_activity_at,
-	activity,source,observed_at,event,message,ack_at,created_at,updated_at,server_id,thread_id,tool,tool_input`
+	activity,source,observed_at,event,message,ack_at,created_at,updated_at,server_id,thread_id,tool,tool_input,children`
 
 func scanAgent(sc interface{ Scan(...any) error }) (model.Agent, error) {
 	var a model.Agent
-	var profile, win, pane, dir, cmd, ext, act, src, ev, msg, srv, thread, tool, toolInput sql.NullString
+	var profile, win, pane, dir, cmd, ext, act, src, ev, msg, srv, thread, tool, toolInput, children sql.NullString
 	var lastAct, obs, ack sql.NullInt64
 	var created, updated int64
 	err := sc.Scan(&a.ID, &a.WorkspaceID, &a.Name, &profile, &win, &pane, &dir, &cmd, &ext, &a.Lifecycle, &lastAct,
-		&act, &src, &obs, &ev, &msg, &ack, &created, &updated, &srv, &thread, &tool, &toolInput)
+		&act, &src, &obs, &ev, &msg, &ack, &created, &updated, &srv, &thread, &tool, &toolInput, &children)
 	if err != nil {
 		return a, err
+	}
+	if children.String != "" {
+		_ = json.Unmarshal([]byte(children.String), &a.Children)
 	}
 	a.Profile, a.WindowID, a.PaneID, a.Dir, a.Command, a.ExternalSession, a.ServerID = profile.String, win.String, pane.String, dir.String, cmd.String, ext.String, srv.String
 	a.ThreadID = thread.String
@@ -224,17 +228,17 @@ func scanAgent(sc interface{ Scan(...any) error }) (model.Agent, error) {
 }
 
 func (s *Store) PutAgent(ctx context.Context, a model.Agent) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO agents(`+agentCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO agents(`+agentCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET workspace_id=excluded.workspace_id, name=excluded.name, profile=excluded.profile,
 		window_id=excluded.window_id, pane_id=excluded.pane_id, dir=excluded.dir, command=excluded.command,
 		external_session=excluded.external_session, lifecycle=excluded.lifecycle, last_activity_at=excluded.last_activity_at,
 		activity=excluded.activity, source=excluded.source, observed_at=excluded.observed_at, event=excluded.event,
 		message=excluded.message, ack_at=excluded.ack_at, updated_at=excluded.updated_at, server_id=excluded.server_id,
-		thread_id=excluded.thread_id, tool=excluded.tool, tool_input=excluded.tool_input`,
+		thread_id=excluded.thread_id, tool=excluded.tool, tool_input=excluded.tool_input, children=excluded.children`,
 		a.ID, a.WorkspaceID, a.Name, a.Profile, a.WindowID, a.PaneID, a.Dir, a.Command, a.ExternalSession, string(a.Lifecycle),
 		unix(a.LastActivityAt), string(a.Observation.Activity), string(a.Observation.Source), unix(a.Observation.At),
 		a.Observation.Event, a.Observation.Message, unix(a.AckAt), a.CreatedAt.Unix(), a.UpdatedAt.Unix(), a.ServerID,
-		a.ThreadID, a.Observation.Tool, a.Observation.ToolInput)
+		a.ThreadID, a.Observation.Tool, a.Observation.ToolInput, childrenJSON(a.Children))
 	return err
 }
 
@@ -314,6 +318,15 @@ func (s *Store) Threads(ctx context.Context) ([]model.Thread, error) {
 func (s *Store) DeleteThread(ctx context.Context, id string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM threads WHERE id=?`, id)
 	return err
+}
+
+// childrenJSON is the agent's count as its column holds it; nothing counted is NULL.
+func childrenJSON(c model.Children) any {
+	if c == (model.Children{}) {
+		return nil
+	}
+	b, _ := json.Marshal(c)
+	return string(b)
 }
 
 func (s *Store) Agents(ctx context.Context) ([]model.Agent, error) {
