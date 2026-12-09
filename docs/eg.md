@@ -60,7 +60,7 @@ both. On the laptop set the box once:
 
 ```
 go build -o ~/.local/bin/eg ./cmd/eg
-mkdir -p ~/.config/egdir && printf '[hosts.box]\nssh = "amackera@10.0.0.143"\nsession = "main"\n' > ~/.config/egdir/eg.toml
+mkdir -p ~/.config/egdir && printf '[hosts.box]\nssh = "you@box.local"\nsession = "main"\n' > ~/.config/egdir/eg.toml
 eg
 ```
 

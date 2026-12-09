@@ -51,7 +51,7 @@ base = 4000
 # else [defaults] host, else this machine.
 # [hosts.local]
 # [hosts.box]
-# ssh = "amackera@10.0.0.143"   # or an ssh config Host
+# ssh = "you@box.local"   # or an ssh config Host
 # session = "main"
 # [hosts.cloud]
 # ssh = "egdir"

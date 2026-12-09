@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 set -a; source .env; set +a
-EGDIR_USER=${EGDIR_USER:-anson}
+EGDIR_USER=${EGDIR_USER:-$USER}
 target=${1:-${EGDIR_HOST:-egdir}}   # an ~/.ssh/config Host, written by egdir-create, or user@host
 
 echo "waiting for ssh to $target..."
