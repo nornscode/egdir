@@ -110,16 +110,6 @@ func (s *Service) Report(ctx context.Context, p proto.ReportParams) *proto.Error
 		a.Lifecycle != model.LifecycleGone && p.At.After(t.SettledAt) {
 		s.unsettle(ctx, t) // an agent opened by hand in its directory; not a report late from before
 	}
-	if s.forward != nil && w.Kind == "managed" && activity == model.ActivityWaiting {
-		// The hook inside the container could not tell Fulla; we can. Off the request path.
-		// Fulla knows threads by name, not by the id the hook's environment carries.
-		if t := s.threads[a.ThreadID]; t != nil {
-			p.Thread = t.Name
-		} else if a.ThreadID == "" {
-			p.Thread = ""
-		}
-		go s.forward.Post(context.Background(), s.host, w.Name+":"+p.Window, p, activity)
-	}
 	return nil
 }
 

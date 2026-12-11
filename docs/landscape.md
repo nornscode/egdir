@@ -17,5 +17,5 @@ An agent above the agents that is awake when you are not: one that messages you 
 ## Decisions taken from this
 
 - Do not build or compete with a multiplexer. tmux draws the terminals. Never build on herdr or herdr-core, its nearest competitor (decided 2026-12-07); a second multiplexer behind one seam, Rex the likeliest, is parked in [best-in-breed.md](best-in-breed.md) until someone will run it.
-- No per-tool adapters in Fulla. Exec plus a tool's own agent guide is the universal adapter (`docs/fulla.md`).
+- No per-tool adapters in Fulla. Exec plus a tool's own agent guide is the universal adapter.
 - HumanLayer's pivot from approvals to workspace says the manager does not sell on its own. Irrelevant while this is a tool for one person; a warning if it ever becomes a product.

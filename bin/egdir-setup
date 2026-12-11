@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 set -a; source .env; set +a
-EGDIR_USER=${EGDIR_USER:-anson}
+EGDIR_USER=${EGDIR_USER:-$USER}
 target=${1:-${EGDIR_HOST:-egdir}}   # an ~/.ssh/config Host, written by egdir-create, or user@host
 
 echo "waiting for ssh to $target..."
@@ -12,8 +12,7 @@ until ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new "$target" true
 
 # Only the variables the box needs, never the Hetzner token.
 {
-  for v in CLAUDE_CODE_OAUTH_TOKEN GH_TOKEN GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL \
-           EGDIR_NOTIFY_URL EGDIR_NOTIFY_SECRET NORNS_URL NORNS_API_KEY FULLA_URL; do
+  for v in CLAUDE_CODE_OAUTH_TOKEN GH_TOKEN GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL; do
     [ -n "${!v:-}" ] && printf 'export %s=%q\n' "$v" "${!v}"
   done
 } | ssh "$target" 'mkdir -p ~/.config/egdir && chmod 700 ~/.config/egdir && cat > ~/.config/egdir/env && chmod 600 ~/.config/egdir/env'

@@ -224,7 +224,7 @@ func (m *Model) newWorkspaceLauncher() tea.Cmd {
 	return m.openLauncher(&launcher{
 		title: "new workspace on " + host,
 		steps: []launchStep{
-			{Key: stepName, Prompt: "its name:", Hint: "one word, e.g. norns"},
+			{Key: stepName, Prompt: "its name:", Hint: "one word, e.g. api"},
 			{Key: stepRepos, Prompt: "its repositories:", Hint: "git URLs or checkouts, space separated; enter alone makes it empty", Optional: true},
 		},
 		done: func(m *Model, a map[string]string) tea.Cmd {

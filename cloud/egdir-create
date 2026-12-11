@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 set -a; source ../.env; set +a
 : "${HCLOUD_TOKEN:?}"
-EGDIR_USER=${EGDIR_USER:-anson}
+EGDIR_USER=${EGDIR_USER:-$USER}
 EGDIR_TYPE=${EGDIR_TYPE:-cpx31}
 EGDIR_LOCATION=${EGDIR_LOCATION:-ash}
 SSH_PUBKEY=$(cat "${SSH_PUBKEY_FILE/#\~/$HOME}")

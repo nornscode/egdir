@@ -18,3 +18,5 @@ The screen is blank: a prompt, and `?` and `q`. Type a folder or a git URL to ma
 - [docs/direction.md](docs/direction.md): the terminal-first [HumanLayer](https://humanlayer.dev). Phases: [threads](docs/threads.md) and [hosts and workspaces](docs/hosts-and-workspaces.md) done, [services](docs/services.md) done; [the desk](docs/desk.md) in progress.
 
 Tests: `go vet ./... && go test ./...` and `python3 -m unittest discover -s tests -v`.
+
+License: [MIT](LICENSE).
