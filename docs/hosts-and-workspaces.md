@@ -76,7 +76,7 @@ Three changes, planned together because they share a vocabulary:
   (`eg-*`) excepted; a session with no record gets one, with its folder
   from `#{session_path}`. The session named by the host's `session`
   (today `[tmux] main_session`) keeps the workspace id `main`, which is
-  what `egdir`, the hooks, and Fulla address; its folder is `[paths]
+  what `egdir` and the hooks address; its folder is `[paths]
   projects`. `main` exists only where `session` is set: on the box. The
   Mac's config drops it, so eg there starts with no workspaces once its
   old `main` session is gone (a step the person takes by hand; nothing is
@@ -375,5 +375,5 @@ titles in the existing style with the Co-Authored-By trailer and
 nothing else in the footer.
 
 One more for this phase: `main` keeps working throughout. The box's
-`egdir`, its hooks, and Fulla address the `main` workspace by that id,
+`egdir` and its hooks address the `main` workspace by that id,
 and a slice that breaks it is not done.

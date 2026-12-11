@@ -48,8 +48,6 @@ ENV_DIR = HOME + "/.egdir/env"
 LEGACY = {
     "smoke": {"version": 1, "name": "smoke", "image": "egdir-workspace:dev", "databases": ["workspace"],
               "components": {"app": {"path": ".", "run": "python app.py", "port": 4000, "ready": "/", "env": {}}}},
-    "norns": {"version": 1, "name": "norns", "image": "egdir-workspace:norns", "databases": ["workspace", "workspace_test"],
-              "components": {"app": {"path": ".", "run": "mix phx.server", "port": 4001, "ready": "/", "env": {}}}},
 }
 
 

@@ -13,14 +13,14 @@ class NotifyTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.env = {**os.environ, "HOME": self.temp.name, "EGDIR_WINDOW": "norns", "TMUX": ""}
+        self.env = {**os.environ, "HOME": self.temp.name, "EGDIR_WINDOW": "orion", "TMUX": ""}
 
     def hook(self, **fields):
         result = subprocess.run([NOTIFY], input=json.dumps(fields), text=True, capture_output=True, env=self.env)
         self.assertEqual(result.returncode, 0)
         if fields.get("hook_event_name") != "SessionStart":  # SessionStart says where the agent runs
             self.assertEqual(result.stdout, "")
-        return json.loads((Path(self.temp.name) / ".local/state/egdir/events/norns.json").read_text())
+        return json.loads((Path(self.temp.name) / ".local/state/egdir/events/orion.json").read_text())
 
     def test_states_follow_the_agents_hooks(self):
         self.assertEqual(self.hook(hook_event_name="SessionStart", session_id="s1")["state"], "idle")
@@ -41,7 +41,7 @@ class NotifyTests(unittest.TestCase):
     def test_a_heartbeat_touches_only_its_own_file(self):
         events = Path(self.temp.name) / ".local/state/egdir/events"
         self.hook(hook_event_name="UserPromptSubmit")
-        before = (events / "norns.json").read_text()
+        before = (events / "orion.json").read_text()
         # The supervisor's socket does not hear of it; the listener stays unconnected.
         unix = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.addCleanup(unix.close)
@@ -52,10 +52,10 @@ class NotifyTests(unittest.TestCase):
             listener.settimeout(0.05)
             with self.assertRaises(TimeoutError):
                 listener.accept()
-        self.assertEqual((events / "norns.json").read_text(), before)
-        beat = json.loads((events / "norns.beat").read_text())
+        self.assertEqual((events / "orion.json").read_text(), before)
+        beat = json.loads((events / "orion.beat").read_text())
         self.assertEqual(beat["event"], "PostToolUse")
-        self.assertEqual(beat["window"], "norns")
+        self.assertEqual(beat["window"], "orion")
         self.assertNotIn("state", beat)
 
     def test_a_threads_window_is_one_file_with_its_slash_encoded(self):
@@ -80,7 +80,7 @@ class NotifyTests(unittest.TestCase):
     def test_garbage_input_never_fails(self):
         result = subprocess.run([NOTIFY], input="not json", text=True, capture_output=True, env=self.env)
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(json.loads((Path(self.temp.name) / ".local/state/egdir/events/norns.json").read_text())["state"], None)
+        self.assertEqual(json.loads((Path(self.temp.name) / ".local/state/egdir/events/orion.json").read_text())["state"], None)
 
 
 if __name__ == "__main__":
@@ -142,10 +142,10 @@ class WorkspaceField(unittest.TestCase):
         root = Path(self.temp.name)
         self.state = root / ".local/state/egdir"
         self.state.mkdir(parents=True)
-        # A tmux that answers for one pane of session norns, recording how it was asked.
+        # A tmux that answers for one pane of session orion, recording how it was asked.
         (root / "bin").mkdir()
         (root / "bin/tmux").write_text("#!/bin/sh\necho \"$@\" >> \"$FAKE_TMUX_LOG\"\n"
-                                       "case \"$*\" in *'#{session_name}}') echo norns ;; *'#W') echo claude ;; esac\n")
+                                       "case \"$*\" in *'#{session_name}}') echo orion ;; *'#W') echo claude ;; esac\n")
         (root / "bin/tmux").chmod(0o755)
         self.log = root / "tmux.log"
         self.env = {**os.environ, "HOME": self.temp.name, "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
@@ -180,8 +180,8 @@ class WorkspaceField(unittest.TestCase):
 
     def test_the_panes_session_is_the_workspace(self):
         body, params = self.pushed(hook_event_name="Stop", session_id="s1")
-        self.assertEqual((body["window"], body["workspace"]), ("claude", "norns"))
-        self.assertEqual((params["window"], params["workspace"]), ("claude", "norns"))
+        self.assertEqual((body["window"], body["workspace"]), ("claude", "orion"))
+        self.assertEqual((params["window"], params["workspace"]), ("claude", "orion"))
         asked = self.log.read_text().splitlines()
         self.assertEqual(asked, ["-S /tmp/tmux-1000/egtest display-message -p -t %7 #W",
                                  "-S /tmp/tmux-1000/egtest display-message -p -t %7 #{?#{@eg_home},#{@eg_home},#{session_name}}"])

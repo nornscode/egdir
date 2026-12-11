@@ -62,8 +62,8 @@ component's or the database's log, `i` inspects, `s`/`x` start and stop,
 Claude window, `w` reads a window inside the workspace, `m` types a line
 into one (give Claude a task, or answer its prompt, without attaching),
 `q` quits. `p` (or `:`) opens the command palette: type a few letters of
-any action on any workspace or window, such as `mes norns cla` for
-"message norns-dev:claude", and Enter runs it. `egdir-ui --palette` starts
+any action on any workspace or window, such as `mes api cla` for
+"message api-dev:claude", and Enter runs it. `egdir-ui --palette` starts
 there, which suits a second tmux binding such as `prefix C-p`. Normal keys pass through to whatever you attach
 to; the picker only exists while the popup is open.
 
@@ -75,19 +75,19 @@ Recipes are JSON files in `runtime/recipes/`, installed with the runtime.
 ```json
 {
   "version": 1,
-  "name": "norns",
-  "image": "egdir-workspace:norns",
-  "dockerfile": "Dockerfile.norns",
-  "databases": ["norns", "norns_test"],
+  "name": "api",
+  "image": "egdir-workspace:api",
+  "dockerfile": "Dockerfile.api",
+  "databases": ["api", "api_test"],
   "components": {
-    "norns": {
-      "source": "~/projects/norns",
+    "api": {
+      "source": "~/projects/api",
       "requires": ["mix.exs"],
-      "setup": "mix local.hex --force && mix local.rebar --force && mix deps.get && mix setup",
+      "setup": "mix deps.get && mix setup",
       "run": "mix phx.server",
       "port": 4001,
       "ready": "/",
-      "env": {"DATABASE_URL": "${DB_URL_norns}", "TEST_DATABASE_URL": "${DB_URL_norns_test}"}
+      "env": {"DATABASE_URL": "${DB_URL_api}", "TEST_DATABASE_URL": "${DB_URL_api_test}"}
     }
   }
 }
@@ -123,8 +123,8 @@ with its history and `.git/egdir.json`. The laptop checkout is never
 modified.
 
 ```bash
-bin/egdir-remote create norns-dev --recipe norns --from norns=~/projects/norns
-bin/egdir-remote export norns-dev --to /tmp/norns-result          # one component: no --component needed
+bin/egdir-remote create api-dev --recipe api --from api=~/projects/api
+bin/egdir-remote export api-dev --to /tmp/api-result          # one component: no --component needed
 bin/egdir-remote export demo --component web --to /tmp/web-result --include notes.txt
 bin/egdir-remote upload demo ./design.md ./fixture.sql             # lands in ~/inbox inside the workspace
 ```
@@ -150,23 +150,21 @@ No permissions are bypassed inside the workspace.
 `claude NAME` also installs egdir's hook, so the window reports a state:
 `working`, `waiting` (it asked something), `idle`, `done`; `shell` means no
 agent runs there. The picker shows it on the row, in yellow when an agent
-is waiting. The image needs python3 for the hook; the Norns image has it
-after a rebuild. Every window inside a workspace can be read and typed into without
+is waiting. The image needs python3 for the hook; rebuild an image that lacks it. Every window inside a workspace can be read and typed into without
 attaching, the same way `egdir tail` and `egdir send` drive session `main`
 on an installed box:
 
 ```bash
-bin/egdir-remote windows norns-dev                      # JSON: name, state, path, last activity, bell
-bin/egdir-remote tail norns-dev claude 60               # what the claude window shows
-bin/egdir-remote send norns-dev claude fix the failing setup test
-bin/egdir-remote send norns-dev claude y                # answer a prompt
+bin/egdir-remote windows api-dev                      # JSON: name, state, path, last activity, bell
+bin/egdir-remote tail api-dev claude 60               # what the claude window shows
+bin/egdir-remote send api-dev claude fix the failing setup test
+bin/egdir-remote send api-dev claude y                # answer a prompt
 ```
 
 On the box itself the target is `workspace:window`: `egdir tail
-norns-dev:claude`, `egdir send norns-dev:claude y`, and `egdir status`
+api-dev:claude`, `egdir send api-dev:claude y`, and `egdir status`
 lists those windows after the ones in `main`. `egdir workspace <command>`
-is the runtime CLI (list, create, start, stop, claude, destroy, ...). Fulla
-runs those commands through `egdir_exec`. See the workspace plan.
+is the runtime CLI (list, create, start, stop, claude, destroy, ...). See the workspace plan.
 
 ## On the host
 
@@ -178,20 +176,18 @@ Uploads pass through `incoming/` and exports through `outgoing/` there and
 are removed when done. `python3 ~/.local/share/egdir-prototype/box/runtime.py`
 is the same CLI without the SSH wrapper.
 
-Workspaces created before recipes (`demo-a`, `demo-b`, `norns-dev` on the
+Workspaces created before recipes (`demo-a`, `demo-b`, `api-dev` on the
 first host) keep working: their one component is called `app`, and their
 password is recovered from the database container into a secret file the
 first time `start` needs it.
 
 `tests/host_smoke.py` is an explicit integration check for `demo-a` and
-`demo-b`: it increments demo-a's counter and restarts it, and checks that
-the host's `nornsctl-dev-norns` container was not restarted. Local unit
+`demo-b`: it increments demo-a's counter and restarts it. Local unit
 tests: `python3 -m unittest discover -s tests -v`.
 
 ## Not yet
 
 Secrets for components (API keys an agent needs), browser isolation,
-stable HTTPS ingress, OAuth callbacks, webhooks, tunnels beyond SSH, and
-Norns gard binding. Separate Docker networks prevent accidental shared
+stable HTTPS ingress, OAuth callbacks, webhooks, and tunnels beyond SSH. Separate Docker networks prevent accidental shared
 services, not all outbound LAN access. Containers do not receive the
 Docker socket.

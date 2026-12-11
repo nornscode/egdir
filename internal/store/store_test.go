@@ -94,7 +94,7 @@ func TestThreadRoundTripAndAgentThreadColumns(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 	now := time.Unix(1761700000, 0)
-	th := model.Thread{ID: "th1", WorkspaceID: "main", Name: "login-bug", Branch: "login-bug", Dir: "/t/login-bug", Components: []string{"egdir", "norns"}, CreatedAt: now}
+	th := model.Thread{ID: "th1", WorkspaceID: "main", Name: "login-bug", Branch: "login-bug", Dir: "/t/login-bug", Components: []string{"egdir", "orion"}, CreatedAt: now}
 	if err := s.PutThread(ctx, th); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestThreadRoundTripAndAgentThreadColumns(t *testing.T) {
 	if got[0].Name != "login-bug" || len(got[0].Components) != 2 || !got[0].ArchivedAt.Equal(th.ArchivedAt) || got[0].Open() || got[0].Session != "sess-1" {
 		t.Fatalf("round trip lost something: %+v", got[0])
 	}
-	if got[0].PRFor("egdir") != "https://github.com/nornscode/egdir/pull/7" || got[0].PRFor("norns") != "" {
+	if got[0].PRFor("egdir") != "https://github.com/nornscode/egdir/pull/7" || got[0].PRFor("orion") != "" {
 		t.Fatalf("pull requests not kept: %+v", got[0].PRs)
 	}
 	if len(got[0].Opened) != 1 || got[0].Opened[0] != "https://github.com/nornscode/egdir/pull/8" {

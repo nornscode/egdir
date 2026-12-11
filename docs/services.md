@@ -138,7 +138,7 @@ requests.
   `~/projects/REPO` symlinked in and opens its session, the same as
   `workspace new` with paths. The person decides which checkouts form a
   stack; eg does not guess. `main` stays as long as it has windows, and
-  the box's hooks, `egdir`, and Fulla keep addressing it.
+  the box's hooks and `egdir` keep addressing it.
 - `adopt` leaves `main`'s windows alone. Agents already running there
   stay until they end; new work on the stack starts as threads in the
   new workspace. Moving a running agent into a session where every agent

@@ -12,7 +12,7 @@ spec.loader.exec_module(r)
 a, b = r.load("demo-a"), r.load("demo-b")
 assert a["network"] != b["network"]
 assert set(a["volumes"]).isdisjoint(b["volumes"])
-existing = r.output("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}}", "nornsctl-dev-norns")
+existing = r.output("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}}", "orionctl-dev-orion")
 
 
 def request(record, method="GET"):
@@ -41,6 +41,6 @@ assert request(a)["visits"] == before_a["visits"] + 1
 assert r.output("docker", "exec", a["container"], "cat", "/workspace/.egdir-smoke-marker") == "persistent"
 assert request(b) == before_b
 assert r.output("docker", "exec", b["container"], "tmux", "display-message", "-p", "#{pid}") == b_session
-assert r.output("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}}", "nornsctl-dev-norns") == existing
+assert r.output("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}}", "orionctl-dev-orion") == existing
 print("PASS: app routing, independent database writes, private DB ports, non-root execution,")
-print("      checkout/database persistence, other tmux session and existing Norns unchanged")
+print("      checkout/database persistence, other tmux session and existing Orion unchanged")

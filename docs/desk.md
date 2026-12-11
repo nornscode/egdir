@@ -78,7 +78,7 @@ splits over eg's buffers; slice A is the frame.
   under its workspace. `eg`'s own pane carries `@eg_desk`.
 - **Release gives the window back.** `desk.release` runs `break-pane`
   into the home session with the remembered name, at the end of the
-  session's windows, and unsets the options. `egdir status`, Fulla, and
+  session's windows, and unsets the options. `egdir status` and
   plain tmux see the layout they always saw.
 - **A session is never left empty.** Pulling the only pane of a
   session's only window would end the session and stop the workspace.
@@ -130,7 +130,7 @@ splits over eg's buffers; slice A is the frame.
 - The desk window gets `pane-border-status top` and a format that shows
   `@eg_name` and `@eg_state`. The supervisor sets `@eg_state` on a desk
   pane whenever that agent's activity or attention changes. Every pane
-  reads `norns  waiting` along its top edge with no drawing by `eg`.
+  reads `api  waiting` along its top edge with no drawing by `eg`.
 
 ### Two queues
 
