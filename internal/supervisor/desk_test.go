@@ -27,13 +27,13 @@ func deskFixture(t *testing.T) (tmux.Server, *Service, proto.ClientInfo, string)
 	if _, err := srv.NewSession(ctx, "main", "eg", dir, "sleep 300"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.NewWindow(ctx, "main", "norns", dir, "sleep 300", nil); err != nil {
+	if _, err := srv.NewWindow(ctx, "main", "orion", dir, "sleep 300", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.NewSession(ctx, "other", "fulla", dir, "sleep 300"); err != nil {
+	if _, err := srv.NewSession(ctx, "other", "ember", dir, "sleep 300"); err != nil {
 		t.Fatal(err)
 	}
-	_ = srv.KeepOnExit(ctx, "other:fulla")
+	_ = srv.KeepOnExit(ctx, "other:ember")
 	egWin, _ := srv.Display(ctx, "main:eg", "#{window_id}")
 	egPane, _ := srv.Display(ctx, "main:eg", "#{pane_id}")
 	_ = srv.SetPaneOption(ctx, egPane, optDesk, "1") // what the TUI does as it starts inside tmux
@@ -55,14 +55,14 @@ func agentNamed(t *testing.T, svc *Service, name string) proto.AgentView {
 func TestDeskPullKeepsRecordsAndSessions(t *testing.T) {
 	srv, svc, client, _ := deskFixture(t)
 	ctx := context.Background()
-	norns, fulla := agentNamed(t, svc, "main/norns"), agentNamed(t, svc, "other/fulla")
+	orion, ember := agentNamed(t, svc, "main/orion"), agentNamed(t, svc, "other/ember")
 
-	res, perr := svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: norns.ID}, Client: client})
+	res, perr := svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: orion.ID}, Client: client})
 	if perr != nil || !res.Pulled {
-		t.Fatalf("pull norns: %v %+v", perr, res)
+		t.Fatalf("pull orion: %v %+v", perr, res)
 	}
-	if res, perr = svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: fulla.ID}, Client: client, Select: true}); perr != nil || !res.Pulled {
-		t.Fatalf("pull fulla: %v %+v", perr, res)
+	if res, perr = svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: ember.ID}, Client: client, Select: true}); perr != nil || !res.Pulled {
+		t.Fatalf("pull ember: %v %+v", perr, res)
 	}
 	// Both panes sit in eg's window, the ids unchanged, the options set.
 	panes, err := srv.WindowPanes(ctx, client.Overview)
@@ -75,13 +75,13 @@ func TestDeskPullKeepsRecordsAndSessions(t *testing.T) {
 			if !p.IsDesk {
 				t.Fatalf("eg's pane is not marked: %+v", p)
 			}
-		case norns.PaneID:
-			if p.Home != "main" || p.Name != "norns" {
-				t.Fatalf("norns marks: %+v", p)
+		case orion.PaneID:
+			if p.Home != "main" || p.Name != "orion" {
+				t.Fatalf("orion marks: %+v", p)
 			}
-		case fulla.PaneID:
-			if p.Home != "other" || p.Name != "fulla" {
-				t.Fatalf("fulla marks: %+v", p)
+		case ember.PaneID:
+			if p.Home != "other" || p.Name != "ember" {
+				t.Fatalf("ember marks: %+v", p)
 			}
 			if roe, _ := srv.Display(ctx, p.PaneID, "#{remain-on-exit}"); roe != "on" {
 				t.Fatalf("remain-on-exit lost on the way: %q", roe)
@@ -90,8 +90,8 @@ func TestDeskPullKeepsRecordsAndSessions(t *testing.T) {
 			t.Fatalf("unexpected pane on the desk: %+v", p)
 		}
 	}
-	if active, _ := srv.Display(ctx, client.Overview, "#{pane_id}"); active != fulla.PaneID {
-		t.Fatalf("Select did not put the keys in fulla's pane: %s", active)
+	if active, _ := srv.Display(ctx, client.Overview, "#{pane_id}"); active != ember.PaneID {
+		t.Fatalf("Select did not put the keys in ember's pane: %s", active)
 	}
 	// "other" lost its only window to the desk and lives on through the hold window.
 	if !srv.HasSession(ctx, "other") {
@@ -100,9 +100,9 @@ func TestDeskPullKeepsRecordsAndSessions(t *testing.T) {
 
 	// Discovery keeps both agents, under their workspaces, live, on the desk.
 	svc.Reconcile(ctx)
-	n, f := agentNamed(t, svc, "main/norns"), agentNamed(t, svc, "other/fulla")
-	if n.ID != norns.ID || f.ID != fulla.ID {
-		t.Fatalf("records replaced: %s→%s %s→%s", norns.ID, n.ID, fulla.ID, f.ID)
+	n, f := agentNamed(t, svc, "main/orion"), agentNamed(t, svc, "other/ember")
+	if n.ID != orion.ID || f.ID != ember.ID {
+		t.Fatalf("records replaced: %s→%s %s→%s", orion.ID, n.ID, ember.ID, f.ID)
 	}
 	if n.Lifecycle != model.LifecycleLive || f.Lifecycle != model.LifecycleLive {
 		t.Fatalf("lifecycle on the desk: %s %s", n.Lifecycle, f.Lifecycle)
@@ -123,45 +123,45 @@ func TestDeskPullKeepsRecordsAndSessions(t *testing.T) {
 	}
 
 	// A hook report through the pane's window name still lands, and the border follows.
-	if perr := svc.Report(ctx, proto.ReportParams{Workspace: "other", Window: "fulla", Event: "Notification", Message: "may I?", At: time.Now()}); perr != nil {
+	if perr := svc.Report(ctx, proto.ReportParams{Workspace: "other", Window: "ember", Event: "Notification", Message: "may I?", At: time.Now()}); perr != nil {
 		t.Fatal(perr)
 	}
-	if f = agentNamed(t, svc, "other/fulla"); f.Activity != model.ActivityWaiting {
+	if f = agentNamed(t, svc, "other/ember"); f.Activity != model.ActivityWaiting {
 		t.Fatalf("report on a desk pane: %+v", f)
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		if st, _ := srv.Display(ctx, fulla.PaneID, "#{@eg_state}"); st == "waiting !" {
+		if st, _ := srv.Display(ctx, ember.PaneID, "#{@eg_state}"); st == "waiting !" {
 			break
 		}
 		if time.Now().After(deadline) {
-			st, _ := srv.Display(ctx, fulla.PaneID, "#{@eg_state}")
+			st, _ := srv.Display(ctx, ember.PaneID, "#{@eg_state}")
 			t.Fatalf("border state: %q", st)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	// Release fulla: back in "other" under its name, the hold window gone.
-	if _, perr := svc.DeskRelease(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: fulla.ID}}); perr != nil {
+	// Release ember: back in "other" under its name, the hold window gone.
+	if _, perr := svc.DeskRelease(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: ember.ID}}); perr != nil {
 		t.Fatal(perr)
 	}
 	svc.Reconcile(ctx)
-	f = agentNamed(t, svc, "other/fulla")
-	if f.Desk != "" || f.PaneID != fulla.PaneID {
+	f = agentNamed(t, svc, "other/ember")
+	if f.Desk != "" || f.PaneID != ember.PaneID {
 		t.Fatalf("after release: %+v", f)
 	}
-	if name, _ := srv.Display(ctx, fulla.PaneID, "#{session_name}:#{window_name}"); name != "other:fulla" {
+	if name, _ := srv.Display(ctx, ember.PaneID, "#{session_name}:#{window_name}"); name != "other:ember" {
 		t.Fatalf("released to %s", name)
 	}
 	if ids, _ := srv.WindowIDs(ctx, "other"); len(ids) != 1 {
 		t.Fatalf("hold window still there: %v", ids)
 	}
-	if home, _ := srv.Display(ctx, fulla.PaneID, "#{@eg_home}"); home != "" {
+	if home, _ := srv.Display(ctx, ember.PaneID, "#{@eg_home}"); home != "" {
 		t.Fatalf("@eg_home not cleared: %q", home)
 	}
 
 	// Kill on the desk takes the pane and leaves eg's.
-	if _, perr := svc.Kill(ctx, norns.ID); perr != nil {
+	if _, perr := svc.Kill(ctx, orion.ID); perr != nil {
 		t.Fatal(perr)
 	}
 	panes, _ = srv.WindowPanes(ctx, client.Overview)
@@ -169,7 +169,7 @@ func TestDeskPullKeepsRecordsAndSessions(t *testing.T) {
 		t.Fatalf("after kill: %+v", panes)
 	}
 	svc.Reconcile(ctx)
-	if n = agentNamed(t, svc, "main/norns"); n.Lifecycle != model.LifecycleGone {
+	if n = agentNamed(t, svc, "main/orion"); n.Lifecycle != model.LifecycleGone {
 		t.Fatalf("killed agent: %s", n.Lifecycle)
 	}
 }
@@ -177,48 +177,48 @@ func TestDeskPullKeepsRecordsAndSessions(t *testing.T) {
 func TestDeskClearAndOrphanSweep(t *testing.T) {
 	srv, svc, client, _ := deskFixture(t)
 	ctx := context.Background()
-	norns, fulla := agentNamed(t, svc, "main/norns"), agentNamed(t, svc, "other/fulla")
-	for _, id := range []string{norns.ID, fulla.ID} {
+	orion, ember := agentNamed(t, svc, "main/orion"), agentNamed(t, svc, "other/ember")
+	for _, id := range []string{orion.ID, ember.ID} {
 		if _, perr := svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: id}, Client: client}); perr != nil {
 			t.Fatal(perr)
 		}
 	}
 	// Rename on the desk is the pane's name, and the window's on release.
-	if _, perr := svc.Rename(ctx, proto.RenameParams{AgentRef: proto.AgentRef{Agent: norns.ID}, Name: "norns2"}); perr != nil {
+	if _, perr := svc.Rename(ctx, proto.RenameParams{AgentRef: proto.AgentRef{Agent: orion.ID}, Name: "orion2"}); perr != nil {
 		t.Fatal(perr)
 	}
-	if _, perr := svc.Move(ctx, proto.MoveParams{AgentRef: proto.AgentRef{Agent: norns.ID}, Delta: 1}); perr == nil {
+	if _, perr := svc.Move(ctx, proto.MoveParams{AgentRef: proto.AgentRef{Agent: orion.ID}, Delta: 1}); perr == nil {
 		t.Fatal("move on the desk should refuse")
 	}
 	if perr := svc.DeskClear(ctx, proto.DeskClearParams{Client: client}); perr != nil {
 		t.Fatal(perr)
 	}
 	svc.Reconcile(ctx)
-	if name, _ := srv.Display(ctx, norns.PaneID, "#{session_name}:#{window_name}"); name != "main:norns2" {
-		t.Fatalf("norns released to %s", name)
+	if name, _ := srv.Display(ctx, orion.PaneID, "#{session_name}:#{window_name}"); name != "main:orion2" {
+		t.Fatalf("orion released to %s", name)
 	}
-	if a := agentNamed(t, svc, "main/norns2"); a.ID != norns.ID || a.Desk != "" {
+	if a := agentNamed(t, svc, "main/orion2"); a.ID != orion.ID || a.Desk != "" {
 		t.Fatalf("after clear: %+v", a)
 	}
-	if name, _ := srv.Display(ctx, fulla.PaneID, "#{session_name}:#{window_name}"); name != "other:fulla" {
-		t.Fatalf("fulla released to %s", name)
+	if name, _ := srv.Display(ctx, ember.PaneID, "#{session_name}:#{window_name}"); name != "other:ember" {
+		t.Fatalf("ember released to %s", name)
 	}
 	if panes, _ := srv.WindowPanes(ctx, client.Overview); len(panes) != 1 {
 		t.Fatalf("desk after clear: %+v", panes)
 	}
 
 	// eg dies with agents on its desk: the next poll gives them back.
-	if _, perr := svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: fulla.ID}, Client: client}); perr != nil {
+	if _, perr := svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: ember.ID}, Client: client}); perr != nil {
 		t.Fatal(perr)
 	}
 	if err := srv.KillPane(ctx, client.Pane); err != nil {
 		t.Fatal(err)
 	}
 	svc.Reconcile(ctx)
-	if name, _ := srv.Display(ctx, fulla.PaneID, "#{session_name}:#{window_name}"); name != "other:fulla" {
+	if name, _ := srv.Display(ctx, ember.PaneID, "#{session_name}:#{window_name}"); name != "other:ember" {
 		t.Fatalf("orphaned pane not released: %s", name)
 	}
-	if a := agentNamed(t, svc, "other/fulla"); a.Desk != "" || a.Lifecycle != model.LifecycleLive {
+	if a := agentNamed(t, svc, "other/ember"); a.Desk != "" || a.Lifecycle != model.LifecycleLive {
 		t.Fatalf("after the sweep: %+v", a)
 	}
 }
@@ -229,8 +229,8 @@ func TestDeskClearAndOrphanSweep(t *testing.T) {
 func TestDeskPullsABoxAgentAsAPane(t *testing.T) {
 	srv, svc, client, _ := deskFixture(t)
 	ctx := context.Background()
-	norns := agentNamed(t, svc, "main/norns")
-	if _, perr := svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: norns.ID}, Client: client}); perr != nil {
+	orion := agentNamed(t, svc, "main/orion")
+	if _, perr := svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: orion.ID}, Client: client}); perr != nil {
 		t.Fatal(perr)
 	}
 	remote := proto.DeskRemote{Host: "box", Agent: "ag_box1", Name: "fix-login", Session: "eg-vbox1", Argv: []string{"sleep", "300"}}
@@ -289,7 +289,7 @@ func TestDeskPullsABoxAgentAsAPane(t *testing.T) {
 func TestDeskFollowKeepsEgsWidthAndAcknowledgesNothing(t *testing.T) {
 	srv, svc, client, _ := deskFixture(t)
 	ctx := context.Background()
-	norns, fulla := agentNamed(t, svc, "main/norns"), agentNamed(t, svc, "other/fulla")
+	orion, ember := agentNamed(t, svc, "main/orion"), agentNamed(t, svc, "other/ember")
 	width := func() string {
 		w, _ := srv.Display(ctx, client.Pane, "#{pane_width}")
 		return w
@@ -297,17 +297,17 @@ func TestDeskFollowKeepsEgsWidthAndAcknowledgesNothing(t *testing.T) {
 	follow := func(id string) proto.DeskParams {
 		return proto.DeskParams{AgentRef: proto.AgentRef{Agent: id}, Client: client, Follow: true}
 	}
-	if _, perr := svc.DeskPull(ctx, follow(norns.ID)); perr != nil {
+	if _, perr := svc.DeskPull(ctx, follow(orion.ID)); perr != nil {
 		t.Fatal(perr)
 	}
 	want := width()
-	if a := agentNamed(t, svc, "main/norns"); !a.AckAt.IsZero() {
-		t.Fatalf("a follow acknowledged norns: %v", a.AckAt)
+	if a := agentNamed(t, svc, "main/orion"); !a.AckAt.IsZero() {
+		t.Fatalf("a follow acknowledged orion: %v", a.AckAt)
 	}
-	if _, perr := svc.DeskPull(ctx, follow(fulla.ID)); perr != nil {
+	if _, perr := svc.DeskPull(ctx, follow(ember.ID)); perr != nil {
 		t.Fatal(perr)
 	}
-	if _, perr := svc.DeskRelease(ctx, follow(norns.ID)); perr != nil {
+	if _, perr := svc.DeskRelease(ctx, follow(orion.ID)); perr != nil {
 		t.Fatal(perr)
 	}
 	if got := width(); got != want {
@@ -320,8 +320,8 @@ func TestDeskFollowKeepsEgsWidthAndAcknowledgesNothing(t *testing.T) {
 	if active, _ := srv.Display(ctx, client.Overview, "#{pane_id}"); active != client.Pane {
 		t.Fatalf("the keys left eg: %s", active)
 	}
-	if name, _ := srv.Display(ctx, norns.PaneID, "#{session_name}:#{window_name}"); name != "main:norns" {
-		t.Fatalf("norns released to %s", name)
+	if name, _ := srv.Display(ctx, orion.PaneID, "#{session_name}:#{window_name}"); name != "main:orion" {
+		t.Fatalf("orion released to %s", name)
 	}
 }
 
@@ -350,7 +350,7 @@ func TestDeskFollowKeepsTheSessionsOrder(t *testing.T) {
 	}
 	indices := func() [3]int {
 		var out [3]int
-		for i, name := range []string{"main/norns", "main/zeta", "main/alpha"} {
+		for i, name := range []string{"main/orion", "main/zeta", "main/alpha"} {
 			out[i] = agentNamed(t, svc, name).Index
 		}
 		return out
@@ -378,8 +378,8 @@ func TestDeskFollowKeepsTheSessionsOrder(t *testing.T) {
 			}
 		}
 	}
-	step("main/norns", "")
-	step("main/zeta", "main/norns")
+	step("main/orion", "")
+	step("main/zeta", "main/orion")
 	step("main/alpha", "main/zeta")
 	if _, perr := svc.DeskRelease(ctx, follow("main/alpha")); perr != nil {
 		t.Fatal(perr)
@@ -405,7 +405,7 @@ func TestHomePlacesStepOverPanesOnTheDesk(t *testing.T) {
 
 // The stage on a private tmux server, in sessions of the test's own: eg's
 // window is "desk:eg" (a sleep stands in for eg, and for the placeholder),
-// an agent "norns" sits beside it in "desk", and "other" holds "fulla".
+// an agent "orion" sits beside it in "desk", and "other" holds "ember".
 func stageFixture(t *testing.T) (tmux.Server, *Service, proto.ClientInfo) {
 	t.Helper()
 	srv := testServer(t)
@@ -414,10 +414,10 @@ func stageFixture(t *testing.T) (tmux.Server, *Service, proto.ClientInfo) {
 	if _, err := srv.NewSession(ctx, "desk", "eg", dir, "sleep 300"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.NewWindow(ctx, "desk", "norns", dir, "sleep 300", nil); err != nil {
+	if _, err := srv.NewWindow(ctx, "desk", "orion", dir, "sleep 300", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.NewSession(ctx, "other", "fulla", dir, "sleep 300"); err != nil {
+	if _, err := srv.NewSession(ctx, "other", "ember", dir, "sleep 300"); err != nil {
 		t.Fatal(err)
 	}
 	egWin, _ := srv.Display(ctx, "desk:eg", "#{window_id}")
@@ -515,7 +515,7 @@ func TestStageIsBesideEgAfterOpen(t *testing.T) {
 func TestStageKeepsEgsWidthAcrossPullAndRelease(t *testing.T) {
 	srv, svc, client := stageFixture(t)
 	ctx := context.Background()
-	norns, fulla := agentNamed(t, svc, "desk/norns"), agentNamed(t, svc, "other/fulla")
+	orion, ember := agentNamed(t, svc, "desk/orion"), agentNamed(t, svc, "other/ember")
 	width, before := deskLayout(t, srv, client)
 	stageAt := strings.TrimPrefix(before[1], "stage_")
 	noStageListed := func(when string) {
@@ -526,7 +526,7 @@ func TestStageKeepsEgsWidthAcrossPullAndRelease(t *testing.T) {
 			if a.Lifecycle == model.LifecycleGone {
 				continue
 			}
-			if a.PaneID == client.Pane || (stage != "" && a.PaneID == stage) || (a.PaneID != norns.PaneID && a.PaneID != fulla.PaneID) {
+			if a.PaneID == client.Pane || (stage != "" && a.PaneID == stage) || (a.PaneID != orion.PaneID && a.PaneID != ember.PaneID) {
 				t.Fatalf("%s: %s listed on pane %s (stage %s)", when, a.Name, a.PaneID, stage)
 			}
 		}
@@ -542,57 +542,57 @@ func TestStageKeepsEgsWidthAcrossPullAndRelease(t *testing.T) {
 	}
 
 	// A follow takes the stage's place and size.
-	if _, perr := svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: norns.ID}, Client: client, Follow: true}); perr != nil {
+	if _, perr := svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: orion.ID}, Client: client, Follow: true}); perr != nil {
 		t.Fatal(perr)
 	}
 	panes := same("after the pull")
-	if len(panes) != 2 || panes[1] != norns.PaneID+"_"+stageAt {
-		t.Fatalf("norns is not where the stage was: %v, stage at %s", panes, stageAt)
+	if len(panes) != 2 || panes[1] != orion.PaneID+"_"+stageAt {
+		t.Fatalf("orion is not where the stage was: %v, stage at %s", panes, stageAt)
 	}
 	noStageListed("after the pull")
-	if a := agentNamed(t, svc, "desk/norns"); a.Desk != client.Overview {
-		t.Fatalf("norns not on the desk: %+v", a)
+	if a := agentNamed(t, svc, "desk/orion"); a.Desk != client.Overview {
+		t.Fatalf("orion not on the desk: %+v", a)
 	}
 
 	// A pin splits the stage as it splits the desk.
-	if _, perr := svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: fulla.ID}, Client: client}); perr != nil {
+	if _, perr := svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: ember.ID}, Client: client}); perr != nil {
 		t.Fatal(perr)
 	}
 	if panes = same("with a pin"); len(panes) != 3 {
 		t.Fatalf("with a pin: %v", panes)
 	}
-	if !strings.HasPrefix(panes[1], norns.PaneID+"_") || !strings.HasPrefix(panes[2], fulla.PaneID+"_") {
-		t.Fatalf("not one column, norns over fulla: %v", panes)
+	if !strings.HasPrefix(panes[1], orion.PaneID+"_") || !strings.HasPrefix(panes[2], ember.PaneID+"_") {
+		t.Fatalf("not one column, orion over ember: %v", panes)
 	}
 	noStageListed("with a pin")
 
 	// The follow goes; the pin stays and fills the column.
-	if _, perr := svc.DeskRelease(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: norns.ID}, Client: client, Follow: true}); perr != nil {
+	if _, perr := svc.DeskRelease(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: orion.ID}, Client: client, Follow: true}); perr != nil {
 		t.Fatal(perr)
 	}
-	if panes = same("after the follow left"); len(panes) != 2 || panes[1] != fulla.PaneID+"_"+stageAt {
+	if panes = same("after the follow left"); len(panes) != 2 || panes[1] != ember.PaneID+"_"+stageAt {
 		t.Fatalf("after the follow left: %v", panes)
 	}
 
 	// The last release brings the placeholder back, where the pane was.
-	if _, perr := svc.DeskRelease(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: fulla.ID}, Client: client}); perr != nil {
+	if _, perr := svc.DeskRelease(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: ember.ID}, Client: client}); perr != nil {
 		t.Fatal(perr)
 	}
 	if panes = same("after the last release"); len(panes) != 2 || panes[1] != before[1] {
 		t.Fatalf("the placeholder is not back: %v, was %v", panes, before)
 	}
-	if name, _ := srv.Display(ctx, fulla.PaneID, "#{session_name}:#{window_name}"); name != "other:fulla" {
-		t.Fatalf("fulla released to %s", name)
+	if name, _ := srv.Display(ctx, ember.PaneID, "#{session_name}:#{window_name}"); name != "other:ember" {
+		t.Fatalf("ember released to %s", name)
 	}
 	if ids, _ := srv.WindowIDs(ctx, "other"); len(ids) != 1 {
 		t.Fatalf("other keeps a hold or a stage: %v", ids)
 	}
-	if name, _ := srv.Display(ctx, norns.PaneID, "#{session_name}:#{window_name}"); name != "desk:norns" {
-		t.Fatalf("norns released to %s", name)
+	if name, _ := srv.Display(ctx, orion.PaneID, "#{session_name}:#{window_name}"); name != "desk:orion" {
+		t.Fatalf("orion released to %s", name)
 	}
 	noStageListed("after the last release")
-	if st, _ := srv.Display(ctx, fulla.PaneID, "#{@eg_stage}"); st != "" {
-		t.Fatalf("fulla took the stage's mark: %q", st)
+	if st, _ := srv.Display(ctx, ember.PaneID, "#{@eg_stage}"); st != "" {
+		t.Fatalf("ember took the stage's mark: %q", st)
 	}
 }
 
@@ -603,7 +603,7 @@ func TestStageKeepsEgsWidthAcrossPullAndRelease(t *testing.T) {
 func TestStageComesBackAndGoesWithEg(t *testing.T) {
 	srv, svc, client := stageFixture(t)
 	ctx := context.Background()
-	norns := agentNamed(t, svc, "desk/norns")
+	orion := agentNamed(t, svc, "desk/orion")
 	width, before := deskLayout(t, srv, client)
 	back := func(when string) {
 		t.Helper()
@@ -619,14 +619,14 @@ func TestStageComesBackAndGoesWithEg(t *testing.T) {
 		}
 	}
 
-	fulla := agentNamed(t, svc, "other/fulla")
-	pull(fulla.ID)
-	if _, perr := svc.Kill(ctx, fulla.ID); perr != nil {
+	ember := agentNamed(t, svc, "other/ember")
+	pull(ember.ID)
+	if _, perr := svc.Kill(ctx, ember.ID); perr != nil {
 		t.Fatal(perr)
 	}
 	back("after a kill")
 	svc.Reconcile(ctx)
-	if a := agentNamed(t, svc, "other/fulla"); a.Lifecycle != model.LifecycleGone {
+	if a := agentNamed(t, svc, "other/ember"); a.Lifecycle != model.LifecycleGone {
 		t.Fatalf("killed on the desk: %+v", a)
 	}
 
@@ -645,7 +645,7 @@ func TestStageComesBackAndGoesWithEg(t *testing.T) {
 		t.Fatalf("the stage kept the box's mark: %+v", list)
 	}
 
-	pull(norns.ID)
+	pull(orion.ID)
 	if perr := svc.DeskClear(ctx, proto.DeskClearParams{Client: client}); perr != nil {
 		t.Fatal(perr)
 	}
@@ -659,7 +659,7 @@ func TestStageComesBackAndGoesWithEg(t *testing.T) {
 	}
 
 	// Quitting takes it, and the poll leaves eg's window alone after.
-	pull(norns.ID)
+	pull(orion.ID)
 	if perr := svc.DeskClear(ctx, proto.DeskClearParams{Client: client, Quit: true}); perr != nil {
 		t.Fatal(perr)
 	}
@@ -667,8 +667,8 @@ func TestStageComesBackAndGoesWithEg(t *testing.T) {
 	if ps, _ := srv.WindowPanes(ctx, client.Overview); len(ps) != 1 || ps[0].PaneID != client.Pane {
 		t.Fatalf("after quitting: %+v", ps)
 	}
-	if name, _ := srv.Display(ctx, norns.PaneID, "#{session_name}:#{window_name}"); name != "desk:norns" {
-		t.Fatalf("norns released to %s", name)
+	if name, _ := srv.Display(ctx, orion.PaneID, "#{session_name}:#{window_name}"); name != "desk:orion" {
+		t.Fatalf("orion released to %s", name)
 	}
 
 	// eg dies beside its stage: the poll takes the stage, and the window with it.
@@ -697,7 +697,7 @@ func TestFollowSwapsIntoTheFollowingPanesPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc.Reconcile(ctx)
-	norns, fulla := agentNamed(t, svc, "desk/norns"), agentNamed(t, svc, "other/fulla")
+	orion, ember := agentNamed(t, svc, "desk/orion"), agentNamed(t, svc, "other/ember")
 	odin, loki := agentNamed(t, svc, "desk/odin"), agentNamed(t, svc, "other/loki")
 	width, before := deskLayout(t, srv, client)
 	at := func(pane string) string { return strings.SplitN(pane, "_", 2)[1] }
@@ -734,19 +734,19 @@ func TestFollowSwapsIntoTheFollowingPanesPlace(t *testing.T) {
 		}
 	}
 
-	follow(norns.ID, "")
-	shape("first follow", norns.PaneID+"_"+stageAt)
-	follow(fulla.ID, norns.ID)
-	shape("second follow", fulla.PaneID+"_"+stageAt)
-	home(norns, "desk:norns")
-	follow(odin.ID, fulla.ID)
+	follow(orion.ID, "")
+	shape("first follow", orion.PaneID+"_"+stageAt)
+	follow(ember.ID, orion.ID)
+	shape("second follow", ember.PaneID+"_"+stageAt)
+	home(orion, "desk:orion")
+	follow(odin.ID, ember.ID)
 	shape("third follow", odin.PaneID+"_"+stageAt)
-	home(fulla, "other:fulla")
+	home(ember, "other:ember")
 	if got := agentNamed(t, svc, "desk/odin"); got.Desk != client.Overview {
 		t.Fatalf("odin not on the desk: %+v", got)
 	}
 	if ids, _ := srv.WindowIDs(ctx, "desk"); len(ids) != 2 {
-		t.Fatalf("desk keeps a stage or a hold: %v", ids) // eg's window and norns
+		t.Fatalf("desk keeps a stage or a hold: %v", ids) // eg's window and orion
 	}
 
 	// A pin splits the column; follows past it change only the follow's pane.
@@ -758,20 +758,20 @@ func TestFollowSwapsIntoTheFollowingPanesPlace(t *testing.T) {
 		t.Fatalf("with a pin: %v", panes)
 	}
 	top, pin := at(panes[1]), panes[2]
-	follow(norns.ID, odin.ID)
-	shape("follow beside a pin", norns.PaneID+"_"+top, pin)
+	follow(orion.ID, odin.ID)
+	shape("follow beside a pin", orion.PaneID+"_"+top, pin)
 	home(odin, "desk:odin")
-	follow(fulla.ID, norns.ID)
-	shape("second follow beside a pin", fulla.PaneID+"_"+top, pin)
+	follow(ember.ID, orion.ID)
+	shape("second follow beside a pin", ember.PaneID+"_"+top, pin)
 	remote := proto.DeskRemote{Host: "box", Agent: "ag_box1", Name: "fix-login", Session: "eg-vbox1", Argv: []string{"sleep", "300"}}
-	if _, perr := svc.DeskPull(ctx, proto.DeskParams{Client: client, Remote: &remote, Follow: true, Replace: &proto.DeskReplace{Agent: fulla.ID}}); perr != nil {
+	if _, perr := svc.DeskPull(ctx, proto.DeskParams{Client: client, Remote: &remote, Follow: true, Replace: &proto.DeskReplace{Agent: ember.ID}}); perr != nil {
 		t.Fatal(perr)
 	}
 	_, panes = deskLayout(t, srv, client)
 	if len(panes) != 3 || at(panes[1]) != top || panes[2] != pin || strings.HasPrefix(panes[1], "stage_") {
 		t.Fatalf("the box's attach is not in the follow's place: %v", panes)
 	}
-	home(fulla, "other:fulla")
+	home(ember, "other:ember")
 	if _, perr := svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: odin.ID}, Client: client, Follow: true, Replace: &proto.DeskReplace{Remote: &proto.DeskRemote{Host: "box", Agent: "ag_box1"}}}); perr != nil {
 		t.Fatal(perr)
 	}
@@ -793,12 +793,12 @@ func TestFollowSwapsIntoTheFollowingPanesPlace(t *testing.T) {
 	if _, perr := svc.DeskRelease(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: loki.ID}, Client: client}); perr != nil {
 		t.Fatal(perr)
 	}
-	follow(norns.ID, "")
-	if _, perr := svc.DeskRelease(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: norns.ID}, Client: client, Follow: true}); perr != nil {
+	follow(orion.ID, "")
+	if _, perr := svc.DeskRelease(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: orion.ID}, Client: client, Follow: true}); perr != nil {
 		t.Fatal(perr)
 	}
 	shape("after a rest on a workspace", before[1])
-	home(norns, "desk:norns")
+	home(orion, "desk:orion")
 	home(loki, "other:loki")
 }
 
@@ -809,14 +809,14 @@ func TestFollowSwapsIntoTheFollowingPanesPlace(t *testing.T) {
 func TestSweepLeavesAPullInFlight(t *testing.T) {
 	srv, svc, _, _ := deskFixture(t)
 	ctx := context.Background()
-	norns := agentNamed(t, svc, "main/norns")
-	for name, value := range map[string]string{optHome: "main", optName: "norns"} {
-		if err := srv.SetPaneOption(ctx, norns.PaneID, name, value); err != nil {
+	orion := agentNamed(t, svc, "main/orion")
+	for name, value := range map[string]string{optHome: "main", optName: "orion"} {
+		if err := srv.SetPaneOption(ctx, orion.PaneID, name, value); err != nil {
 			t.Fatal(err)
 		}
 	}
 	svc.Reconcile(ctx)
-	if home, _ := srv.Display(ctx, norns.PaneID, "#{@eg_home}"); home != "main" {
+	if home, _ := srv.Display(ctx, orion.PaneID, "#{@eg_home}"); home != "main" {
 		t.Fatalf("the sweep released a pull in flight: home %q", home)
 	}
 }
@@ -826,7 +826,7 @@ func TestSweepLeavesAPullInFlight(t *testing.T) {
 func TestDrawerKeepsItsHeight(t *testing.T) {
 	srv, svc, client := stageFixture(t)
 	ctx := context.Background()
-	norns, fulla := agentNamed(t, svc, "desk/norns"), agentNamed(t, svc, "other/fulla")
+	orion, ember := agentNamed(t, svc, "desk/orion"), agentNamed(t, svc, "other/ember")
 	drawer, err := srv.OpenDrawer(ctx, srv.StagePane(ctx, client.Overview), "sleep 300", 10)
 	if err != nil {
 		t.Fatal(err)
@@ -845,23 +845,23 @@ func TestDrawerKeepsItsHeight(t *testing.T) {
 		}
 	}
 	heights("opened")
-	for _, a := range []proto.AgentView{norns, fulla} {
+	for _, a := range []proto.AgentView{orion, ember} {
 		if _, perr := svc.DeskPull(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: a.ID}, Client: client}); perr != nil {
 			t.Fatal(perr)
 		}
 		heights("after pulling " + a.Name)
 	}
-	n, _ := srv.Display(ctx, norns.PaneID, "#{pane_height}")
-	f, _ := srv.Display(ctx, fulla.PaneID, "#{pane_height}")
+	n, _ := srv.Display(ctx, orion.PaneID, "#{pane_height}")
+	f, _ := srv.Display(ctx, ember.PaneID, "#{pane_height}")
 	nn, _ := strconv.Atoi(n)
 	ff, _ := strconv.Atoi(f)
 	if nn < 2 || nn-ff > 1 || ff-nn > 1 {
 		t.Fatalf("the stage's panes are not spread evenly: %s and %s rows", n, f)
 	}
-	if _, perr := svc.DeskRelease(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: fulla.ID}, Client: client}); perr != nil {
+	if _, perr := svc.DeskRelease(ctx, proto.DeskParams{AgentRef: proto.AgentRef{Agent: ember.ID}, Client: client}); perr != nil {
 		t.Fatal(perr)
 	}
-	heights("after releasing fulla")
+	heights("after releasing ember")
 	srv.FitDrawer(ctx, map[string]int{drawer: 10})
 	if d, _ := srv.Display(ctx, drawer, "#{pane_height}"); d != "2" {
 		t.Fatalf("a fit naming only the drawer changed it: %s rows", d)

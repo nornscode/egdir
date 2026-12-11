@@ -31,10 +31,10 @@ should exist, and one API for every client.
 - A git repository the person owns, separate from the egdir code
   repository, cloned at `~/.config/egdir/atlas` on every host.
 - One directory per kind, one TOML file per entity:
-  `hosts/box.toml`, `repos/norns.toml`, `workspaces/norns.toml`,
+  `hosts/box.toml`, `repos/api.toml`, `workspaces/api.toml`,
   `profiles/claude.toml`, `credentials/anthropic.toml`.
 - An entity's id is its file name. References are by id
-  (`repos = ["norns", "norns-sdk-python"]`). eg renames by moving the
+  (`repos = ["api", "api-sdk-python"]`). eg renames by moving the
   file and rewriting every reference in one commit.
 - Written by hand or by eg's verbs. eg commits each change with a short
   message, pulls with rebase, and pushes in the background. A host pulls

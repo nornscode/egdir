@@ -22,7 +22,7 @@ becoming any of them:
   (working, waiting for a person, idle, done, failed; its subagents; its
   errors) built from what the agents already report, plus threads,
   workspaces, services, and review, which no terminal has.
-- **eg publishes what it knows** outward: through `eg` to Fulla today,
+- **eg publishes what it knows** outward: through `eg` to other agents today,
   and as OSC 7501 program status once a terminal reads it (parked).
 
 It is measured by two things: eg's picture of every agent is exactly
@@ -39,7 +39,7 @@ runs them.
   plugins). eg draws lists, state, diffs, and the desk, never an agent.
 - Agents are seen, not driven. State comes from hooks and transcripts.
   Briefs go in as launch arguments (`eg thread new -m`), never typed.
-  eg sends an agent keys only when a person or Fulla asks it to
+  eg sends an agent keys only when a person or another agent asks it to
   (`eg send`, `eg interrupt`), and never on its own, to learn a state
   or to move an agent along.
 - eg never reads the screen for state. A state a vendor reports by
@@ -61,7 +61,7 @@ runs them.
 - eg stores no conversations. Transcripts are the vendors' own files.
 - egdir never handles a login. It runs whatever `claude` and `codex`
   are logged in on a host; `eg doctor` reports them.
-- Fulla reaches all of it through `eg` (`ls`, `attention`, `log`,
+- Other agents reach all of it through `eg` (`ls`, `attention`, `log`,
   `send`) as today.
 - Never build on herdr or herdr-core.
 
@@ -266,7 +266,7 @@ event names, the same payload fields.
 
 ## The event
 
-What the supervisor, `eg ls`, `eg attention`, and Fulla see of an agent,
+What the supervisor, `eg ls`, `eg attention`, and other agents see of an agent,
 whatever its vendor:
 
 - **terminal**: the agent's window, which names its thread and workspace.

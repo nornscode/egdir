@@ -203,7 +203,7 @@ func TestLauncherEscMakesNothing(t *testing.T) {
 		}
 		popupType(p, "demo")
 		popupPress(p, "enter")
-		popupType(p, "git@github.com:nornscode/norns.git")
+		popupType(p, "git@github.com:nornscode/orion.git")
 		popupPress(p, "enter")
 	})
 	press(m2, "esc")

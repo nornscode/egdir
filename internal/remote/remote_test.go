@@ -62,7 +62,7 @@ func TestEndAttachEndsTheRecordedChild(t *testing.T) {
 // ssh's complaint arrives as the reason alone: the TUI already names the host.
 func TestSSHReasonDropsHostAndPrefix(t *testing.T) {
 	for in, want := range map[string]string{
-		"amackera@10.0.0.143: ssh: connect to host 10.0.0.143 port 22: Address already in use": "connect to host 10.0.0.143 port 22: Address already in use",
+		"dev@192.0.2.10: ssh: connect to host 192.0.2.10 port 22: Address already in use": "connect to host 192.0.2.10 port 22: Address already in use",
 		"ssh: connect to host box port 22: Connection refused":                                 "connect to host box port 22: Connection refused",
 		"Warning: Permanently added 'box'.\nme@box: Permission denied (publickey).":            "Permission denied (publickey).",
 		"ssh: Could not resolve hostname nobox: nodename nor servname provided, or not known":  "Could not resolve hostname nobox: nodename nor servname provided, or not known",

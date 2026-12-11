@@ -34,8 +34,8 @@ func TestTunnelTargets(t *testing.T) {
 		{ref: "fix-login", want: "fix-login/app:4001 fix-login/api:4002"},
 		{ref: "main/fix-login", want: "fix-login/app:4001 fix-login/api:4002"},
 		{ref: "main/8080", want: "main/8080:8080"},
-		{ref: "norns-dev/3000", want: "norns-dev/3000:32778"},
-		{ref: "norns-dev/web", err: "egdir-remote tunnel norns-dev"},
+		{ref: "orion-dev/3000", want: "orion-dev/3000:32778"},
+		{ref: "orion-dev/web", err: "egdir-remote tunnel orion-dev"},
 		{ref: "main/db", err: "runs no service \"db\""},
 		{ref: "main/9999", err: "nothing in main listens on 9999"},
 		{ref: "migrate", err: "owns no services"},
@@ -75,10 +75,10 @@ func TestTunnelOnTheHostItselfIsJustThePort(t *testing.T) {
 func TestThreadsShowTheirPullRequests(t *testing.T) {
 	pinNow(t)
 	st := fakeState()
-	st.Threads[0].PRs = []model.PR{{Component: "egdir", URL: "https://github.com/nornscode/egdir/pull/9"}, {Component: "norns", URL: "https://github.com/nornscode/norns/pull/4"}}
+	st.Threads[0].PRs = []model.PR{{Component: "egdir", URL: "https://github.com/nornscode/egdir/pull/9"}, {Component: "orion", URL: "https://github.com/nornscode/orion/pull/4"}}
 	var buf bytes.Buffer
 	printThread(&buf, st, st.Threads[0])
-	for _, want := range []string{"  pulls      ↗ egdir  https://github.com/nornscode/egdir/pull/9\n", "             ↗ norns  https://github.com/nornscode/norns/pull/4\n"} {
+	for _, want := range []string{"  pulls      ↗ egdir  https://github.com/nornscode/egdir/pull/9\n", "             ↗ orion  https://github.com/nornscode/orion/pull/4\n"} {
 		if !strings.Contains(buf.String(), want) {
 			t.Errorf("show lacks %q:\n%s", want, buf.String())
 		}

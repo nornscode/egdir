@@ -73,8 +73,6 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual(r.workdir(record, "app"), "/workspace")
         common = r.common_env(record, "pw")
         self.assertEqual(common["DATABASE_URL"], "postgresql://workspace:pw@db:5432/workspace")
-        norns = {"name": "norns-dev", "recipe": "norns", "db": "x-db"}
-        self.assertEqual(r.common_env(norns, "pw")["TEST_DATABASE_URL"], "postgresql://workspace:pw@db:5432/workspace_test")
 
     def test_compose_document_references_secrets_only(self):
         record = {"name": "demo", "id": "egdir-ws-demo-1", "container": "egdir-ws-demo-1", "network": "egdir-ws-demo-1",
@@ -142,7 +140,7 @@ class StateTests(unittest.TestCase):
         with patch.object(r, "owner", side_effect=lambda kind, ref: labels.get(ref, "egdir-ws-demo-1")):
             plan = r.destroy_plan(record)
         self.assertEqual([a for _, _, a in plan], ["remove", "missing", "remove", "remove"])
-        labels["egdir-ws-demo-1-code"] = "nornsctl-dev"
+        labels["egdir-ws-demo-1-code"] = "orionctl-dev"
         with patch.object(r, "owner", side_effect=lambda kind, ref: labels.get(ref, "egdir-ws-demo-1")):
             with self.assertRaisesRegex(ValueError, "refusing to destroy.*egdir-ws-demo-1-code"):
                 r.destroy_plan(record)
@@ -222,13 +220,13 @@ class ThreadTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.write("fix-login", {"id": "th_1", "workspace_id": "main", "name": "fix-login", "branch": "fix-login",
-                                 "dir": "/home/anson/threads/fix-login", "components": ["norns"],
+                                 "dir": "/home/alice/threads/fix-login", "components": ["orion"],
                                  "created_at": "2026-10-30T10:00:00Z"})
         self.write("tidy", {"id": "th_2", "workspace_id": "egdir-ws-demo-1", "name": "tidy", "branch": "tidy",
                             "dir": "/workspace/threads/tidy", "components": ["web", "api"],
                             "created_at": "2026-10-30T11:00:00Z"})
         self.write("old", {"id": "th_3", "workspace_id": "main", "name": "old", "branch": "old",
-                           "dir": "/home/anson/threads/old", "created_at": "2026-10-29T10:00:00Z",
+                           "dir": "/home/alice/threads/old", "created_at": "2026-10-29T10:00:00Z",
                            "closed_at": "2026-10-30T09:00:00Z"})
         (r.THREADS / "broken.json").write_text("{not json")
         (r.THREADS / "empty.json").write_text("{}")
@@ -244,11 +242,11 @@ class ThreadTests(unittest.TestCase):
     def test_windows_resolve_to_the_thread_holding_their_cwd(self):
         known = r.threads()
         cases = {
-            "/home/anson/threads/fix-login/norns": "fix-login",
-            "/home/anson/threads/fix-login": "fix-login",
-            "/home/anson/threads/fix-login-2/norns": "",  # a sibling with a longer name is not inside
-            "/home/anson/projects/norns": "",
-            "/home/anson/threads/old/norns": "",  # archived threads do not claim windows
+            "/home/alice/threads/fix-login/orion": "fix-login",
+            "/home/alice/threads/fix-login": "fix-login",
+            "/home/alice/threads/fix-login-2/orion": "",  # a sibling with a longer name is not inside
+            "/home/alice/projects/orion": "",
+            "/home/alice/threads/old/orion": "",  # archived threads do not claim windows
         }
         for path, expected in cases.items():
             self.assertEqual(r.thread_of(path, "main", known), expected, path)
@@ -257,9 +255,9 @@ class ThreadTests(unittest.TestCase):
         self.assertEqual(r.thread_of("/workspace/threads/tidy/web", "egdir-ws-other-2", known), "")
 
     def test_window_rows_and_status_carry_the_thread(self):
-        main = tmux_lines((1700000000, 0, "node", "fix-login", "/home/anson/threads/fix-login/norns"),
-                          (1700000000, 0, "bash", "fix-login-sh", "/home/anson/threads/fix-login/norns"),
-                          (1700000000, 1, "node", "egdir", "/home/anson/projects/egdir"))
+        main = tmux_lines((1700000000, 0, "node", "fix-login", "/home/alice/threads/fix-login/orion"),
+                          (1700000000, 0, "bash", "fix-login-sh", "/home/alice/threads/fix-login/orion"),
+                          (1700000000, 1, "node", "egdir", "/home/alice/projects/egdir"))
         with patch.object(r.subprocess, "run", side_effect=fake_tmux(sessions={}, windows={"main": main})):
             rows = r.main_windows()
         self.assertEqual([(row["name"], row["thread"], row["state"]) for row in rows],
@@ -279,8 +277,8 @@ class ThreadTests(unittest.TestCase):
 
     def test_thread_rows_name_the_workspace(self):
         rows = r.thread_rows(workspaces=[{"id": "egdir-ws-demo-1", "name": "demo"}], sessions={})
-        self.assertEqual(rows, [("fix-login", "main", "fix-login", "open", "/home/anson/threads/fix-login"),
-                                ("old", "main", "old", "archived", "/home/anson/threads/old"),
+        self.assertEqual(rows, [("fix-login", "main", "fix-login", "open", "/home/alice/threads/fix-login"),
+                                ("old", "main", "old", "archived", "/home/alice/threads/old"),
                                 ("tidy", "demo", "tidy", "open", "/workspace/threads/tidy")])
 
 
@@ -327,17 +325,17 @@ class HostSessionTests(unittest.TestCase):
         self.home = patch.object(r.Path, "home", return_value=self.root / "home")
         self.home.start()
         self.addCleanup(self.home.stop)
-        self.work = self.root / "home/work/norns"
-        (self.work / "threads/fix-login/norns").mkdir(parents=True)
+        self.work = self.root / "home/work/orion"
+        (self.work / "threads/fix-login/orion").mkdir(parents=True)
         (self.work / "threads/q").mkdir()
-        (self.work / "norns").mkdir()
+        (self.work / "orion").mkdir()
         (self.root / "home/projects/egdir").mkdir(parents=True)
-        self.sessions = {"main": str(self.root / "home/projects"), "norns": str(self.work), "eg-1": str(self.root / "home")}
+        self.sessions = {"main": str(self.root / "home/projects"), "orion": str(self.work), "eg-1": str(self.root / "home")}
         self.windows = {
             "main": tmux_lines((1700000000, 0, "node", "egdir", str(self.root / "home/projects/egdir"))),
-            "norns": tmux_lines((1700000000, 0, "node", "fix-login", str(self.work / "threads/fix-login/norns")),
+            "orion": tmux_lines((1700000000, 0, "node", "fix-login", str(self.work / "threads/fix-login/orion")),
                                 (1700000000, 1, "bash", "shell", str(self.work)),
-                                (1700000000, 0, "node", "egdir", str(self.work / "norns"))),
+                                (1700000000, 0, "node", "egdir", str(self.work / "orion"))),
             "eg-1": tmux_lines((1700000000, 0, "node", "egdir", str(self.root / "home/projects/egdir"))),
         }
 
@@ -355,18 +353,18 @@ class HostSessionTests(unittest.TestCase):
         return [line.split("\t") for line in out.getvalue().splitlines()]
 
     def recipe(self, **components):
-        (self.work / "egdir.json").write_text(json.dumps({"version": 1, "name": "norns", "image": "x", "databases": [],
+        (self.work / "egdir.json").write_text(json.dumps({"version": 1, "name": "orion", "image": "x", "databases": [],
                                                            "components": components}))
 
     def test_status_lists_every_session_with_state_thread_and_dir(self):
-        self.event("fix-login", workspace="norns", state="waiting", message="Claude needs your permission to use Bash")
+        self.event("fix-login", workspace="orion", state="waiting", message="Claude needs your permission to use Bash")
         self.event("egdir", workspace="main", event="Stop", state="idle")
         lines = self.status()
         self.assertEqual([(cells[0], cells[1], cells[2], cells[3]) for cells in lines], [
             ("egdir", "idle", "-", "~/projects/egdir"),
-            ("norns:fix-login", "waiting", "fix-login", "~/work/norns/threads/fix-login/norns"),
-            ("norns:shell", "shell", "-", "~/work/norns"),
-            ("norns:egdir", "-", "-", "~/work/norns/norns"),  # main's event file is not this window's
+            ("orion:fix-login", "waiting", "fix-login", "~/work/orion/threads/fix-login/orion"),
+            ("orion:shell", "shell", "-", "~/work/orion"),
+            ("orion:egdir", "-", "-", "~/work/orion/orion"),  # main's event file is not this window's
         ])
         self.assertEqual(lines[1][6], "Stop Claude needs your permission to use Bash")
         self.assertEqual(lines[2][5], "yes")
@@ -374,13 +372,13 @@ class HostSessionTests(unittest.TestCase):
 
     def test_a_threads_window_reads_its_hook_file_with_the_slash_encoded(self):
         # A thread's window is THREAD/claude in tmux; egdir-notify names its file with %2F.
-        self.windows["norns"] = tmux_lines((1700000000, 0, "node", "fix-login/claude", str(self.work / "threads/fix-login/norns")),
-                                           (1700000000, 0, "bash", "fix-login/shell", str(self.work / "threads/fix-login/norns")))
-        self.event("fix-login%2Fclaude", workspace="norns", state="waiting")
+        self.windows["orion"] = tmux_lines((1700000000, 0, "node", "fix-login/claude", str(self.work / "threads/fix-login/orion")),
+                                           (1700000000, 0, "bash", "fix-login/shell", str(self.work / "threads/fix-login/orion")))
+        self.event("fix-login%2Fclaude", workspace="orion", state="waiting")
         lines = self.status()
-        self.assertEqual([(cells[0], cells[1], cells[2]) for cells in lines if cells[0].startswith("norns:")], [
-            ("norns:fix-login/claude", "waiting", "fix-login"),
-            ("norns:fix-login/shell", "shell", "fix-login"),
+        self.assertEqual([(cells[0], cells[1], cells[2]) for cells in lines if cells[0].startswith("orion:")], [
+            ("orion:fix-login/claude", "waiting", "fix-login"),
+            ("orion:fix-login/shell", "shell", "fix-login"),
         ])
         self.assertEqual((r.event_file("a/b%c"), r.event_window(r.event_file("a/b%c"))), ("a%2Fb%25c", "a/b%c"))
 
@@ -388,59 +386,59 @@ class HostSessionTests(unittest.TestCase):
         self.event("egdir", state="working")
         lines = self.status()
         self.assertEqual([(cells[0], cells[1]) for cells in lines if cells[0].endswith("egdir")],
-                         [("egdir", "working"), ("norns:egdir", "working")])
+                         [("egdir", "working"), ("orion:egdir", "working")])
 
     def test_threads_come_from_records_and_workspace_folders(self):
         (r.THREADS / "tidy.json").write_text(json.dumps({
             "id": "th_1", "workspace_id": "ws_9", "name": "tidy", "branch": "tidy-up",
-            "dir": str(self.work / "threads/fix-login"), "components": ["norns"]}))
+            "dir": str(self.work / "threads/fix-login"), "components": ["orion"]}))
         (r.THREADS / "old.json").write_text(json.dumps({
             "id": "th_2", "workspace_id": "main", "name": "old", "dir": str(self.root / "home/threads/old"),
             "closed_at": "2026-10-30T09:00:00Z"}))
         rows = r.thread_rows(workspaces=[], sessions={k: v for k, v in self.sessions.items() if k != "eg-1"})
         self.assertEqual(rows, [
             ("old", "main", "old", "archived", str(self.root / "home/threads/old")),
-            ("q", "norns", "q", "open", str(self.work / "threads/q")),
-            ("tidy", "norns", "tidy-up", "open", str(self.work / "threads/fix-login")),
+            ("q", "orion", "q", "open", str(self.work / "threads/q")),
+            ("tidy", "orion", "tidy-up", "open", str(self.work / "threads/fix-login")),
         ])
         # A window in a recorded thread takes the record's name; one in an unrecorded directory, the directory's.
-        known = r.session_threads("norns", self.sessions, r.threads())
-        self.assertEqual(r.thread_of(str(self.work / "threads/fix-login/norns"), "norns", known), "tidy")
-        self.assertEqual(r.thread_of(str(self.work / "threads/q/norns"), "norns", known), "q")
-        self.assertEqual(r.thread_of(str(self.work / "norns"), "norns", known), "")
+        known = r.session_threads("orion", self.sessions, r.threads())
+        self.assertEqual(r.thread_of(str(self.work / "threads/fix-login/orion"), "orion", known), "tidy")
+        self.assertEqual(r.thread_of(str(self.work / "threads/q/orion"), "orion", known), "q")
+        self.assertEqual(r.thread_of(str(self.work / "orion"), "orion", known), "")
         known = r.session_threads("main", self.sessions, r.threads())
         self.assertEqual([record["name"] for record in known], ["old"])
-        self.assertEqual(r.thread_of(str(self.root / "home/threads/old/norns"), "main", known), "")  # closed
+        self.assertEqual(r.thread_of(str(self.root / "home/threads/old/orion"), "main", known), "")  # closed
 
     def test_services_show_while_a_pane_of_the_session_listens(self):
         """A component with run is a service; it has a row, after the session's windows, while a
         process under one of the session's panes listens: in the window named after it, else on
         its declared port. Columns stay the seven of a window row."""
-        self.recipe(norns={"run": "mix phx.server", "port": 4000, "ready": "/"},
+        self.recipe(orion={"run": "mix phx.server", "port": 4000, "ready": "/"},
                     api={"path": "svc/api", "run": "node .", "port": 4010},
                     worker={"run": "mix run --no-halt"},  # listens on nothing: never a row
                     docs={})  # a repository and nothing more
-        self.windows["norns"] = tmux_lines((1700000000, 0, "bash", "shell", str(self.work)),
-                                           (1700000500, 0, "beam.smp", "norns", str(self.work / "norns")))
-        panes = {"norns": [(100, "shell", 1700000000), (200, "norns", 1700000500)]}
+        self.windows["orion"] = tmux_lines((1700000000, 0, "bash", "shell", str(self.work)),
+                                           (1700000500, 0, "beam.smp", "orion", str(self.work / "orion")))
+        panes = {"orion": [(100, "shell", 1700000000), (200, "orion", 1700000500)]}
         with patch.object(r.time, "time", return_value=1700000600):
             lines = self.status(panes=panes, listeners=[(22, 1), (4000, 250), (4010, 180), (5432, 999)],
                                 parents={250: 210, 210: 200, 180: 100}, ready=True)
         self.assertEqual([(cells[0], cells[1], cells[2], cells[3], cells[4], cells[5], cells[6]) for cells in lines], [
             ("egdir", "-", "-", "~/projects/egdir", "10m", "-", "-"),
-            ("norns:shell", "shell", "-", "~/work/norns", "10m", "-", "-"),
-            ("norns:norns", "-", "-", "~/work/norns/norns", "1m", "-", "-"),
-            ("norns/norns", "ready", "-", "~/work/norns/norns", "1m", "-", "port 4000"),  # its own window
-            ("norns/api", "running", "-", "~/work/norns/svc/api", "10m", "-", "port 4010"),  # the declared port, under the shell; no ready path
+            ("orion:shell", "shell", "-", "~/work/orion", "10m", "-", "-"),
+            ("orion:orion", "-", "-", "~/work/orion/orion", "1m", "-", "-"),
+            ("orion/orion", "ready", "-", "~/work/orion/orion", "1m", "-", "port 4000"),  # its own window
+            ("orion/api", "running", "-", "~/work/orion/svc/api", "10m", "-", "port 4010"),  # the declared port, under the shell; no ready path
         ])
         # Nothing listening under the session's panes: the windows, and no service rows.
         lines = self.status(panes=panes, listeners=[(4000, 777), (4010, 778)], parents={777: 1, 778: 1})
-        self.assertEqual([cells[0] for cells in lines], ["egdir", "norns:shell", "norns:norns"])
+        self.assertEqual([cells[0] for cells in lines], ["egdir", "orion:shell", "orion:orion"])
         # ss missing or nothing listening at all: the same, and no error.
-        self.assertEqual([cells[0] for cells in self.status(panes=panes)], ["egdir", "norns:shell", "norns:norns"])
+        self.assertEqual([cells[0] for cells in self.status(panes=panes)], ["egdir", "orion:shell", "orion:orion"])
         # A ready path that does not answer is running; none declared is running too.
         lines = self.status(panes=panes, listeners=[(4000, 200), (4010, 100)], ready=False)
-        self.assertEqual([(cells[0], cells[1]) for cells in lines[3:]], [("norns/norns", "running"), ("norns/api", "running")])
+        self.assertEqual([(cells[0], cells[1]) for cells in lines[3:]], [("orion/orion", "running"), ("orion/api", "running")])
 
     def test_host_services_read_the_recipe_leniently(self):
         self.assertEqual(r.host_services(self.work), {})
@@ -477,29 +475,29 @@ class HostSessionTests(unittest.TestCase):
         (self.root / "home/work/shop/threads/pay").mkdir(parents=True)
         (self.root / "home/work/.hidden/threads/no").mkdir(parents=True)
         with patch.dict(r.os.environ, {"EGDIR_WORK": str(self.root / "home/work")}), \
-                patch.object(r.subprocess, "run", side_effect=fake_tmux({"norns": str(self.work)})):
-            self.assertEqual(r.work_folders(), {"norns": str(self.work), "shop": str(self.root / "home/work/shop")})
+                patch.object(r.subprocess, "run", side_effect=fake_tmux({"orion": str(self.work)})):
+            self.assertEqual(r.work_folders(), {"orion": str(self.work), "shop": str(self.root / "home/work/shop")})
             rows = r.thread_rows(workspaces=[])
         self.assertEqual(rows, [
-            ("fix-login", "norns", "fix-login", "open", str(self.work / "threads/fix-login")),
+            ("fix-login", "orion", "fix-login", "open", str(self.work / "threads/fix-login")),
             ("pay", "shop", "pay", "open", str(self.root / "home/work/shop/threads/pay")),
-            ("q", "norns", "q", "open", str(self.work / "threads/q")),
+            ("q", "orion", "q", "open", str(self.work / "threads/q")),
         ])
         with patch.dict(r.os.environ, {"EGDIR_WORK": str(self.root / "nowhere")}):
             self.assertEqual(r.work_folders(), {})
 
     def test_tail_and_send_resolve_a_managed_workspace_first_then_a_session(self):
-        r.save({"name": "norns", "id": "egdir-ws-norns-1", "container": "c", "state": "ready", "recipe": "norns"})
+        r.save({"name": "orion", "id": "egdir-ws-orion-1", "container": "c", "state": "ready", "recipe": "orion"})
         with patch.object(r.subprocess, "run", side_effect=fake_tmux(self.sessions, self.windows)):
-            self.assertIsNone(r.host_session("norns", "tail"))
-            self.assertIsNone(r.host_session("egdir-ws-norns-1", "send"))
+            self.assertIsNone(r.host_session("orion", "tail"))
+            self.assertIsNone(r.host_session("egdir-ws-orion-1", "send"))
             self.assertEqual(r.host_session("main", "tail"), "main")
             with self.assertRaisesRegex(ValueError, "no workspace or tmux session named other"):
                 r.host_session("other", "send")
             self.assertIsNone(r.host_session("other", "inspect"))
-        (r.STATE / "norns.json").unlink()
+        (r.STATE / "orion.json").unlink()
         with patch.object(r.subprocess, "run", side_effect=fake_tmux(self.sessions, self.windows)):
-            self.assertEqual(r.host_session("norns", "tail"), "norns")
+            self.assertEqual(r.host_session("orion", "tail"), "orion")
 
     def test_host_main_addresses_the_named_session(self):
         calls = []
@@ -512,11 +510,11 @@ class HostSessionTests(unittest.TestCase):
             return fake_tmux(self.sessions, self.windows)(argv, **kwargs)
         args = type("Args", (), {"command": "send", "window": "fix-login", "text": ["fix", "the tests"]})()
         with patch.object(r.subprocess, "run", side_effect=run):
-            r.host_main(args, "norns")
-            with self.assertRaisesRegex(ValueError, "no window 'nope' in norns"):
-                r.host_main(type("Args", (), {"command": "send", "window": "nope", "text": ["x"]})(), "norns")
-        self.assertEqual(calls, [["tmux", "send-keys", "-t", "norns:fix-login", "-l", "--", "fix the tests"],
-                                 ["tmux", "send-keys", "-t", "norns:fix-login", "Enter"]])
+            r.host_main(args, "orion")
+            with self.assertRaisesRegex(ValueError, "no window 'nope' in orion"):
+                r.host_main(type("Args", (), {"command": "send", "window": "nope", "text": ["x"]})(), "orion")
+        self.assertEqual(calls, [["tmux", "send-keys", "-t", "orion:fix-login", "-l", "--", "fix the tests"],
+                                 ["tmux", "send-keys", "-t", "orion:fix-login", "Enter"]])
 
 
 if __name__ == "__main__":

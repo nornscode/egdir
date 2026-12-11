@@ -7,7 +7,7 @@ stop, destroy, logs, export, inbox, and SSH tunnels for recipe-described
 multi-component workspaces on a Linux host with Docker, and an installed
 box drives windows inside a workspace with `egdir tail`, `egdir send`, and
 `egdir status`, which shows each agent window's state from its hooks. Service secrets, hook events from inside a workspace,
-browser isolation, stable ingress, and Norns binding remain planned.
+browser isolation, stable ingress remain planned.
 
 ## Direction
 
@@ -21,7 +21,7 @@ optional. Parallel agents follow from independent workspaces; they do not
 dictate the interface.
 
 Start in the existing Egdir repository. Keep tmux as the terminal backend.
-Do not build a terminal renderer or require a Norns agent loop to run
+Do not build a terminal renderer or require an agent loop of our own to run
 ordinary Claude, Codex, shells, or editors.
 
 ## Model
@@ -42,8 +42,7 @@ ordinary Claude, Codex, shells, or editors.
 - A service has a name, internal endpoint, observed readiness, and access
   routes. An agent's narrative status is separate from observed health.
 
-Workspace identity survives container replacement. A later Norns gard
-binding is a reference, not the workspace's primary identity.
+Workspace identity survives container replacement.
 
 ## First milestone
 
@@ -82,21 +81,18 @@ The runtime adds no second control protocol. Where this stands:
    workspace and opens a `claude` window in `/workspace`; `windows`,
    `tail`, and `send` read and drive any window; `egdir status` on the box
    lists `workspace:window` rows beside the ones in `main`, so
-   `egdir_exec egdir status` shows Fulla everything at once.
+   one `egdir status` shows everything at once.
 2. Next: install egdir proper on the workspace host (`box/install.sh` from
-   a `~/.egdir` checkout) so `egdir` and `fulla-host` are there. Fulla then
+   a `~/.egdir` checkout) so `egdir` is there. An agent on the box then
    creates a workspace, starts an agent, and talks to it with the
-   `egdir_exec` tool and the commands above; no new Fulla tools are needed
-   for the first version. The runtime's install path becomes
+   commands above. The runtime's install path becomes
    `~/.egdir/box/runtime.py` and `bin/egdir-remote` stays the laptop view.
 3. Done: window state. `egdir-notify` records working, waiting, idle, or
    done from Claude Code's hooks; `egdir status`, `windows`, and the
    picker show it, and `claude NAME` installs the same hook inside the
-   workspace (its image needs python3). Next: forward those events from
-   inside a workspace to Fulla as `workspace:window`.
+   workspace (its image needs python3).
 4. Later: per-component secrets injected from `~/.config/egdir/env` into
-   the component env files, so Fulla herself (a Norns agent) can run as a
-   component beside Norns; a Sleipnir worker inside a workspace; the
+   the component env files; the
    picker's `c` key using `send` to deliver a task without attaching.
 
 Preserve existing commands and the `main` tmux session. Bare `egdir` keeps
@@ -129,16 +125,9 @@ arguments to tmux; it needs explicit routing for management subcommands.
 
 ## Existing projects
 
-Egdir owns workspace lifecycle and the terminal-facing interface. Volund
-already provisions containers; evaluate it before duplicating that work.
-Its documented redeploy replaces `/workspace` and destroys the previous
-gard, so it cannot implement persistent workspace restart unchanged.
-Keep runtime operations behind an adapter while deciding what to reuse.
-
-Norns coordinates durable runs and gard-bound workers. Infrastructure and
-network traffic remain outside the orchestrator. Later, Fulla can inspect
-workspaces, deliver questions, and send files; Sleipnir can run a worker
-inside a workspace. Ordinary terminal agents remain usable independently.
+Egdir owns workspace lifecycle and the terminal-facing interface. Keep
+runtime operations behind an adapter so another provisioner can replace
+Docker. Ordinary terminal agents remain usable independently.
 
 No new repository is needed initially. A gateway may become independently
 deployable without requiring an immediate repository split.
@@ -164,7 +153,7 @@ verification, durable persistence, retries, and deduplication. It cannot
 replace synchronous challenges. Recorded deliveries need bounded retention
 and credential redaction. Replay is an explicit test action; expired
 signatures are not automatically valid. App webhooks reach the app;
-events that initiate agent work can reach Norns hooks.
+events that initiate agent work can reach an agent's hooks.
 
 ## Later capabilities
 
@@ -181,7 +170,7 @@ outside initial scope.
 
 ## Acceptance
 
-1. Capture a dirty Norns checkout without changing its files or index.
+1. Capture a dirty checkout without changing its files or index.
 2. Create two workspaces from it on Egdir.
 3. Run an agent, app, and database in each using normal internal ports.
 4. Attach, detach, and reconnect to the actual sessions without launching

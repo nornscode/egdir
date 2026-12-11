@@ -47,13 +47,13 @@ func fakeState() proto.State {
 		Host: "box",
 		Workspaces: []model.Workspace{
 			{ID: "main", Name: "main", Kind: "host", Session: "main", Location: "/home/a/projects", Running: true},
-			{ID: "ws1", Name: "norns-dev", Kind: "managed", State: "ready", Session: "work", Container: "egdir-norns-dev"},
+			{ID: "ws1", Name: "orion-dev", Kind: "managed", State: "ready", Session: "work", Container: "egdir-orion-dev"},
 		},
 		Threads: []proto.ThreadView{
 			{Thread: model.Thread{ID: "th_fix", WorkspaceID: "main", Name: "fix-login", Branch: "fix-login", Dir: "/home/a/threads/fix-login", Components: []string{"egdir"}, CreatedAt: t0.Add(-2 * time.Hour)},
 				Workspace: "main", Activity: model.ActivityWorking, Agents: 2},
-			{Thread: model.Thread{ID: "th_mig", WorkspaceID: "ws1", Name: "migrate", Branch: "migrate", Dir: "/work/threads/migrate", Components: []string{"norns", "web"}, CreatedAt: t0.Add(-30 * time.Minute)},
-				Workspace: "norns-dev", Activity: model.ActivityWaiting, Attention: model.AttentionWaiting, Agents: 1, Waiting: "Claude needs your permission to use Bash", Ask: ask},
+			{Thread: model.Thread{ID: "th_mig", WorkspaceID: "ws1", Name: "migrate", Branch: "migrate", Dir: "/work/threads/migrate", Components: []string{"orion", "web"}, CreatedAt: t0.Add(-30 * time.Minute)},
+				Workspace: "orion-dev", Activity: model.ActivityWaiting, Attention: model.AttentionWaiting, Agents: 1, Waiting: "Claude needs your permission to use Bash", Ask: ask},
 			{Thread: model.Thread{ID: "th_old", WorkspaceID: "main", Name: "old-work", Branch: "old-work", CreatedAt: t0.Add(-3 * 24 * time.Hour), ArchivedAt: t0.Add(-24 * time.Hour)},
 				Workspace: "main", Activity: model.ActivityDone},
 		},
@@ -64,10 +64,10 @@ func fakeState() proto.State {
 				Workspace: "main", Activity: model.ActivityWorking},
 			{Agent: model.Agent{ID: "a3", WorkspaceID: "main", ThreadID: "th_fix", Name: "fix-login-sh", Dir: "/home/a/threads/fix-login/egdir", Lifecycle: model.LifecycleShell},
 				Workspace: "main", Activity: model.ActivityUnknown, Inferred: true},
-			{Agent: model.Agent{ID: "a4", WorkspaceID: "ws1", ThreadID: "th_mig", Name: "migrate", Profile: "claude", Dir: "/work/threads/migrate/norns", Lifecycle: model.LifecycleLive, Observation: hook(model.ActivityWaiting, 10*time.Minute)},
-				Workspace: "norns-dev", Activity: model.ActivityWaiting, Attention: model.AttentionWaiting, Ask: ask},
-			{Agent: model.Agent{ID: "a5", WorkspaceID: "ws1", Name: "norns", Profile: "claude", Dir: "/work/norns", Lifecycle: model.LifecycleLive, Observation: hook(model.ActivityIdle, time.Hour)},
-				Workspace: "norns-dev", Activity: model.ActivityIdle},
+			{Agent: model.Agent{ID: "a4", WorkspaceID: "ws1", ThreadID: "th_mig", Name: "migrate", Profile: "claude", Dir: "/work/threads/migrate/orion", Lifecycle: model.LifecycleLive, Observation: hook(model.ActivityWaiting, 10*time.Minute)},
+				Workspace: "orion-dev", Activity: model.ActivityWaiting, Attention: model.AttentionWaiting, Ask: ask},
+			{Agent: model.Agent{ID: "a5", WorkspaceID: "ws1", Name: "orion", Profile: "claude", Dir: "/work/orion", Lifecycle: model.LifecycleLive, Observation: hook(model.ActivityIdle, time.Hour)},
+				Workspace: "orion-dev", Activity: model.ActivityIdle},
 		},
 	}
 }
@@ -98,10 +98,10 @@ func TestLsGroupsByWorkspaceThreadWindow(t *testing.T) {
 		"    fix-login     working  5m                live       /home/a/threads/fix-login/egdir",
 		"    fix-login-sh  unknown  -                 shell      /home/a/threads/fix-login/egdir",
 		"  claude          working  3m                live       /home/a/projects/egdir",
-		"norns-dev         ready                      workspace  egdir-norns-dev",
+		"orion-dev         ready                      workspace  egdir-orion-dev",
 		"  migrate         waiting  30m    waiting    thread     /work/threads/migrate",
-		"    migrate       waiting  10m    waiting    live       /work/threads/migrate/norns",
-		"  norns           idle     1h                live       /work/norns",
+		"    migrate       waiting  10m    waiting    live       /work/threads/migrate/orion",
+		"  orion           idle     1h                live       /work/orion",
 		"5 windows on box, 4 running an agent; ? = reported long ago, ~ = inferred from tmux, not reported",
 		"",
 	}, "\n")
@@ -186,7 +186,7 @@ func TestLsGroupsByHost(t *testing.T) {
 	}
 	// Two hosts and two workspaces on one of them: both levels draw headings.
 	hs[0].state = fakeState()
-	if got := rowNames(groupRows(hs)); !strings.HasPrefix(got, "mac|  main|    fix-login|      fix-login|") || !strings.Contains(got, "|  norns-dev|    migrate|") {
+	if got := rowNames(groupRows(hs)); !strings.HasPrefix(got, "mac|  main|    fix-login|      fix-login|") || !strings.Contains(got, "|  orion-dev|    migrate|") {
 		t.Fatalf("two levels of headings: %s", got)
 	}
 }
@@ -196,7 +196,7 @@ func TestLsGroupsByHost(t *testing.T) {
 func TestLsUnlistedWorkspace(t *testing.T) {
 	st := fakeState()
 	st.Workspaces = st.Workspaces[:1]
-	if got := rowNames(groupRows(hosts(st))); !strings.Contains(got, "|norns-dev|  migrate|") {
+	if got := rowNames(groupRows(hosts(st))); !strings.Contains(got, "|orion-dev|  migrate|") {
 		t.Fatalf("rows: %s", got)
 	}
 }
@@ -218,7 +218,7 @@ func TestAttentionListsThreadsFirst(t *testing.T) {
 	// that threads still come first.
 	st.Agents[4].Activity, st.Agents[4].Attention = model.ActivityWaiting, model.AttentionWaiting
 	rows := attentionRows(st)
-	if got, want := rowNames(rows), "norns-dev/migrate|  migrate|norns-dev/norns"; got != want {
+	if got, want := rowNames(rows), "orion-dev/migrate|  migrate|orion-dev/orion"; got != want {
 		t.Fatalf("queue %q, want %q", got, want)
 	}
 	if rows[0].thread == nil {
@@ -242,7 +242,7 @@ func TestThreadLs(t *testing.T) {
 	want := strings.Join([]string{
 		"WORKSPACE  THREAD     STATE    ATTENTION  AGENTS  WAITING ON                                AGE",
 		"main       fix-login  working             2                                                 2h",
-		"norns-dev  migrate    waiting  waiting    1       Claude needs your permission to use Bash  30m",
+		"orion-dev  migrate    waiting  waiting    1       Claude needs your permission to use Bash  30m",
 		"",
 	}, "\n")
 	if got := buf.String(); got != want {
@@ -267,14 +267,14 @@ func TestThreadShow(t *testing.T) {
 	printThread(&buf, st, st.Threads[1])
 	out := buf.String()
 	for _, want := range []string{
-		"norns-dev/migrate  id th_mig\n",
+		"orion-dev/migrate  id th_mig\n",
 		"  state      waiting  attention waiting  windows 1\n",
 		"  branch     migrate\n",
-		"  components norns, web\n",
+		"  components orion, web\n",
 		"  waiting    Claude needs your permission to use Bash\n",
 		"  ask        permission Bash rm -rf build\n",
 		"  windows:\n",
-		"    migrate  waiting  10m  waiting  live  /work/threads/migrate/norns\n",
+		"    migrate  waiting  10m  waiting  live  /work/threads/migrate/orion\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("show lacks %q:\n%s", want, out)
@@ -297,7 +297,7 @@ func TestThreadShow(t *testing.T) {
 
 func TestFindThread(t *testing.T) {
 	st := fakeState()
-	for ref, want := range map[string]string{"th_mig": "th_mig", "migrate": "th_mig", "norns-dev/migrate": "th_mig", "ws1/migrate": "th_mig", "main/fix-login": "th_fix", "old-work": "th_old"} {
+	for ref, want := range map[string]string{"th_mig": "th_mig", "migrate": "th_mig", "orion-dev/migrate": "th_mig", "ws1/migrate": "th_mig", "main/fix-login": "th_fix", "old-work": "th_old"} {
 		got, err := findThread(st, ref)
 		if err != nil || got.ID != want {
 			t.Errorf("%s: %v %v, want %s", ref, got.ID, err, want)
@@ -308,11 +308,11 @@ func TestFindThread(t *testing.T) {
 	}
 	// The open thread wins over a closed one of the same name; two open
 	// ones need a workspace.
-	st.Threads = append(st.Threads, proto.ThreadView{Thread: model.Thread{ID: "th_fix2", WorkspaceID: "ws1", Name: "fix-login"}, Workspace: "norns-dev"})
+	st.Threads = append(st.Threads, proto.ThreadView{Thread: model.Thread{ID: "th_fix2", WorkspaceID: "ws1", Name: "fix-login"}, Workspace: "orion-dev"})
 	if _, err := findThread(st, "fix-login"); err == nil || !strings.Contains(err.Error(), "2 threads") {
 		t.Fatalf("ambiguous ref: %v", err)
 	}
-	if got, err := findThread(st, "norns-dev/fix-login"); err != nil || got.ID != "th_fix2" {
+	if got, err := findThread(st, "orion-dev/fix-login"); err != nil || got.ID != "th_fix2" {
 		t.Fatalf("qualified ref: %v %v", got.ID, err)
 	}
 	st.Threads[3].ArchivedAt = t0
@@ -337,11 +337,11 @@ func TestThreadAgent(t *testing.T) {
 
 func TestThreadNewParams(t *testing.T) {
 	var warn bytes.Buffer
-	p, err := threadNewParams([]string{"fix-login", "-w", "norns-dev", "-r", "egdir", "-r", "norns,web", "-c", "api", "-m", "fix the login flow", "--profile", "claude"}, &warn)
+	p, err := threadNewParams([]string{"fix-login", "-w", "orion-dev", "-r", "egdir", "-r", "orion,web", "-c", "api", "-m", "fix the login flow", "--profile", "claude"}, &warn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := proto.ThreadNewParams{Workspace: "norns-dev", Name: "fix-login", Projects: []string{"egdir", "norns", "web"}, Components: []string{"api"}, Profile: "claude", Message: "fix the login flow"}
+	want := proto.ThreadNewParams{Workspace: "orion-dev", Name: "fix-login", Projects: []string{"egdir", "orion", "web"}, Components: []string{"api"}, Profile: "claude", Message: "fix the login flow"}
 	if strings.Join(p.Projects, ",") != strings.Join(want.Projects, ",") || strings.Join(p.Components, ",") != "api" ||
 		p.Workspace != want.Workspace || p.Name != want.Name || p.Profile != want.Profile || p.Message != want.Message {
 		t.Fatalf("got %+v, want %+v", p, want)
@@ -354,8 +354,8 @@ func TestThreadNewParams(t *testing.T) {
 		t.Fatalf("flags before the name, no repository: %+v %v", p, err)
 	}
 	// -p still works, says so once, and lands with -r.
-	p, err = threadNewParams([]string{"fix", "-p", "egdir", "-r", "norns"}, &warn)
-	if err != nil || strings.Join(p.Projects, ",") != "norns,egdir" {
+	p, err = threadNewParams([]string{"fix", "-p", "egdir", "-r", "orion"}, &warn)
+	if err != nil || strings.Join(p.Projects, ",") != "orion,egdir" {
 		t.Fatalf("-p: %+v %v", p, err)
 	}
 	if got := warn.String(); !strings.Contains(got, "-p is now -r") || strings.Count(got, "\n") != 1 {
@@ -370,14 +370,14 @@ func TestThreadNewParams(t *testing.T) {
 
 func TestWorkspaceNewParams(t *testing.T) {
 	cwd, _ := os.Getwd()
-	p, err := workspaceNewParams([]string{"stack", "--dir", "work/stack", "https://github.com/nornscode/egdir.git", "git@github.com:nornscode/norns.git", "box:repos/web.git", "../elsewhere/gamma", "/abs/delta"}, true)
+	p, err := workspaceNewParams([]string{"stack", "--dir", "work/stack", "https://github.com/nornscode/egdir.git", "git@github.com:nornscode/orion.git", "box:repos/web.git", "../elsewhere/gamma", "/abs/delta"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p.Name != "stack" || p.Dir != filepath.Join(cwd, "work", "stack") {
 		t.Fatalf("name and dir: %+v", p)
 	}
-	want := []string{"https://github.com/nornscode/egdir.git", "git@github.com:nornscode/norns.git", "box:repos/web.git", filepath.Join(filepath.Dir(cwd), "elsewhere", "gamma"), "/abs/delta"}
+	want := []string{"https://github.com/nornscode/egdir.git", "git@github.com:nornscode/orion.git", "box:repos/web.git", filepath.Join(filepath.Dir(cwd), "elsewhere", "gamma"), "/abs/delta"}
 	if strings.Join(p.Repos, " ") != strings.Join(want, " ") {
 		t.Fatalf("repos:\n%v\nwant\n%v", p.Repos, want)
 	}
@@ -464,7 +464,7 @@ func TestWorkspaceLs(t *testing.T) {
 	want := strings.Join([]string{
 		"NAME       STATE    FOLDER",
 		"main       running  /home/a/projects",
-		"norns-dev  ready    egdir-norns-dev",
+		"orion-dev  ready    egdir-orion-dev",
 		"stack      stopped  /Users/a/work/stack",
 		"",
 	}, "\n")
@@ -895,7 +895,7 @@ func TestAttentionKeepsReviewApart(t *testing.T) {
 	if got := rowNames(attentionRows(st)); strings.Contains(got, "migrate") {
 		t.Fatalf("a thread in review is still blocked: %q", got)
 	}
-	if got := rowNames(reviewRows(st)); got != "norns-dev/migrate" {
+	if got := rowNames(reviewRows(st)); got != "orion-dev/migrate" {
 		t.Fatalf("review queue %q", got)
 	}
 }

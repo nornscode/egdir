@@ -16,7 +16,7 @@ what is running: placements, threads, terminals, services, tunnels,
 sessions. Each host's supervisor observes its own and is not replicated;
 clients combine the hosts they reach. A workspace is declared once and
 placed on hosts, which is what lets a thread move between them. The
-supervisor serves both halves through one API, and the TUI, CLI, Fulla,
+supervisor serves both halves through one API, and the TUI, CLI, other agents,
 and hooks are clients of it.
 
 Considered: a database or service of our own for sync (rejected: a server

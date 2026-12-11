@@ -99,7 +99,7 @@ func testConfig() config.Config {
 // workspace with a waiting agent.
 func mixedState() proto.State {
 	return proto.State{
-		Workspaces: []model.Workspace{{ID: "main", Name: "main", Kind: "host", Location: "/home/u/projects", Running: true}, {ID: "ws1", Name: "norns-dev", Kind: "managed", State: "ready"}},
+		Workspaces: []model.Workspace{{ID: "main", Name: "main", Kind: "host", Location: "/home/u/projects", Running: true}, {ID: "ws1", Name: "orion-dev", Kind: "managed", State: "ready"}},
 		Threads: []proto.ThreadView{{
 			Thread:    model.Thread{ID: "th1", WorkspaceID: "main", Name: "fix-login", Branch: "fix-login", Dir: "/home/u/threads/fix-login", CreatedAt: time.Now().Add(-3 * time.Minute)},
 			Workspace: "main", Activity: model.ActivityWorking, Agents: 2,
@@ -108,7 +108,7 @@ func mixedState() proto.State {
 			{Agent: model.Agent{ID: "a1", WorkspaceID: "main", ThreadID: "th1", Name: "fix-login", Profile: "claude", Lifecycle: model.LifecycleLive, Index: 2}, Workspace: "main", Activity: model.ActivityWorking},
 			{Agent: model.Agent{ID: "a2", WorkspaceID: "main", ThreadID: "th1", Name: "fix-login-sh", Lifecycle: model.LifecycleShell, Command: "zsh", Index: 3}, Workspace: "main", Activity: model.ActivityUnknown},
 			{Agent: model.Agent{ID: "a3", WorkspaceID: "main", Name: "egdir", Profile: "claude", Lifecycle: model.LifecycleLive, Index: 1}, Workspace: "main", Activity: model.ActivityWorking},
-			{Agent: model.Agent{ID: "a4", WorkspaceID: "ws1", Name: "norns", Profile: "claude", Lifecycle: model.LifecycleLive}, Workspace: "norns-dev", Activity: model.ActivityWaiting, Attention: model.AttentionWaiting},
+			{Agent: model.Agent{ID: "a4", WorkspaceID: "ws1", Name: "orion", Profile: "claude", Lifecycle: model.LifecycleLive}, Workspace: "orion-dev", Activity: model.ActivityWaiting, Attention: model.AttentionWaiting},
 		},
 	}
 }
@@ -275,15 +275,15 @@ func TestFlashIsAToastAndErrorsAreCounted(t *testing.T) {
 func TestStoppedWorkspaceRowAndEnter(t *testing.T) {
 	m, f := testModel(proto.State{
 		Workspaces: []model.Workspace{
-			{ID: "host:norns", Name: "norns", Kind: "host", Location: "/Users/u/work/norns", Running: true},
+			{ID: "host:orion", Name: "orion", Kind: "host", Location: "/Users/u/work/orion", Running: true},
 			{ID: "host:old", Name: "old", Kind: "host", Location: "/Users/u/work/old", Running: false},
 		},
 		Threads: []proto.ThreadView{{
 			Thread:    model.Thread{ID: "th1", WorkspaceID: "host:old", Name: "fix-login", Branch: "fix-login", Session: "sess-1", CreatedAt: time.Now().Add(-time.Hour)},
 			Workspace: "old", Activity: model.ActivityUnknown,
 		}, {
-			Thread:    model.Thread{ID: "th2", WorkspaceID: "host:norns", Name: "api", Branch: "api", CreatedAt: time.Now()},
-			Workspace: "norns", Activity: model.ActivityIdle,
+			Thread:    model.Thread{ID: "th2", WorkspaceID: "host:orion", Name: "api", Branch: "api", CreatedAt: time.Now()},
+			Workspace: "orion", Activity: model.ActivityIdle,
 		}},
 	})
 	if got := strings.Join(strings.Fields(strings.Join(rowKeys(m), " ")), " "); got != "group:idle thread:box/th1 thread:box/th2" {
@@ -306,7 +306,7 @@ func TestStoppedWorkspaceRowAndEnter(t *testing.T) {
 	// Stopping the running workspace asks first.
 	selectRow(t, m, "thread:box/th2")
 	run(m, actionNamed(m, "workspace.stop").Run(m))
-	if m.mode != modePrompt || m.prompt != promptStopWorkspace || !strings.Contains(m.input.Prompt, "norns") {
+	if m.mode != modePrompt || m.prompt != promptStopWorkspace || !strings.Contains(m.input.Prompt, "orion") {
 		t.Fatalf("workspace.stop asks: mode %v prompt %q", m.mode, m.input.Prompt)
 	}
 	press(m, "n")
@@ -317,7 +317,7 @@ func TestStoppedWorkspaceRowAndEnter(t *testing.T) {
 	run(m, actionNamed(m, "workspace.stop").Run(m))
 	press(m, "y")
 	press(m, "enter")
-	if c, ok := f.last("workspace.stop"); !ok || c.params.(proto.WorkspaceRef).Workspace != "host:norns" {
+	if c, ok := f.last("workspace.stop"); !ok || c.params.(proto.WorkspaceRef).Workspace != "host:orion" {
 		t.Fatalf("stop: %+v (%v)", c, f.methods())
 	}
 	// workspace.rm is in the palette only, and asks.
@@ -332,7 +332,7 @@ func TestStoppedWorkspaceRowAndEnter(t *testing.T) {
 	press(m, "enter")
 	press(m, "y")
 	press(m, "enter")
-	if c, ok := f.last("workspace.rm"); !ok || c.params.(proto.WorkspaceRef).Workspace != "host:norns" {
+	if c, ok := f.last("workspace.rm"); !ok || c.params.(proto.WorkspaceRef).Workspace != "host:orion" {
 		t.Fatalf("rm: %+v (%v)", c, f.methods())
 	}
 }
@@ -358,14 +358,14 @@ func TestNewWorkspacePrompt(t *testing.T) {
 	if _, ok := f.last("workspace.new"); ok {
 		t.Fatal("a name alone made the workspace before its repositories were asked for")
 	}
-	typeText(m, "git@github.com:nornscode/norns.git /Users/u/projects/fulla")
+	typeText(m, "git@github.com:nornscode/orion.git /Users/u/projects/ember")
 	press(m, "enter")
 	c, ok := f.last("workspace.new")
 	if !ok {
 		t.Fatalf("no workspace.new among %v", f.methods())
 	}
 	p := c.params.(proto.WorkspaceNewParams)
-	if p.Name != "demo" || p.Dir != "" || len(p.Repos) != 2 || p.Repos[0] != "git@github.com:nornscode/norns.git" || p.Repos[1] != "/Users/u/projects/fulla" {
+	if p.Name != "demo" || p.Dir != "" || len(p.Repos) != 2 || p.Repos[0] != "git@github.com:nornscode/orion.git" || p.Repos[1] != "/Users/u/projects/ember" {
 		t.Fatalf("params %+v", p)
 	}
 	// With rows, C is the key, through the old action's binding.
@@ -417,7 +417,7 @@ func TestNextAttentionVisitsThreadsThenLooseAgents(t *testing.T) {
 	st.Agents[2].Activity, st.Agents[2].Attention = model.ActivityWaiting, model.AttentionWaiting
 	m, _ := testModel(st)
 	if m.attentionCount() != 3 {
-		t.Fatalf("thread, egdir, norns need you: %d", m.attentionCount())
+		t.Fatalf("thread, egdir, orion need you: %d", m.attentionCount())
 	}
 	m.folded = map[string]bool{"box/ws1": true}
 	press(m, "esc")
@@ -658,8 +658,8 @@ func TestKeysDispatchToActions(t *testing.T) {
 	}
 	press(m, "enter")
 	press(m, "j")
-	if m.selected() == nil || m.selected().Name != "norns" {
-		t.Fatalf("j after opening should reach norns, got %+v", m.selected())
+	if m.selected() == nil || m.selected().Name != "orion" {
+		t.Fatalf("j after opening should reach orion, got %+v", m.selected())
 	}
 }
 
@@ -692,7 +692,7 @@ func TestModesAndPalette(t *testing.T) {
 	}
 	press(m, "esc")
 	press(m, "/")
-	for _, r := range "norns" {
+	for _, r := range "orion" {
 		press(m, string(r))
 	}
 	if got := strings.Join(strings.Fields(strings.Join(rowKeys(m), " ")), " "); got != "group:needs you agent:a4" {
@@ -776,7 +776,7 @@ func TestFirstLoadSelectsWhoNeedsYouElseAThread(t *testing.T) {
 	m := mixedModel()
 	m.selKey, m.rows = "", nil // as on first load
 	m.rebuild()
-	if m.selected() == nil || m.selected().Name != "norns" {
+	if m.selected() == nil || m.selected().Name != "orion" {
 		t.Fatalf("first load should land on the waiting agent, got %+v", m.rows[m.cursor])
 	}
 	m2 := mixedModel()
@@ -1484,10 +1484,10 @@ func TestHelpAndPaletteAreContextual(t *testing.T) {
 // makingState is a host workspace with a thread that has only its shell.
 func makingState() proto.State {
 	st := mixedState()
-	st.Workspaces = append(st.Workspaces, model.Workspace{ID: "host:norns", Name: "norns", Kind: "host", Location: "/home/u/work/norns", Running: true})
-	st.Threads = append(st.Threads, proto.ThreadView{Thread: model.Thread{ID: "th2", WorkspaceID: "host:norns", Name: "tidy", Branch: "tidy", Dir: "/home/u/work/norns/threads/tidy", Components: []string{"api"}},
-		Workspace: "norns", Activity: model.ActivityUnknown, Agents: 1})
-	st.Agents = append(st.Agents, proto.AgentView{Agent: model.Agent{ID: "a5", WorkspaceID: "host:norns", ThreadID: "th2", Name: "tidy-sh", Lifecycle: model.LifecycleShell, Command: "zsh"}, Workspace: "norns"})
+	st.Workspaces = append(st.Workspaces, model.Workspace{ID: "host:orion", Name: "orion", Kind: "host", Location: "/home/u/work/orion", Running: true})
+	st.Threads = append(st.Threads, proto.ThreadView{Thread: model.Thread{ID: "th2", WorkspaceID: "host:orion", Name: "tidy", Branch: "tidy", Dir: "/home/u/work/orion/threads/tidy", Components: []string{"api"}},
+		Workspace: "orion", Activity: model.ActivityUnknown, Agents: 1})
+	st.Agents = append(st.Agents, proto.AgentView{Agent: model.Agent{ID: "a5", WorkspaceID: "host:orion", ThreadID: "th2", Name: "tidy-sh", Lifecycle: model.LifecycleShell, Command: "zsh"}, Workspace: "orion"})
 	return st
 }
 
@@ -1535,7 +1535,7 @@ func TestMakingThingsInOrder(t *testing.T) {
 	}
 	typeText(m, "fix the api")
 	press(m, "enter")
-	if m.mode != modePalette || len(m.palette) == 0 || m.palette[0].ID != "box/host:norns" {
+	if m.mode != modePalette || len(m.palette) == 0 || m.palette[0].ID != "box/host:orion" {
 		t.Fatalf("workspace defaults to selected card: %+v", m.palette)
 	}
 	press(m, "enter")
@@ -1544,7 +1544,7 @@ func TestMakingThingsInOrder(t *testing.T) {
 	}
 	press(m, "enter")
 	c, ok := f.last("thread.new")
-	if p, _ := c.params.(proto.ThreadNewParams); !ok || p.Workspace != "host:norns" || p.Name != "fix-api" || p.Message != "fix the api" || p.Profile != "claude" || p.Model != "claude-opus-5-5" {
+	if p, _ := c.params.(proto.ThreadNewParams); !ok || p.Workspace != "host:orion" || p.Name != "fix-api" || p.Message != "fix the api" || p.Profile != "claude" || p.Model != "claude-opus-5-5" {
 		t.Fatalf("t's thread: %+v (%v)", c, f.methods())
 	}
 

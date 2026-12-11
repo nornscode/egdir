@@ -31,10 +31,10 @@ func TestParseDockerPorts(t *testing.T) {
 }
 
 func TestParseTunnels(t *testing.T) {
-	out := ` 101 ssh -N -L 4000:localhost:32778 amackera@10.0.0.143
- 102 ssh amackera@10.0.0.143 ls
+	out := ` 101 ssh -N -L 4000:localhost:32778 dev@192.0.2.10
+ 102 ssh dev@192.0.2.10 ls
  103 ngrok http 3000
- 104 ssh: /Users/x/.ssh/egdir-amackera@10.0.0.143:22 [mux]
+ 104 ssh: /Users/x/.ssh/egdir-dev@192.0.2.10:22 [mux]
  105 /opt/homebrew/bin/cloudflared tunnel run
 `
 	ts := parseTunnels(out)

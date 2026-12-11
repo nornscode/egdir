@@ -19,7 +19,7 @@ The installer puts in tmux, mosh, gh, Claude Code, the `egdir` CLI, `eg`, and th
 
 ## Security
 
-Claude Code on the box runs with `bypassPermissions`: the box is the sandbox, so anything on it can read anything the user can, and reach anything the box can on the LAN. Keep it a machine you would let a contractor use. `~/.config/egdir/env` holds the Claude token, the GitHub PAT, and Fulla's Norns key; scope the PAT to the repos the box works on.
+Claude Code on the box runs with `bypassPermissions`: the box is the sandbox, so anything on it can read anything the user can, and reach anything the box can on the LAN. Keep it a machine you would let a contractor use. `~/.config/egdir/env` holds the Claude token, and the GitHub PAT; scope the PAT to the repos the box works on.
 
 ## Restore
 

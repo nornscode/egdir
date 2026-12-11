@@ -395,7 +395,7 @@ and the stage takes what eg gives up; the choice is kept in `tui.json`
 beside the socket.
 
 Each pulled pane shows its name and state along its top border
-(`norns  waiting !`), written by the supervisor as the agent reports.
+(`api  waiting !`), written by the supervisor as the agent reports.
 `enter` on a shell or a question puts the keys in the pane; `prefix g`
 brings them back to eg's pane, unzooming first if `f` zoomed.
 

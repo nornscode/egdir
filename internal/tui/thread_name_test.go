@@ -35,7 +35,7 @@ func TestThreadModelChoiceUsesItsProfile(t *testing.T) {
 	profile := m.cfg.Profiles["codex"]
 	profile.Models = nil
 	m.cfg.Profiles["codex"] = profile
-	run(m, m.newThreadIn(m.envs[0], "host:norns", "fix the API"))
+	run(m, m.newThreadIn(m.envs[0], "host:orion", "fix the API"))
 	found := false
 	for i, a := range m.palette {
 		if a.ID == "codex/" {

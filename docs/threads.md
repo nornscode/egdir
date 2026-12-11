@@ -292,8 +292,6 @@ Files: `box/egdir`, `box/runtime.py`, `box/workspace.py`, `tests/*.py`,
   and each window's cwd, host and container alike.
 - `egdir workspace export` accepts `--thread NAME` and exports that
   thread's branch as the patch.
-- The Fulla forward (`POST /egdir/hook`) carries the thread name when
-  the window is in one.
 
 Tests: `python3 -m unittest discover -s tests -v`. Done when `egdir
 status` on the box lists threads B created.

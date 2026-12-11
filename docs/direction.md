@@ -161,7 +161,7 @@ in the same frame.
    is the unit the board shows, the attention queue counts, and a person
    thinks in. See "Host, workspace, thread" below.
 6. **CLI.** `egdir` on the box and `bin/egdir-remote` from a laptop have
-   the same verbs. Fulla drives the box with `egdir_exec`. Nothing is
+   the same verbs. Other agents drive the box through the CLI. Nothing is
    reachable only through a UI.
 7. **Color schemes.** The picker and palette use the terminal's own colors
    and a small set of semantic pairs for ready, stopped, failed, and
@@ -252,7 +252,7 @@ takes from it, with credit:
 What egdir does not take: the app. Web, Electron, and React Native
 clients, an RPC layer, and a renderer for each provider's events are the
 price of leaving the terminal. Egdir's clients are a tmux client, a
-shell, and Fulla's tools, which all speak the same verbs.
+shell, and other agents, which all speak the same verbs.
 
 ## Host, workspace, thread
 
@@ -355,19 +355,18 @@ screen are the second; owned services and cloned databases the third.
    pr` opens the drafts, and `workspace adopt` moves a stack out of the
    box's `main`, and the conversation folds subagent lines under the
    call that started them.
-1. Install egdir on the workspace box, so `fulla-host` runs there.
+1. Install egdir on the workspace box.
 2. Done. Window state from hooks shows in `egdir status`, in `windows`,
    and on the picker rows, and `claude NAME` installs the same hook
-   inside a workspace; the supervisor forwards the waiting events from
-   inside a workspace to Fulla.
+   inside a workspace, and the supervisor reads the events from
+   inside a workspace.
 3. Artifacts as a convention. Research, plan, and review notes live at a
    known path in the workspace, named in the agent's instructions,
    versioned, and exported with the code.
 4. Workflow checkpoints. Research, plan, and implement become skills in
-   the box's Claude config, with a stop at each phase that reaches Fulla
-   or you.
+   the box's Claude config, with a stop at each phase that reaches you.
 5. The palette covers session `main` as well as workspaces, on the box.
-6. Component secrets, so Fulla runs beside Norns in one workspace.
+6. Component secrets, so an app's API keys reach its workspace.
 7. Stable HTTPS ingress, OAuth callbacks, and webhooks (see workspaces.md).
 8. The atlas ([atlas.md](atlas.md), [ADR 0003](adr/0003-the-model-is-the-core.md)): the model of work surfaces is the core, declared in a git repository and observed per host; everything else is a window into it. Planned 2026-11-11.
 9. Moving a thread between hosts, and an agent that decides when. A
@@ -377,4 +376,4 @@ screen are the second; owned services and cloned databases the third.
    Mobile is a client, not a host: reaching a thread from a phone means
    it runs on a host that stays awake. The mover is a supervisor method;
    the manager that calls it when a laptop sleeps or a person moves is
-   an agent with the `eg` CLI, likely Fulla. Phase 4, after services.
+   an agent with the `eg` CLI. Phase 4, after services.
